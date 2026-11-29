@@ -307,14 +307,26 @@ export function renderRefusalPage(options: {
   host: string
   /** The `Origin` it carried, when it carried one. */
   origin?: string
+  /** The `Sec-Fetch-Site` it carried, when the browser attached one. */
+  secFetchSite?: string
+  /** How the request arrived, so a refused form submit is not mistaken for a refused page. */
+  method?: string
+  /** The path the reader was asking for. */
+  path?: string
 }): string {
   const copy = PAGE_COPY[options.language]
   const originLine = options.origin === undefined || options.origin === ''
     ? ''
     : `<p class="hint">${escapeHtml(copy.refusalOrigin(options.origin))}</p>`
   const mismatch = options.host !== '' && options.host !== options.listener
+  // Everything the source fence actually looked at, in one line the reader can read back.
+  const seen: string[] = [`Host: ${options.host}`]
+  if (options.origin !== undefined && options.origin !== '') seen.push(`Origin: ${options.origin}`)
+  if (options.secFetchSite !== undefined && options.secFetchSite !== '') seen.push(`Sec-Fetch-Site: ${options.secFetchSite}`)
+  if (options.method !== undefined && options.path !== undefined) seen.push(`${options.method} ${options.path}`)
+  else if (options.path !== undefined) seen.push(`GET ${options.path}`)
   return `<!doctype html>
-<html lang="${options.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml(copy.refusalHeading)}</title><style>${PAGE_STYLE}</style></head><body><main class="page"><section class="card" aria-labelledby="heading"><h1 id="heading">${escapeHtml(copy.refusalHeading)}</h1><p class="description">${escapeHtml(copy.refusalBody(options.listener))}</p><div class="notice" data-state="warn"><p>${escapeHtml(`Host: ${options.host}`)}</p>${originLine}</div>${mismatch ? `<p class="hint"><a href="//${escapeHtml(options.listener)}/">${escapeHtml(copy.refusalRetry)}: ${escapeHtml(options.listener)}</a></p>` : ''}<p class="hint">${escapeHtml(copy.refusalHint)}</p></section></main></body></html>`
+<html lang="${options.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml(copy.refusalHeading)}</title><style>${PAGE_STYLE}</style></head><body><main class="page"><section class="card" aria-labelledby="heading"><h1 id="heading">${escapeHtml(copy.refusalHeading)}</h1><p class="description">${escapeHtml(copy.refusalBody(options.listener))}</p><div class="notice" data-state="warn"><p>${escapeHtml(seen.join('  ·  '))}</p>${originLine}</div>${mismatch ? `<p class="hint"><a href="//${escapeHtml(options.listener)}/">${escapeHtml(copy.refusalRetry)}: ${escapeHtml(options.listener)}</a></p>` : ''}<p class="hint">${escapeHtml(copy.refusalHint)}</p></section></main></body></html>`
 }
 
 /**

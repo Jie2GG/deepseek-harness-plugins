@@ -112,6 +112,24 @@ export class FailureWindow {
   get tracked(): number {
     return this.stamps.size
   }
+
+  /**
+   * The keys currently held out, with how long each still waits.
+   *
+   * A reader who is told "too many attempts" and then succeeds on the next try deserves an
+   * answer to why: this is the state the page shows, read off the same window that decides
+   * the refusal, so the two cannot disagree.
+   * @param now - the current time in milliseconds.
+   * @returns one row per held key, longest wait first.
+   */
+  held(now: number = Date.now()): { username: string; retryAfterSeconds: number }[] {
+    const rows: { username: string; retryAfterSeconds: number }[] = []
+    for (const key of [...this.stamps.keys()]) {
+      const state = this.state(key, now)
+      if (state.retryAfterMs > 0) rows.push({ username: key, retryAfterSeconds: Math.ceil(state.retryAfterMs / 1000) })
+    }
+    return rows.sort((left, right) => right.retryAfterSeconds - left.retryAfterSeconds)
+  }
 }
 
 /** Wait out a delay. */

@@ -568,6 +568,65 @@ test('an address the host will not answer is told so, instead of being bounced i
   assert.match(logged[0], /Host=127\.0\.0\.1:3080/u)
 })
 
+test('a refused sign-in submit is answered in words, not with the bare word forbidden', async () => {
+  const refusedEvents = []
+  const logged = []
+  const { handlers } = registered({
+    admit: () => ({ rejection: 403 }),
+    refused: event => refusedEvents.push(event),
+    log: message => logged.push(message),
+  })
+  const answer = await challenge(handlers, {
+    method: 'POST',
+    path: '/login',
+    headers: {
+      accept: 'text/html',
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'http://dsh.internal:3080',
+      'sec-fetch-site': 'same-origin',
+    },
+  })
+  assert.equal(answer.status, 403)
+  assert.equal(answer.delegated, false, 'the reader who just pressed 登录 gets an explanation, not one word')
+  assert.match(answer.body ?? '', /not accepted by the host/u)
+  assert.match(answer.body ?? '', /POST \/login/u, 'and it says which request was refused')
+  assert.match(answer.body ?? '', /Origin:\s*http:\/\/dsh\.internal:3080/u)
+  assert.match(answer.body ?? '', /Sec-Fetch-Site:\s*same-origin/u)
+  assert.deepEqual(refusedEvents, [{
+    at: refusedEvents[0]?.at,
+    method: 'POST',
+    path: '/login',
+    host: HOST,
+    origin: 'http://dsh.internal:3080',
+    secFetchSite: 'same-origin',
+    listener: HOST,
+  }], 'the settings page is shown the same facts, with no credential among them')
+  assert.match(JSON.stringify(refusedEvents), /"host":"/u)
+  assert.equal(JSON.stringify(refusedEvents).includes('password'), false)
+  assert.equal(logged.length, 1)
+  assert.match(logged[0], /refused POST \/login with 403/u)
+})
+
+test('a refused submit that carries no credentials is left to its route when the fence is not the answer', async () => {
+  const { handlers } = registered({ admit: () => ({ rejection: 401 }) })
+  const answer = await challenge(handlers, {
+    method: 'POST',
+    path: '/login',
+    headers: { accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' },
+  })
+  assert.equal(answer.delegated, true, 'a plain "no credential yet" is the form’s own business, not the challenge’s')
+})
+
+test('a refused submit from a non-browser caller keeps the one-word answer', async () => {
+  const { handlers } = registered({ admit: () => ({ rejection: 403 }) })
+  const apiish = await challenge(handlers, {
+    method: 'POST',
+    path: '/login',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+  })
+  assert.equal(apiish.delegated, true, 'an API caller is not the reader this document is for')
+})
+
 test('the explanation is for a reader, not for every caller', async () => {
   const { handlers } = registered({ admit: () => ({ rejection: 403 }) })
   assert.equal((await challenge(handlers, { path: '/', headers: { accept: 'application/json' } })).delegated, true, 'an API caller keeps the one-word answer')

@@ -54,6 +54,8 @@ const baseStatus = {
   cookieSecure: false,
   authority: '127.0.0.1:3080',
   bootstrapApplied: false,
+  refusals: [],
+  blockedAccounts: [],
 }
 
 /** Build a handler over fixed deps. */

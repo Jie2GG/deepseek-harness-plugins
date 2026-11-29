@@ -46,7 +46,7 @@ import { createSessionProvider } from './provider.ts'
 import { registerLoginRoutes } from './routes.ts'
 import { createRpcHandler } from './rpc.ts'
 import { LoginError } from './types.ts'
-import type { LoginStatus } from './types.ts'
+import type { LoginRefusal, LoginStatus } from './types.ts'
 
 /** Cordis plugin name used by loader diagnostics, and the credential scope this plugin's records live under. */
 export const name = 'login'
@@ -96,6 +96,14 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
   })
   const limiter = new FailureWindow(config.maxFailures, config.failureWindowSeconds * 1000)
   const pacer = new Pacer(config.minLoginIntervalMs)
+
+  // The last few addresses this Host refused. Kept in memory, like the sessions: a reader
+  // asking "why does it say forbidden" needs what the request carried, not a history of it.
+  const refusals: LoginRefusal[] = []
+  const noteRefusal = (event: LoginRefusal): void => {
+    refusals.push(event)
+    while (refusals.length > 8) refusals.shift()
+  }
 
   ctx.effect(() => async () => {
     await sessions.disposeAll()
@@ -179,6 +187,8 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
       cookieSecure: secure(),
       authority,
       bootstrapApplied,
+      refusals: [...refusals].reverse(),
+      blockedAccounts: limiter.held(),
     }
   }
 
@@ -225,6 +235,7 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
       // plugin knows, and the service it registers is the observable fact.
       otherMethodsAtRoot: () => webCtx.get('remoteConnection') !== undefined,
       log: message => ctx.logger.info(message),
+      refused: noteRefusal,
     })
   })
 }

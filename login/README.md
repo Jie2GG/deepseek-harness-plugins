@@ -125,10 +125,12 @@ plugin_manager → install_bundle → target: D:\deepseek-harness-plugins\login
 
 那不是登录失败，是**根本没走到读密码那一步**。DSH 在读任何凭据之前先检查 `Host`/`Origin`/`Sec-Fetch-Site`（防 DNS rebinding 与跨站），只接受三种 authority：回环（`127.0.0.1`、`localhost`、`::1`）、监听器自己绑定的地址字面量、以及启动时 `--trusted-host` 点名的 authority。用机器名、hosts 别名、或 Origin 端口与 `Host` 不一致都会撞上它，而且这对匿名路由（含 `/login`）同样生效——所以「打开登录页很正常，提交后只见 forbidden」绝大多数是地址拼法问题，不是密码问题。
 
-0.0.3 起，这类请求不再被 302 支开到登录页再撞第二次墙：中间件先问 `connection.admit`，栅栏已拒绝就地回一份说明页（状态仍是 403，`no-store`/CSP 照旧），写明主机实际回答哪个地址、你的请求带了什么 `Host` 与 `Origin`、要接受这个地址该加哪个参数，并说明密码没有被校验。非 HTML 的调用方（API、资源、`POST`）仍拿到栅栏原本那一行 `forbidden`，一字未改。每次这种拒绝同时在 Host 日志留一行可直接照抄的修法：
+0.0.3 起，这类请求不再被 302 支开到登录页再撞第二次墙：中间件先问 `connection.admit`，栅栏已拒绝就地回一份说明页（状态仍是 403，`no-store`/CSP 照旧），写明主机实际回答哪个地址、你的请求带了什么 `Host` 与 `Origin`、要接受这个地址该加哪个参数，并说明密码没有被校验。0.0.6 起**提交动作也一视同仁**：栅栏是在路由阶段拒绝 `POST /login` 的，原本浏览器只会把 `forbidden` 一个词当页面显示 —— 现在 urlencoded 的登录提交同样得到那份说明页（并写明被拒的是 `POST /login`）。非 HTML 的调用方与其它方法的 POST 仍拿到栅栏原本那一行 `forbidden`，一字未改。
+
+每次拒绝同时进两处可核对的记录：Host 日志一行（含可直接照抄的 `--trusted-host` 写法），以及本次激活内存里的最近 8 条 —— `rpc status.refusals` 与设置页「最近被拒的地址」，字段只有时刻、方法、路径、`Host`、`Origin`、`Sec-Fetch-Site` 与监听 authority，**不含口令、摘要、cookie 或会话 id**；另有 `rpc status.blockedAccounts` 列出此刻仍在失败窗口里的账号与剩余秒数（由决定拒绝的同一个窗口当场读出，不会互相矛盾）。
 
 ```
-login: refused / with 403 from the source fence; Host=win-kdqjj112sbp:3080 Origin=http://win-kdqjj112sbp:3080 — this listener answers 10.100.1.2:3080 (start with --trusted-host win-kdqjj112sbp:3080 to accept this one)
+login: refused POST /login with 403 from the source fence; Host=win-kdqjj112sbp:3080 Origin=http://win-kdqjj112sbp:3080 Sec-Fetch-Site=same-origin — this listener answers 10.100.1.2:3080 (start with --trusted-host win-kdqjj112sbp:3080 to accept this one)
 ```
 
 ```sh
@@ -173,6 +175,7 @@ pnpm run test      # build + node --test "tests/*.test.mjs"
 约束与理由：
 
 - 浏览器半边是**手写 classic script**：`src/client.ts` 顶层只允许类型导入，运行时只 `require('react')`；`scripts/finalize-client.mjs` 会剥掉 `export {};` 并断言产物里恰好一个 `__ModuleLoader__.load(` 调用、没有顶层 `import`/`export`。
+- 现场排查用三个脚本，都只走 HTTP，不改配置也不重启进程：`node scripts/browse-login.mjs <base> <账号> <密码>` 按浏览器语义逐跳跟完登录链路（每跳存 cookie、按 `new URL(location, 当前URL)` 解析），`node scripts/verify-live.mjs --base <base>` 跑 39 项断言的稳态回归，`node scripts/read-server-state.mjs <base> <账号> <密码>` 用密码登录后读回 `refusals` / `blockedAccounts` / 在线会话——读者再点一次登录，服务端就能看到他的浏览器实际送出的地址头，不必靠描述猜。
 - 第三方包没有 Typert 生成流程，所以页面不调用生成的 `ctx.remote.*`，而是走 `ctx.connection.fetch.register` 的 `/api/login/rpc`（见 `src/rpc.ts` 开头）。页面在 index 里以 combo URL 公告，形如 `plugins/??@jie2gg/dsh-plugin-login/client.js&rev=<构建号>`——`rev` 每次构建都变，所以要核对“浏览器半边是否进了启动图”，得从已登录会话渲染出的 index 里读那条 URL，而不是猜一个 `/plugins/login/client.js`。
 - 测试只针对 `lib/` 的纯逻辑与 HTTP 形状（假 store、假会话表、假 limiter），不依赖 Cordis 运行时；这也逼出了模块边界：只有 `store.ts`、`provider.ts`、`routes.ts`、`index.ts` 知道 Harness 的类型，其余模块在 Node 里就能跑。
 

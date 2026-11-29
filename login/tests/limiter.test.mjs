@@ -55,6 +55,21 @@ test('a name-spraying caller cannot grow the table without bound', () => {
   assert.equal(limiter.blocked('f', 1001), true, 'the key that just failed is the one kept')
 })
 
+test('held() names exactly the accounts currently waiting out their window', () => {
+  const limiter = new FailureWindow(2, 1000)
+  assert.deepEqual(limiter.held(1000), [])
+  limiter.record('admin', 1000)
+  limiter.record('admin', 1100)
+  limiter.record('ops', 500)
+  limiter.record('ops', 600)
+  limiter.record('ops', 700)
+  assert.deepEqual(limiter.held(1200), [
+    { username: 'admin', retryAfterSeconds: 1 },
+    { username: 'ops', retryAfterSeconds: 1 },
+  ], 'both are held, and only held ones are listed')
+  assert.deepEqual(limiter.held(2100), [], 'and the list empties itself as the windows pass')
+})
+
 test('the pacer spaces attempts without ever refusing one', async () => {
   const pacer = new Pacer(40)
   const started = Date.now()

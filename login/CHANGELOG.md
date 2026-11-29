@@ -2,6 +2,17 @@
 
 版本号三段语义（大版本 / 用户认可版本 / Agent 自动迭代版本）见 [../CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.6
+
+让「点了登录直接跳到 forbidden」这件事能被查证，而不是靠读者描述。
+
+- **提交动作的拒绝也可读**：来源栅栏是在路由准入阶段拒绝 `POST /login` 的，回答只有一个词 `forbidden`，浏览器就把它当页面显示出来——这正是用户看到的画面。中间件现在对 `POST /login`（`application/x-www-form-urlencoded`）也先问一次 `connection.admit`：状态仍是 403、`no-store`/CSP 不变，但回答换成同一份说明文档，并额外写明被拒的是 `POST /login` 这个请求本身。非 HTML 的调用方、其它方法的 POST、以及 `token`/`login` query 仍原路交回，栅栏那一行字一字未改。
+- **服务端留证**：新增一份只存在于本次激活的最近拒绝记录（最多 8 条：时刻、方法、路径、`Host`、`Origin`、`Sec-Fetch-Site`、以及主机实际回答的 authority），经 owner 通道的 `rpc status` 以 `refusals` 读出。它只装请求头事实——**不含口令、摘要、cookie 或会话 id**——因此可以被设置页与运维同时看见，而不变成第二条秘密清单。
+- **限流状态可见**：`rpc status` 新增 `blockedAccounts`（账号名 + 还需等待秒数），由决定拒绝的同一个失败窗口当场读出，两者不会互相矛盾；读者被告知「失败次数过多」却又一次成功时，这里能看清当时是否真在窗口内。
+- **设置页**：状态卡新增「最近被拒的地址」与「当前被限流的账号」两块，中英双语，并附一句判断口径：出现拒绝记录＝地址层面被挡，跟账号无关。
+- **测试**：116 → 120 项。新增：提交被栅栏拒绝时给出文档（含 `POST /login`、`Origin`、`Sec-Fetch-Site`）且记录事件、事件体不含 `password` 字样、无凭据的提交仍交回路由、非 HTML 的提交保持栅栏原答案、`held()` 只列出仍在窗口内的账号并按剩余时间排序。
+- **实机**：离线 120 项全绿；`verify-live.mjs` 39 项断言全部符合预期；裸 socket 复核被拒地址的六种拼法——五种 HTML 场景全部得到可读文档，仅 `Accept: application/json` 那一条保持原本一行 `forbidden`。`scripts/read-server-state.mjs` 用密码会话登录后读回 `refusals`，确认记录通路端到端可用。
+
 ## 0.0.5
 
 登录页回显"这台主机到底收到了什么"，让 `forbidden` 可以被读者自己读出来。

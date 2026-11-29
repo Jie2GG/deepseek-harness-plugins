@@ -95,6 +95,33 @@ export interface LoginStatus {
   authority: string | null
   /** Whether the configured bootstrap account landed on this startup. */
   bootstrapApplied: boolean
+  /** The recent addresses this Host refused, newest first; empty when none were refused. */
+  refusals: LoginRefusal[]
+  /** How many sign-in attempts are currently inside the failure window, per account. */
+  blockedAccounts: { username: string; retryAfterSeconds: number }[]
+}
+
+/**
+ * One request this Host refused on address grounds.
+ *
+ * No credential belongs in this shape: it records the authority headers the fence looked at,
+ * which is exactly what a reader needs to read back, and nothing a bystander should learn.
+ */
+export interface LoginRefusal {
+  /** When it happened, canonical UTC. */
+  at: string
+  /** The HTTP method of the refused request. */
+  method: string
+  /** The path, as the Host saw it (mount prefix already removed). */
+  path: string
+  /** The `Host` header the request carried. */
+  host: string
+  /** The `Origin` it carried, when it carried one. */
+  origin?: string
+  /** The `Sec-Fetch-Site` it carried, when the browser attached one. */
+  secFetchSite?: string
+  /** The authority this listener does answer. */
+  listener: string
 }
 
 /** The failure body both the page and the RPC channel return. */

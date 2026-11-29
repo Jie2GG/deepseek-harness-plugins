@@ -31,7 +31,7 @@ import type { PeerAdmission, PeerScope } from '@deepseek-ai/dsh-client-connectio
 import type { WebEntryUrl } from '@deepseek-ai/dsh-host-webserver'
 import { COOKIE_PREFIX, cookieName, expireCookieHeader, requestAuthority, sessionCookieHeader, signSessionCookie } from './cookie.ts'
 import { LoginError } from './types.ts'
-import type { LoginFailure } from './types.ts'
+import type { LoginFailure, LoginRefusal } from './types.ts'
 import type { AccountStore } from './store.ts'
 import type { SessionTable } from './sessions.ts'
 import type { FailureWindow, Pacer } from './limiter.ts'
@@ -108,6 +108,11 @@ export interface LoginRouteDeps {
    * @param message - the line to record.
    */
   log?: (message: string) => void
+  /**
+   * Report an address the source fence refused, so the settings page can show what the Host
+   * actually saw. Called with the headers as received — never with a credential.
+   */
+  refused?: (event: LoginRefusal) => void
 }
 
 /**
@@ -615,11 +620,20 @@ export function registerLoginRoutes(ctx: Context, deps: LoginRouteDeps): void {
   if (deps.config.redirectUnauthenticated) {
     ctx.effect(() => ctx.on('webserver/request', async (request, response, next) => {
       const method = request.method ?? 'GET'
-      if (method !== 'GET' && method !== 'HEAD') {
+      /* v8 ignore next -- node:http always supplies url on server requests. */
+      const url = new URL(request.url ?? '/', 'http://dsh.invalid')
+      // A sign-in form submit is the one POST this plugin speaks for. The source fence
+      // refuses it *after* route matching, with a single word as the whole answer, which is
+      // exactly what a reader who just pressed 登录 is left staring at. Asking the fence
+      // before the body is read keeps that answer readable, and records what was seen.
+      const submitting = method === 'POST' && url.pathname === '/login'
+        && (header(request, 'content-type') ?? '').toLowerCase().includes('application/x-www-form-urlencoded')
+      if (method !== 'GET' && method !== 'HEAD' && !submitting) {
         await next()
         return
       }
-      if (!(header(request, 'accept') ?? '').includes('text/html')) {
+      const wantsHtml = (header(request, 'accept') ?? '').includes('text/html')
+      if (!wantsHtml && !submitting) {
         // An API caller or a page-load subresource keeps the answers it already expects;
         // nothing below this line applies to it.
         await next()
@@ -637,27 +651,47 @@ export function registerLoginRoutes(ctx: Context, deps: LoginRouteDeps): void {
         // arrives on *every* path — including `/login` itself, which would otherwise hand a
         // reader the word "forbidden" as their sign-in page. Naming the address the host
         // does answer, and the flag that would accept theirs, is the whole value here.
-        const wantsPage = method === 'GET'
         const listener = deps.listenerOrigin()
-        if (!wantsPage || listener === null) {
+        if (method === 'HEAD' || listener === null) {
           await next()
           return
         }
-        /* v8 ignore next -- node:http always supplies url on server requests. */
-        const refusedUrl = new URL(request.url ?? '/', 'http://dsh.invalid')
         const refusedHost = header(request, 'host') ?? listener
         const refusedOrigin = header(request, 'origin')
-        deps.log?.(`login: refused ${refusedUrl.pathname} with 403 from the source fence; Host=${refusedHost}${refusedOrigin === undefined ? '' : ` Origin=${refusedOrigin}`} — this listener answers ${listener} (start with --trusted-host ${refusedHost} to accept this one)`)
+        const secFetchSite = header(request, 'sec-fetch-site')
+        deps.refused?.({
+          at: new Date().toISOString(),
+          method,
+          path: url.pathname,
+          host: refusedHost,
+          ...(refusedOrigin === undefined ? {} : { origin: refusedOrigin }),
+          ...(secFetchSite === undefined ? {} : { secFetchSite }),
+          listener,
+        })
+        deps.log?.(`login: refused ${method} ${url.pathname} with 403 from the source fence; Host=${refusedHost}${refusedOrigin === undefined ? '' : ` Origin=${refusedOrigin}`}${secFetchSite === undefined ? '' : ` Sec-Fetch-Site=${secFetchSite}`} — this listener answers ${listener} (start with --trusted-host ${refusedHost} to accept this one)`)
         send(response, 403, PAGE_HEADERS, renderRefusalPage({
           language: pickLanguage(header(request, 'accept-language')),
           listener,
           host: refusedHost,
           ...(refusedOrigin === undefined ? {} : { origin: refusedOrigin }),
+          ...(secFetchSite === undefined ? {} : { secFetchSite }),
+          method,
+          path: url.pathname,
         }))
         return
       }
-      /* v8 ignore next -- node:http always supplies url on server requests. */
-      const url = new URL(request.url ?? '/', 'http://dsh.invalid')
+      if (admission.rejection !== 401) {
+        // A 503 says a verifier failed: that is the Host's problem to answer, and a form
+        // cannot fix it.
+        await next()
+        return
+      }
+      if (submitting) {
+        // No credential, no refusal: this is the ordinary "sign in first" case, and the
+        // route that owns `/login` answers it with the form and its own status.
+        await next()
+        return
+      }
       // A token exchange and a QR exchange own their own documents, and neither is
       // this plugin's business.
       if (url.searchParams.has('token') || url.searchParams.has('login')) {
@@ -669,12 +703,6 @@ export function registerLoginRoutes(ctx: Context, deps: LoginRouteDeps): void {
         return
       }
       if (url.pathname === '/' && !deps.config.claimRoot) {
-        await next()
-        return
-      }
-      if (admission.rejection !== 401) {
-        // A 503 says a verifier failed: that is the Host's problem to answer, and a form
-        // cannot fix it.
         await next()
         return
       }
