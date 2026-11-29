@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { isPageNavigation, makeLoginHandler, makeLogoutHandler, nextTarget, registerLoginRoutes, safeNext } from '../lib/routes.js'
+import { isPageNavigation, loginTarget, makeLoginHandler, makeLogoutHandler, nextTarget, registerLoginRoutes, safeNext, upToMount } from '../lib/routes.js'
 import { LoginError } from '../lib/types.js'
 
 const SECRET = Buffer.alloc(32, 3)
@@ -420,7 +420,7 @@ async function challenge(handlers, { method = 'GET', path = '/', headers = { acc
 test('an outside visitor arriving at the root is sent to the login page', async () => {
   const { handlers } = registered({ config: { ...deps().deps.config, claimRoot: true } })
   const answer = await challenge(handlers, { path: '/' })
-  assert.deepEqual(answer, { status: 302, location: './login', body: '', delegated: false })
+  assert.deepEqual(answer, { status: 302, location: 'login', body: '', delegated: false })
 })
 
 test('the root is left alone when the plugin is not claiming it, which is the switch back', async () => {
@@ -450,7 +450,94 @@ test('a page path is carried into the form so the reader lands where they were g
   const { handlers } = registered({ config: { ...deps().deps.config, claimRoot: true } })
   const answer = await challenge(handlers, { path: '/session/0123456789abcdef?tab=files' })
   assert.equal(answer.status, 302)
-  assert.equal(answer.location, './login?next=session%2F0123456789abcdef%3Ftab%3Dfiles')
+  assert.equal(
+    answer.location,
+    '../../login?next=session%2F0123456789abcdef%3Ftab%3Dfiles',
+    'the Location climbs out of the path the reader asked for, or the browser would resolve it to /session/login and never reach the form',
+  )
+})
+
+test('a landing on a path this host does not serve is not dressed up as a successful login', async () => {
+  const answers = new Map([['/session/0123456789abcdef', 404], ['/export/log.jsonl', 200]])
+  const logged = []
+  const probe = {
+    readResource: async (request) => new Response(null, { status: answers.get(new URL(request.url).pathname) ?? 404 }),
+    log: message => logged.push(message),
+  }
+  const world = deps(probe)
+  const out = response()
+  await makeLoginHandler(world.deps)(request({
+    method: 'POST',
+    url: '/login?next=session%2F0123456789abcdef',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form({ username: 'admin', password: 'long enough!' }),
+  }), out)
+  assert.equal(out.seen.status, 303)
+  assert.equal(out.seen.headers.location, './', 'a 404 route would read as a failed login, so the session lands on the shell instead')
+  assert.equal(logged.length, 1)
+  assert.match(logged[0], /is not served by this host/u)
+
+  const kept = response()
+  await makeLoginHandler(world.deps)(request({
+    method: 'POST',
+    url: '/login?next=export%2Flog.jsonl',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form({ username: 'admin', password: 'long enough!' }),
+  }), kept)
+  assert.equal(kept.seen.headers.location, './export/log.jsonl', 'a path the host does serve is honoured exactly')
+
+  // A reader who is already signed in is held to the same rule, so a stale bookmark cannot
+  // send them to a 404 either.
+  const signedIn = deps({ ...probe, authenticate: () => ({ peer: { id: 'a-peer' } }), admit: () => ({ peer: { id: 'a-peer' } }) })
+  const revisit = response()
+  await makeLoginHandler(signedIn.deps)(request({ url: '/login?next=session%2F0123456789abcdef' }), revisit)
+  assert.equal(revisit.seen.status, 303)
+  assert.equal(revisit.seen.headers.location, './')
+})
+
+test('a landing probe that cannot run keeps the path the reader asked for', async () => {
+  const logged = []
+  const world = deps({
+    readResource: async () => {
+      throw new Error('EIO')
+    },
+    log: message => logged.push(message),
+  })
+  const out = response()
+  await makeLoginHandler(world.deps)(request({
+    method: 'POST',
+    url: '/login?next=session%2F0123456789abcdef',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form({ username: 'admin', password: 'long enough!' }),
+  }), out)
+  assert.equal(out.seen.headers.location, './session/0123456789abcdef', 'an unknown answer is not a reason to detour')
+  assert.equal(logged.length, 1)
+  assert.match(logged[0], /could not probe/u)
+})
+
+test('without a resource reader the carried path is kept, which is the pre-existing contract', async () => {
+  const world = deps()
+  const out = response()
+  await makeLoginHandler(world.deps)(request({
+    method: 'POST',
+    url: '/login?next=session%2F0123456789abcdef',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form({ username: 'admin', password: 'long enough!' }),
+  }), out)
+  assert.equal(out.seen.headers.location, './session/0123456789abcdef')
+})
+
+test('the climb ends at the mount root from any depth, which is what stops the redirect loop', () => {
+  assert.equal(upToMount('/'), '')
+  assert.equal(upToMount('/login'), '../')
+  assert.equal(upToMount('/session/0123456789abcdef'), '../../')
+  assert.equal(upToMount('/a/b/c/d'), '../../../../')
+  assert.equal(loginTarget('/'), 'login')
+  assert.equal(loginTarget('/session/0123456789abcdef'), '../../login')
+  // The regression this guards: a bounce spelled ./login answered at a deep path sends the
+  // browser to <deep>/login, which is itself a page path, so the challenge bounces again —
+  // and the reader sees "too many redirects" instead of a sign-in form.
+  assert.notEqual(loginTarget('/session/0123456789abcdef'), './login')
 })
 
 test('a verifier failure is answered by the Host, not by a form that cannot fix it', async () => {

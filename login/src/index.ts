@@ -218,6 +218,9 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
       authenticate,
       admit,
       listenerOrigin,
+      // Ask this host, in process, whether a landing path exists — the shell is served
+      // from the mount root, and a client-side route answers 404 even when signed in.
+      readResource: (request, peer) => webCtx.webServer.readResource(request, peer),
       // The root document belongs to whoever mounted a sign-in page there. Only that
       // plugin knows, and the service it registers is the observable fact.
       otherMethodsAtRoot: () => webCtx.get('remoteConnection') !== undefined,

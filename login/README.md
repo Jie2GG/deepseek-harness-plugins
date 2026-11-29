@@ -104,7 +104,7 @@ plugin_manager → install_bundle → target: D:\deepseek-harness-plugins\login
 | `POST /login` | anonymous | `application/x-www-form-urlencoded`，字段 `username`/`password`/`next`（setup 模式另有 `confirm`）。已有账号：成功 303 + `Set-Cookie`，口令错 401，限流 429 + `Retry-After`。空账号表：建号并直接登录（303），两次密码不一致 401，被别人抢先 409，`firstRunSetup: false` 时 403；其它 400/405 |
 | `GET`/`POST /logout` | required | 撤销本会话的 Peer，并清掉本浏览器呈现过的 `dsh-login-*` 与 `dsh-auth-*` cookie 副本；303 到 `./login?out=1` |
 | `GET`/`HEAD`/`POST /api/login/rpc` | 共享 `/api` 精确 Fetch 路由（仅 owner Peer 可达） | 方法白名单 `status`/`list`/`add`/`remove`/`setPassword`/`revoke`；`revoke` 按会话行展示的 8 字符标识寻址，前缀指向多个会话时拒绝而不是猜 |
-| `webserver/request` 中间件 | — | 只处理 `GET`/`HEAD` 且 `Accept` 含 `text/html` 的请求；先问 `connection.admit`（来源栅栏 + provider 链一次问完）：已登录 → 原路交回；缺凭据 → 302 到 `./login?next=…`（跳过 `token`/`login` query 与非页面路径）；**被栅栏拒绝（403）→ 就地出说明页，不再跳转**。API、资源与非 HTML 调用一个字节都不改 |
+| `webserver/request` 中间件 | — | 只处理 `GET`/`HEAD` 且 `Accept` 含 `text/html` 的请求；先问 `connection.admit`（来源栅栏 + provider 链一次问完）：已登录 → 原路交回；缺凭据 → 302 到登录页（`Location` 按当前深度逐级爬回挂载根，见「登录后落在哪」）；**被栅栏拒绝（403）→ 就地出说明页，不再跳转**。API、资源与非 HTML 调用一个字节都不改 |
 | `webserver/entry-url` | — | 追加 `{ label: 'login', url: <root>/login, open: false }` |
 
 会话 cookie：名字是 `dsh-login-<base64url(sha256(authority))>`，值是 `v1.<base64url body>.<base64url HMAC-SHA256>`，body 里带 `authority`、`sid`、`iat`、`exp`；属性固定为 `HttpOnly; SameSite=Strict; Path=/; Max-Age; Expires`，监听器是 TLS 时再加 `Secure`。签名密钥是 32 字节随机值，存在 `login/session-secret` 记录里，损坏时直接报错而不是重置（否则所有已登录浏览器会被静默踢掉）。
@@ -136,9 +136,19 @@ login: refused / with 403 from the source fence; Host=win-kdqjj112sbp:3080 Origi
 dsh --profile web --no-open --host 10.100.1.2 --port 3080 --trusted-host win-kdqjj112sbp
 ```
 
+### 登录成功后落在哪
+
+两条规则，都是为了让「登录成功」在浏览器里真的等于「看到 DSH 主页」：
+
+1. **跳转的 `Location` 逐级爬回挂载根。** 挑战可能回应任意深度的请求（`/session/01HQ…`），而相对 `Location` 是按*被答复的那个 URL 的目录*解析的：从 `/session/x` 写 `./login` 会去 `/session/login` —— 那不是登录页，且仍是页面路径，于是再被 302，`?next` 还越滚越歪，浏览器最终报重定向过多。插件按 Host 被请求的路径段数生成 `../`（`/` 下是 `login`，`/session/x` 下是 `../../login`），数的是**应用可见**的段数，所以剥前缀的反代下前缀原样保留，两种部署都落对。
+2. **`next` 只在主机真的服务那个地址时才用。** 这台主机只在挂载根提供应用外壳，`/session/<id>`、`/workspaces`、`/settings` 属于客户端路由——**即使完全已登录也是 404**（token 会话实测同样）。所以带 `next` 的 303 若直接落地，一次成功登录会被扔到 404，看起来像登录失败。登录签发会话后用 `webServer.readResource(request, peer)` **在进程内**探一次（不带 cookie、不做 Host 检查、不走网络）：服务就照原样落地（例如 `/export/log.jsonl` 这类真被服务的文件），不服务就落到应用根，并在 Host 日志写明原因；探针自己报错时**保留**读者要的路径，因为一个未知的答案不构成绕路的理由。已登录的浏览器点开 `/login?next=…` 走同一条规则。
+
+判定这两件事用的是 `scripts/browse-login.mjs`：它逐跳手动跟随重定向，每跳都保存 `Set-Cookie`，并按 `new URL(location, 当前 URL)` 解析——单次 `fetch(redirect:'follow')` 会丢掉中间跳的 cookie，曾把一次能用的登录读成死循环，这个教训写在脚本注释里。
+
 ## 已知限制
 
 - **会话不跨重启**：会话表在进程内存里，Host 重启后所有人都要重新登录（token cookie 反而更耐久）。这是「退出即刻生效」的代价。
+- **DSH 只在挂载根提供应用外壳**：`/session/<id>`、`/workspaces`、`/settings` 这类是客户端路由，主机对它们回 404——已登录的 token 会话也一样（实测）。因此登录成功默认落在应用根，由前端自己路由；只有 `next` 指向一个**真被服务**的地址才会原样落地。这不是本插件的选择，而是 `dsh-host-frontend-static` 的 fallback 语义，插件只是不去把成功登录变成一次 404。
 - **`/` 的默认落点被本插件接管，代价是那份 token+配对文档挪了位**：`claimRoot` 开着时，未登录访问 `/` 会 302 到 `/login`，于是 remote-connection 的「粘贴 token + 设备配对」卡片不再出现在 `/`，只能从 `/?login=token`（登录页底部有回链）或 `/login` 自己的入口进。它没有给第三方登录方式留插槽，所以这是让位而不是共存；不接受就用 `claimRoot: false` 完整还回去。启动时打印的 `?token=` URL 与 QR 兑换始终不受影响。
 - **首次设置向“第一个到达的人”开放**：窗口开着时，任何能通过 DSH Host/Origin 栅栏到达这个端口的访客都能建立第一个账号（同网段即同资格）。缓解是一次性窗口、页面事先写明、有账号即关闭、以及 `firstRunSetup: false` 可彻底关掉。已经用过一次的主机不会再经过这扇门。
 - **退出登录无法撤销别人的 token cookie**：token cookie 没有服务端撤销表，`/logout` 只能清本浏览器里的那一份副本。
@@ -180,6 +190,23 @@ dsh --profile web --no-open --host 127.0.0.1 --port 3080 \
 `--host` 只接受一个具体的本机 IPv4/IPv6 字面量，通配地址会被拒绝；`--public-url` 只公告、不授予信任，浏览器可见的 authority 必须再用 `--trusted-host` 点名。DSH 只看监听器自己的协议来决定 cookie 的 `Secure`，不看 `X-Forwarded-Proto`。
 
 ## 验收记录
+
+### 0.0.4 — 登录成功后进入 DSH 主页（2026-11-29，监听 `http://10.100.1.2:3080`）
+
+用户报告：登录成功后应正确跳入主页。用 `scripts/browse-login.mjs`（逐跳按浏览器语义解析 `Location` 并保存 `Set-Cookie`）复现出两个独立缺陷：`GET /session/<id>` 的 302 被解析成 `/session/login` 并继续被 302，10 跳仍未落地；即使登录本身成功，带着指向客户端路由的 `next` 也会落在 404 上。修复后同一套链路实测：
+
+| 浏览器动作 | 实测落地 |
+| --- | --- |
+| 冷开 `/` | `302 → login` → `/login` 200 登录页 |
+| 提交登录表单 | `303 → ./` → `/` **200 DSH 应用外壳（含 boot graph）** |
+| 开深链 `/session/0123456789abcdef` | `302 → ../../login?next=session%2F012…` → `/login?next=…` 200 登录页（不再打转） |
+| 从那次弹回登录 | `303 → ./` → `/` **200 DSH 应用外壳**（`next` 指向未被服务的客户端路由，故落主页并记日志） |
+| 已登录再点 `/login` | `303 → ./` → `/` 200 应用外壳 |
+| `GET /logout` | `303 → ./login?out=1` 200 登录页（带「已退出」提示） |
+| 退出后开 `/` | `302 → login` 200 登录页 |
+
+同时确认这台主机对已登录会话的深链确实回 404（`/session/abc`、`/workspaces`、`/settings`、`/export` 皆 404，仅 `/` 出外壳），所以"落到主页"是正确行为而不是掩盖。回归：离线 `node:test` **115 项全绿**（新增爬升拼法、404 改落主页、服务中路径保留、探针异常时保留、无探针时维持原契约）；实机 `verify-live.mjs` **39 项断言全部符合预期**（exit 0）。链路记录存 `artifacts/0.0.2/browse-chain.txt`。
+
 
 ### 0.0.3 — `forbidden` 不再被伪装成登录失败（2026-11-29，监听 `http://10.100.1.2:3080`）
 

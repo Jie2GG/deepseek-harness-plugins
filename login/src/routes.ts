@@ -89,6 +89,16 @@ export interface LoginRouteDeps {
    * when the bind has no URL form (a non-loopback zoned address).
    */
   listenerOrigin: () => string | null
+  /**
+   * Ask, in process, what this host would serve at a path for the given Peer.
+   *
+   * The webserver answers this without a cookie, a `Host` check, or a network hop, which
+   * makes it the honest way to learn whether a landing target exists at all: this host
+   * serves the application shell from the mount root and answers a client-side route such
+   * as `/session/<id>` with a bare 404 even for a fully signed-in browser. A composition
+   * that carries no reader simply keeps the path the reader asked for.
+   */
+  readResource?: (request: Request, peer: PeerScope) => Promise<Response>
   /** Whether another sign-in method is reachable at the root, which decides the page's alternative link. */
   otherMethodsAtRoot: () => boolean
   /**
@@ -146,6 +156,65 @@ export function safeNext(raw: unknown): string {
  */
 export function nextTarget(next: string): string {
   return next === '' ? './' : `./${next}`
+}
+
+/**
+ * The climb from an app-visible path back to the mount root, as a relative URL.
+ *
+ * A `Location` is resolved by the browser against the URL of the request that was
+ * answered, not against the mount. So a redirect spelled `./login` from a deep path like
+ * `/session/01HQ…` lands on `/session/login`: the reader never sees the sign-in page, and
+ * because that answer is itself a page path the challenge redirects again, the browser
+ * spins until it gives up on too many redirects. Climbing one `../` per path segment the
+ * Host was asked for is what makes the answer mean the mount root — and it stays correct
+ * behind a prefix-stripping proxy, because the proxy's own prefix is not part of those
+ * segments, so the climb leaves it exactly where the browser put it.
+ * @param pathname - the path as the Host sees it, mount prefix already removed.
+ * @returns a relative prefix that ends at the mount root; empty for the root itself.
+ */
+export function upToMount(pathname: string): string {
+  const segments = pathname.split('/').filter(segment => segment !== '').length
+  return '../'.repeat(segments)
+}
+
+/**
+ * The login page's address, spelled so a browser lands on it from any depth.
+ * @param pathname - the path the reader was actually asking for.
+ * @returns the relative Location prefix plus `login`.
+ */
+export function loginTarget(pathname: string): string {
+  return `${upToMount(pathname)}login`
+}
+
+/**
+ * Choose where a signed-in browser actually goes.
+ *
+ * A reader bounced from `/session/01HQ…` reasonably expects to come back there, and the
+ * redirect would take them there — except that this host serves the application shell from
+ * the mount root and answers a client-side route with a bare 404, for a token session
+ * exactly as for a password one. Landing a *successful* login on that 404 reads precisely
+ * like the login having failed. So a carried path is honoured only when the host really
+ * serves it, and otherwise the answer is the home page — the thing the reader was trying to
+ * reach in the first place.
+ * @param deps - the plugin's facts, including the in-process resource reader when mounted.
+ * @param peer - the session's own Peer, which is what the probe asks as.
+ * @param next - the sanitized mount-relative path the reader was bounced from.
+ * @returns the path to land on; empty means the mount root.
+ */
+async function resolveLanding(deps: LoginRouteDeps, peer: PeerScope, next: string): Promise<string> {
+  if (next === '' || deps.readResource === undefined) return next
+  const [path] = next.split('?')
+  try {
+    const probe = await deps.readResource(new Request(`http://dsh.invalid/${next}`), peer)
+    if (probe.status === 200 || probe.status === 204 || probe.status === 304) return next
+    deps.log?.(`login: /${path ?? next} is not served by this host (it answers ${String(probe.status)} even for a signed-in browser), so the session lands on the application root instead`)
+  } catch (error: unknown) {
+    // A probe that could not run says nothing about the path. Keeping it is the choice that
+    // cannot turn a working host into a detour.
+    deps.log?.(`login: could not probe the landing path /${path ?? next} (${error instanceof Error ? error.message : String(error)}); keeping it`)
+    return next
+  }
+  return ''
 }
 
 /**
@@ -235,10 +304,11 @@ async function establishSession(
   const now = Date.now()
   const lifetimeMs = deps.config.sessionLifetimeHours * 60 * 60 * 1000
   const { session } = await deps.sessions.create(username, now)
+  const landing = await resolveLanding(deps, session.peer, next)
   const value = signSessionCookie({ v: 1, authority, sid: session.sid, iat: now, exp: session.expiresAt }, deps.secret)
   send(response, 303, {
     ...REDIRECT_HEADERS,
-    location: nextTarget(next),
+    location: nextTarget(landing),
     'set-cookie': sessionCookieHeader(cookieName(authority), value, session.expiresAt, Math.floor(lifetimeMs / 1000), deps.secure()),
   })
 }
@@ -424,8 +494,10 @@ export function makeLoginHandler(deps: LoginRouteDeps) {
     const admission = deps.authenticate(request)
       if ('peer' in admission) {
         // Already signed in by some provider: the form would only invite a second
-        // credential into a browser that does not need one.
-        send(response, 303, { ...REDIRECT_HEADERS, location: nextTarget(safeNext(url.searchParams.get('next'))) })
+        // credential into a browser that does not need one. The same landing rule applies,
+        // so a stale link cannot send a signed-in reader to a 404 either.
+        const target = safeNext(url.searchParams.get('next'))
+        send(response, 303, { ...REDIRECT_HEADERS, location: nextTarget(await resolveLanding(deps, admission.peer, target)) })
         return
       }
     const html = await renderDocument(request, deps, {
@@ -585,9 +657,12 @@ export function registerLoginRoutes(ctx: Context, deps: LoginRouteDeps): void {
       const path = url.pathname.slice(1)
       const query = url.search === '' ? '' : url.search.slice(1)
       const target = safeNext(query === '' ? path : `${path}?${query}`)
+      // The climb is what makes this mean "the sign-in page of this mount" rather than
+      // "a page called login somewhere under the path the reader asked for".
+      const login = loginTarget(url.pathname)
       send(response, 302, {
         ...REDIRECT_HEADERS,
-        location: target === '' ? './login' : `./login?next=${encodeURIComponent(target)}`,
+        location: target === '' ? login : `${login}?next=${encodeURIComponent(target)}`,
       })
     }), 'login: page challenge')
   }
