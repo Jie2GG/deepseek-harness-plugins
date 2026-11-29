@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="An account and password sign-in card leads to the application window, beside the launch-token path that stays untouched">
+  <!-- Sign-in card: one account field, one masked password field, one action. -->
+  <rect x="48" y="52" width="196" height="196" rx="14" fill="none" stroke="#58a6ff" stroke-width="2.2"/>
+  <path d="M74 82h74" fill="none" stroke="#8b949e" stroke-width="3.4" stroke-linecap="round"/>
+  <rect x="74" y="100" width="144" height="26" rx="6" fill="none" stroke="#8b949e" stroke-width="1.6"/>
+  <path d="M84 113h46" fill="none" stroke="#58a6ff" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="74" y="136" width="144" height="26" rx="6" fill="none" stroke="#8b949e" stroke-width="1.6"/>
+  <circle cx="86" cy="149" r="2.6" fill="#d29922"/>
+  <circle cx="96" cy="149" r="2.6" fill="#d29922"/>
+  <circle cx="106" cy="149" r="2.6" fill="#d29922"/>
+  <circle cx="116" cy="149" r="2.6" fill="#d29922"/>
+  <circle cx="126" cy="149" r="2.6" fill="#d29922"/>
+  <rect x="74" y="176" width="144" height="30" rx="15" fill="#1f6feb"/>
+  <path d="M132 191h28" fill="none" stroke="#f0f6fc" stroke-width="3" stroke-linecap="round"/>
+  <!-- The session this card mints travels to the application window. -->
+  <path d="M256 150h44" fill="none" stroke="#56d364" stroke-width="3" stroke-linecap="round"/>
+  <path d="M292 138l14 12-14 12" fill="none" stroke="#56d364" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Two credentials on one host: this plugin's session, and the untouched token path. -->
+  <rect x="74" y="262" width="118" height="18" rx="9" fill="none" stroke="#d29922" stroke-width="2"/>
+  <path d="M88 271h14M108 271h14M128 271h14" fill="none" stroke="#d29922" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+  <rect x="204" y="262" width="118" height="18" rx="9" fill="none" stroke="#58a6ff" stroke-width="2" opacity="0.8"/>
+  <path d="M218 271h14M238 271h14M258 271h14" fill="none" stroke="#58a6ff" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+  <!-- The application window, reached the same way by either credential. -->
+  <rect x="336" y="52" width="256" height="196" rx="14" fill="none" stroke="#8b949e" stroke-width="2"/>
+  <path d="M336 86h256" fill="none" stroke="#8b949e" stroke-width="1.4" opacity="0.7"/>
+  <circle cx="356" cy="69" r="4.5" fill="#ff7b72"/>
+  <circle cx="372" cy="69" r="4.5" fill="#d29922"/>
+  <circle cx="388" cy="69" r="4.5" fill="#56d364"/>
+  <rect x="356" y="102" width="122" height="26" rx="13" fill="#1f6feb" opacity="0.35"/>
+  <path d="M370 115h74" fill="none" stroke="#58a6ff" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="420" y="138" width="150" height="26" rx="13" fill="none" stroke="#8b949e" stroke-width="1.6"/>
+  <path d="M436 151h98" fill="none" stroke="#8b949e" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="356" y="174" width="96" height="26" rx="13" fill="#1f6feb" opacity="0.35"/>
+  <path d="M370 187h56" fill="none" stroke="#58a6ff" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M486 220h60" fill="none" stroke="#56d364" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M494 196l8 12-8 12" fill="none" stroke="#56d364" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

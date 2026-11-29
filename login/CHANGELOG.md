@@ -1,0 +1,20 @@
+# CHANGELOG
+
+版本号三段语义（大版本 / 用户认可版本 / Agent 自动迭代版本）见 [../CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
+
+## 0.0.1
+
+首个可用版本：外部浏览器可以用账号密码登录，本机 launch token 路径不变。
+
+- **登录凭据**：新增第三个 `connection.authentication` provider，只认自己签的 `dsh-login-<sha256(authority)>` 会话 cookie；`v1.<body>.<HMAC-SHA256>` 格式、authority 绑定（HTTP 用 `host:port`、HTTPS 用 origin）、绝对寿命不续期，属性为 `HttpOnly; SameSite=Strict; Path=/`，TLS 监听加 `Secure`。签名密钥是凭据记录 `login/session-secret` 里的 32 字节随机值，记录损坏时报错而非重置。
+- **登录入口**：`/login`（`GET` 出文档、`POST` 校验）与 `/logout`（`required`）。文档是服务端渲染的纯 HTML 表单，禁脚本可用，按 `Accept-Language` 出中英文，失败文案按 code 选择而不回显 Host 的英文消息；`/login` 只注册一条 exact 路由（webserver 对重复路径会抛错）。所有链接与跳转一律目录相对，以适配剥离前缀的反代。
+- **开放重定向防线**：`next` 只接受由普通字符组成的相对路径（可带 query），`//host`、`http://host`、`\host`、含 `..` 或空段、超 512 字符一律回落应用根；凭据只走响应头，不进 URL。
+- **账号存储**：`login/accounts` grant 记录保存 `username + 16 字节随机盐 + 64 字节 scrypt(N=16384,r=8,p=1) 摘要 + 参数 + 时间戳`；读写一律走 `ctx.credentials.modifyRecord`，进程内串行化写；损坏的记录（版本不认识、盐或摘要不可解码、`N` 非 2 的幂、用户名重复）在读、登录、保存三处都报 `storage-error` 并指名字段与处理位置，不被当作空表。口令只单向进入，任何返回体都不带盐或摘要。
+- **会话与权限**：会话表在插件作用域内存里，每个会话一个 `{ kind: 'owner' }` Peer，因此登录用户与本机 token 用户同权（owner 不经 remoteAccess 策略，`/api` 精确 Fetch 路由只放行 owner）；退出登录先摘表再 `dispose()` Peer，所以同 cookie 的下一次请求立即 401；`maxSessions` 超限淘汰最久未用的会话；Host 重启结束全部会话。
+- **限流**：按账号名的滑动失败窗口（默认 8 次 / 60 秒）超限返回 429 与 `Retry-After`；未知账号也付一次 scrypt 推导，使时序上分不出「账号不存在」与「密码不对」；`minLoginIntervalMs` 用固定间隔把尝试摊开（等待落在响应上，从不拒绝合法读者）。
+- **退出登录的清理范围**：清掉本浏览器实际呈现过的 `dsh-login-*` 与 `dsh-auth-*` cookie 副本（token cookie 名可由 authority 推出，无需它的密钥），无关 cookie 一概不动。
+- **配置**：`enabled`、`sessionLifetimeHours`、`maxSessions`、`maxFailures`、`failureWindowSeconds`、`minLoginIntervalMs`、`redirectUnauthenticated`、`claimRoot`、`bootstrap{username,passwordRef}`，全部有默认值；`bootstrap` 只在账号表为空时落地一次，密码取凭据引用（存储值优先，回落启动环境变量）。
+- **挑战中间件**：`redirectUnauthenticated` 打开时，未登录的 HTML 导航 302 到 `./login?next=…`；带 `token`/`login` query、`/`（除非 `claimRoot`）、`/login`、`/logout`、`/connect`、`/api/`、`/pairing/` 以及非 HTML 请求一律放行，provider 报 503 时也不改道。`webserver/entry-url` 追加 `open:false` 的 `/login` 入口。
+- **设置页**：`settings.section`（`id: login`，`order: 26`）加图标，含登录状态卡、账号列表与删除、添加账号、改密码、在线会话列表（每行可按其展示的 8 字符标识结束那个浏览器的会话）与退出入口；文案走 `settings.login` 命名空间的中英词典，其余语言回落英文。浏览器侧调用 `/api/login/rpc`（`status`/`list`/`add`/`remove`/`setPassword`/`revoke`），沿用同仓 `ssh` 插件的 classic-script 形状与 finalize 校验。
+- **会话寻址**：`SessionTable` 新增 `revokePrefix`，按会话标识前缀寻址（前缀短于一行展示的 8 字符即拒绝，命中多个则报 `ambiguous` 并一个都不动），并开放 `mintSid` 接缝供测试固定标识；设置页据此可以踢掉别的浏览器，而不必把完整会话标识交出去。
+- **测试**：90 个离线用例覆盖 base64url 往返与规范性、scrypt 摘要与损坏参数、cookie 验签/过期/authority 与 scheme 绑定、provider 链上的互不越界、会话淘汰/撤销/前缀寻址、失败窗口与节流、`next` 白名单、`/login` 各状态码与 cookie 属性、`/logout` 的清理范围、store 记录损坏与写串行化、RPC 白名单与错误映射、登录文档的语言与转义。另有 `scripts/verify-live.mjs` 在运行中的 Host 上跑 31 项 HTTP 断言（含 token 路径与根登录文档的回归）。

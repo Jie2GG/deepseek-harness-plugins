@@ -15,6 +15,7 @@ commit 同步本表。「状态」列仅限 `stable` / `experimental` / `depreca
 | 插件目录 | 包名（`@jie2gg/dsh-plugin-*`） | 简介 | 状态 |
 | --- | --- | --- | --- |
 | `ssh/` | `@jie2gg/dsh-plugin-ssh` | 在设置页管理命名 SSH 目标与凭据（密钥 / 密码）；`ssh_client` 工具把别名清单交给模型按对话选择，可远程执行（长任务可挂后台）、读写与精确编辑文件、scp 上传下载 | experimental |
+| `login/` | `@jie2gg/dsh-plugin-login` | 给外部访问加一条账号密码通道：匿名 `/login` 登录页、属于自己的会话 cookie（`dsh-login-*`）、设置页管账号/改密/踢掉其它浏览器会话（密码只存加盐摘要，失败尝试限流）；本机 launch token、配对与 QR 登录全部照旧，登录成功后等同本机 owner 权限 | experimental |
 
 ## 使用
 

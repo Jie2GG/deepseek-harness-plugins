@@ -1,0 +1,440 @@
+/**
+ * The HTTP this plugin owns: the anonymous sign-in routes, the sign-out route, the
+ * page-shaped challenge in front of the application, and its advertised entry.
+ *
+ * Three rules shape this module, and each one exists because a login page can be
+ * subverted in exactly that way.
+ *
+ * 1. **Every path this module emits is relative.** Behind a prefix-stripping proxy
+ *    the Host sees `/login` while the browser believes it is at `/ui/login`, so a
+ *    `Location` of `/login` would leave the mount behind. The form action, the
+ *    redirect targets, and the links are all written against the document's own
+ *    directory, which is the mount.
+ * 2. **`next` is a path, never a URL.** A reader controls it, and an unchecked
+ *    `Location` is an open redirect that hands a freshly signed-in browser to someone
+ *    else's host. Only a relative path of ordinary characters survives; `//evil.example`
+ *    and `https://evil.example` both fall back to the application root.
+ * 3. **A success is a 303 to a clean URL.** The credential travels in a response
+ *    header, never in a query string, so no bookmark, log line, or `Referer` ever
+ *    holds this plugin's session value.
+ *
+ * One route owns `/login` for both methods, because the webserver's route table
+ * treats a path as a composition-level contract and refuses a second registration of
+ * the same one.
+ *
+ * @module @jie2gg/dsh-plugin-login/routes
+ */
+
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Context } from '@deepseek-ai/cordis'
+import type { PeerAdmission, PeerScope } from '@deepseek-ai/dsh-client-connection'
+import type { WebEntryUrl } from '@deepseek-ai/dsh-host-webserver'
+import { COOKIE_PREFIX, cookieName, expireCookieHeader, requestAuthority, sessionCookieHeader, signSessionCookie } from './cookie.ts'
+import { LoginError } from './types.ts'
+import type { LoginFailure } from './types.ts'
+import type { AccountStore } from './store.ts'
+import type { SessionTable } from './sessions.ts'
+import type { FailureWindow, Pacer } from './limiter.ts'
+import { PAGE_HEADERS, pickLanguage, renderLoginPage } from './login-page.ts'
+import type { LoginConfig } from './config.ts'
+
+/** The cookie-name prefix the default Token provider mints, so sign-out can name it. */
+const TOKEN_COOKIE_PREFIX = 'dsh-auth-'
+
+/** The whole form budget for one sign-in attempt. */
+const MAX_FORM_BYTES = 64 * 1024
+
+/**
+ * What a redirect sends: every header the document sends, minus a content type.
+ *
+ * A 303 and a 302 answer with a location and no body, so promising `text/html`
+ * would describe a document that never arrives. The cache, referrer, sniffing, and
+ * content-security decisions still belong on the answer.
+ */
+const REDIRECT_HEADERS: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(Object.entries(PAGE_HEADERS).filter(([name]) => name !== 'content-type')),
+)
+
+/** What the routes need from the plugin scope. */
+export interface LoginRouteDeps {
+  /** Tuned behavior of this activation. */
+  config: LoginConfig
+  /** Where the accounts are. */
+  store: AccountStore
+  /** Which sessions are live. */
+  sessions: SessionTable
+  /** Who is currently held out. */
+  limiter: FailureWindow
+  /** How fast one account may try. */
+  pacer: Pacer
+  /** This activation's cookie-signing key. */
+  secret: Buffer
+  /** Whether the receiving listener serves TLS; only that decides the cookie's audience and `Secure` flag. */
+  secure: () => boolean
+  /** Credential-only admission across every registered provider, which is how "already signed in?" is answered. */
+  authenticate: (request: IncomingMessage) => PeerAdmission
+  /** Whether another sign-in method is reachable at the root, which decides the page's alternative link. */
+  otherMethodsAtRoot: () => boolean
+}
+
+/**
+ * Read one request header.
+ * @param request - the incoming request.
+ * @param name - the lowercase header name.
+ * @returns the joined value, or `undefined`.
+ */
+function header(request: IncomingMessage, name: string): string | undefined {
+  const value = request.headers[name]
+  if (value === undefined) return undefined
+  return Array.isArray(value) ? value.join(', ') : value
+}
+
+/**
+ * Decide whether a submitted `next` may become a redirect target.
+ *
+ * Accepted: a relative path of ordinary characters, optionally with a query.
+ * Refused, in favor of the application root: anything absolute-looking (`//host`,
+ * `http://host`, `\host`), anything with an empty or dot segment, anything carrying a
+ * character an authority could hide in, and anything longer than 512 characters.
+ * @param raw - the value the form or the query supplied, if any.
+ * @returns the safe relative form without its leading slash; empty means the root.
+ */
+export function safeNext(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const value = raw.trim()
+  if (value === '' || value === '/' || value.length > 512) return ''
+  const parts = value.split('?')
+  const path = parts[0] as string
+  if (parts.length > 2 || path === '') return ''
+  if (!/^[A-Za-z0-9][A-Za-z0-9._~!$&'()*+,;=:@/-]*$/u.test(path)) return ''
+  if (path.split('/').some(segment => segment === '' || segment === '.' || segment === '..')) return ''
+  if (parts.length === 2) {
+    const query = parts[1] as string
+    if (!/^[A-Za-z0-9._~!$&'()*+,;=:@/?[\]-]*$/u.test(query)) return ''
+    return `${path}?${query}`
+  }
+  return path
+}
+
+/**
+ * Turn a sanitized `next` into a redirect target beside this document.
+ * @param next - the relative path {@link safeNext} accepted, or empty.
+ * @returns the `Location` value.
+ */
+export function nextTarget(next: string): string {
+  return next === '' ? './' : `./${next}`
+}
+
+/**
+ * Read a request body under a hard ceiling.
+ * @param request - the incoming request.
+ * @param limit - maximum bytes to accept before refusing.
+ * @returns the body as text.
+ * @throws {LoginError} `bad-input` when the body exceeds the ceiling.
+ */
+async function readBody(request: IncomingMessage, limit: number): Promise<string> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const part of request) {
+    const chunk = Buffer.isBuffer(part) ? part : Buffer.from(part as string)
+    size += chunk.byteLength
+    if (size > limit) throw new LoginError('bad-input', 'The submitted form is too large.', { field: 'form' })
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/**
+ * Own one response.
+ * @param response - the response this handler holds.
+ * @param status - the HTTP status.
+ * @param headers - the headers to write.
+ * @param body - the body, omitted for a redirect and for `HEAD`.
+ */
+function send(response: ServerResponse, status: number, headers: Record<string, string | string[]>, body?: string): void {
+  response.writeHead(status, headers)
+  response.end(body)
+}
+
+/**
+ * Render the sign-in document as this Host sees the request.
+ * @param request - the incoming request.
+ * @param deps - the plugin's facts.
+ * @param options - the return path, the last failure, and whether the reader just signed out.
+ * @returns the document text.
+ */
+async function renderDocument(
+  request: IncomingMessage,
+  deps: LoginRouteDeps,
+  options: { next: string; error?: LoginFailure; signedOut?: boolean },
+): Promise<string> {
+  // An unreadable account list is shown as "no account yet" rather than as a stack
+  // trace: the reader cannot fix storage, and the sign-in attempt will say so anyway.
+  const accounts = await deps.store.count().catch(() => 0)
+  return renderLoginPage({
+    language: pickLanguage(header(request, 'accept-language')),
+    next: options.next,
+    ...(options.error === undefined ? {} : { error: options.error }),
+    ...(options.signedOut === undefined ? {} : { signedOut: options.signedOut }),
+    accountsConfigured: accounts > 0,
+    plainHttp: !deps.secure(),
+    otherMethods: deps.otherMethodsAtRoot(),
+  })
+}
+
+/**
+ * Answer `POST /login`: verify the pair, then mint a session and its cookie.
+ * @param request - the incoming request, whose body this handler reads.
+ * @param response - the owned response.
+ * @param deps - the plugin's facts.
+ * @returns resolution once the response is complete.
+ */
+async function submitLogin(request: IncomingMessage, response: ServerResponse, deps: LoginRouteDeps): Promise<void> {
+  const contentType = header(request, 'content-type') ?? ''
+  if (!contentType.toLowerCase().includes('application/x-www-form-urlencoded')) {
+    send(response, 400, { ...REDIRECT_HEADERS, 'content-type': 'text/plain; charset=utf-8' }, 'Expected an application/x-www-form-urlencoded form.\n')
+    return
+  }
+  /* v8 ignore next -- node:http always supplies url on server requests. */
+  const url = new URL(request.url ?? '/', 'http://dsh.invalid')
+  const queryNext = safeNext(url.searchParams.get('next'))
+  let username = ''
+  let password = ''
+  let next = queryNext
+  try {
+    const form = new URLSearchParams(await readBody(request, MAX_FORM_BYTES))
+    username = form.get('username') ?? ''
+    password = form.get('password') ?? ''
+    // The hidden field carries the path the challenge noticed; a query parameter the
+    // reader typed themselves outranks it.
+    if (next === '') next = safeNext(form.get('next'))
+  } catch (error: unknown) {
+    const failure: LoginFailure = error instanceof LoginError
+      ? error.toFailure()
+      : { code: 'bad-input', message: 'The form could not be read.' }
+    send(response, 400, PAGE_HEADERS, await renderDocument(request, deps, { next, error: failure }))
+    return
+  }
+
+  const key = username.trim().toLowerCase() || 'unknown'
+  const held = deps.limiter.state(key)
+  if (held.retryAfterMs > 0) {
+    const seconds = Math.max(1, Math.ceil(held.retryAfterMs / 1000))
+    send(response, 429, { ...PAGE_HEADERS, 'retry-after': String(seconds) }, await renderDocument(request, deps, {
+      next,
+      error: { code: 'locked', message: 'Too many failed attempts for this account.', retryAfterSeconds: seconds },
+    }))
+    return
+  }
+
+  await deps.pacer.wait(key)
+  let account: Awaited<ReturnType<AccountStore['authenticate']>>
+  try {
+    account = await deps.store.authenticate(username, password)
+  } catch (error: unknown) {
+    if (error instanceof LoginError && error.code === 'bad-input') {
+      send(response, 401, PAGE_HEADERS, await renderDocument(request, deps, { next, error: error.toFailure() }))
+      return
+    }
+    const failure: LoginFailure = error instanceof LoginError
+      ? error.toFailure()
+      : { code: 'storage-error', message: 'The stored accounts could not be read.' }
+    send(response, 500, PAGE_HEADERS, await renderDocument(request, deps, { next, error: failure }))
+    return
+  }
+
+  if (account === undefined) {
+    const after = deps.limiter.record(key)
+    const seconds = after.retryAfterMs > 0 ? Math.max(1, Math.ceil(after.retryAfterMs / 1000)) : undefined
+    const failure: LoginFailure = seconds === undefined
+      ? { code: 'denied', message: 'That account and password do not match.' }
+      : { code: 'locked', message: 'Too many failed attempts for this account.', retryAfterSeconds: seconds }
+    send(response, seconds === undefined ? 401 : 429, {
+      ...PAGE_HEADERS,
+      ...(seconds === undefined ? {} : { 'retry-after': String(seconds) }),
+    }, await renderDocument(request, deps, { next, error: failure }))
+    return
+  }
+
+  deps.limiter.clear(key)
+  const authority = requestAuthority(request.headers, deps.secure())
+  if (authority === undefined) {
+      send(response, 400, { ...REDIRECT_HEADERS, 'content-type': 'text/plain; charset=utf-8' }, 'The request carried no usable Host header.\n')
+    return
+  }
+  const now = Date.now()
+  const lifetimeMs = deps.config.sessionLifetimeHours * 60 * 60 * 1000
+  const { session } = await deps.sessions.create(account.username, now)
+  const value = signSessionCookie({ v: 1, authority, sid: session.sid, iat: now, exp: session.expiresAt }, deps.secret)
+  send(response, 303, {
+    ...REDIRECT_HEADERS,
+    location: nextTarget(next),
+    'set-cookie': sessionCookieHeader(cookieName(authority), value, session.expiresAt, Math.floor(lifetimeMs / 1000), deps.secure()),
+  })
+}
+
+/**
+ * Answer the `/login` route, both the document and the submission.
+ * @param deps - the plugin's facts.
+ * @returns the registered handler.
+ */
+export function makeLoginHandler(deps: LoginRouteDeps) {
+  return async function handleLogin(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const method = request.method ?? 'GET'
+    if (method === 'POST') {
+      await submitLogin(request, response, deps)
+      return
+    }
+    if (method !== 'GET' && method !== 'HEAD') {
+      send(response, 405, { ...PAGE_HEADERS, 'content-type': 'text/plain; charset=utf-8', allow: 'GET, HEAD, POST' }, 'This route accepts GET, HEAD, and POST.\n')
+      return
+    }
+    /* v8 ignore next -- node:http always supplies url on server requests. */
+    const url = new URL(request.url ?? '/', 'http://dsh.invalid')
+    const admission = deps.authenticate(request)
+      if ('peer' in admission) {
+        // Already signed in by some provider: the form would only invite a second
+        // credential into a browser that does not need one.
+        send(response, 303, { ...REDIRECT_HEADERS, location: nextTarget(safeNext(url.searchParams.get('next'))) })
+        return
+      }
+    const html = await renderDocument(request, deps, {
+      next: safeNext(url.searchParams.get('next')),
+      ...(url.searchParams.has('out') ? { signedOut: true } : {}),
+    })
+    send(response, 200, PAGE_HEADERS, method === 'HEAD' ? undefined : html)
+  }
+}
+
+/**
+ * Answer `/logout`: retire this browser's session, then clear the credentials its
+ * request still carries.
+ *
+ * A session of this plugin is revoked in the Host's table, which makes the refusal
+ * immediate. The launch-Token cookie has no revocation list for anyone to write to,
+ * so clearing its browser-side copy is the strongest sign-out that exists; the
+ * address the Host printed still works, exactly as the product documents it.
+ * @param deps - the plugin's facts.
+ * @returns the registered handler.
+ */
+export function makeLogoutHandler(deps: LoginRouteDeps) {
+  return async function handleLogout(request: IncomingMessage, response: ServerResponse, peer?: PeerScope): Promise<void> {
+    if (peer !== undefined) {
+      const sid = deps.sessions.sidOfPeer(peer.id)
+      if (sid !== undefined) await deps.sessions.revoke(sid)
+    }
+    const cookies = [...new Set(presentedCredentialNames(request))].map(name => expireCookieHeader(name, deps.secure()))
+    send(response, 303, {
+      ...REDIRECT_HEADERS,
+      location: './login?out=1',
+      ...(cookies.length === 0 ? {} : { 'set-cookie': cookies }),
+    })
+  }
+}
+
+/**
+ * The credential cookie names this browser actually holds for this authority.
+ *
+ * The Token provider's name is a digest of the authority, reproducible without its
+ * signing key, but a browser that signed in to several ports of one host carries
+ * several such names and sends them all. Naming only what the request presents is
+ * what keeps the answer honest: an expired cookie for a name the browser never sent
+ * would be noise, and the ones it did send are the ones that could authenticate it
+ * again.
+ * @param request - the incoming request.
+ * @returns the names to expire.
+ */
+function presentedCredentialNames(request: IncomingMessage): string[] {
+  const raw = header(request, 'cookie') ?? ''
+  const names: string[] = []
+  for (const segment of raw.split(';')) {
+    const at = segment.indexOf('=')
+    if (at === -1) continue
+    const name = segment.slice(0, at).trim()
+    if (name.startsWith(COOKIE_PREFIX) || name.startsWith(TOKEN_COOKIE_PREFIX)) names.push(name)
+  }
+  return names
+}
+
+/**
+ * Whether a pathname is a page a reader would stand in front of, rather than a route
+ * someone else owns or a file a page loads.
+ *
+ * The distinction matters because some of those routes answer an unauthenticated
+ * browser *successfully* — the client bundle route, the pairing script, an asset — and
+ * sending one of them to a sign-in form would break a page rather than rescue it. A
+ * last segment carrying a dot is a file: an asset, a manifest, a download.
+ * @param pathname - the request path as the Host sees it, mount prefix already removed.
+ * @returns true when only a sign-in can answer this request.
+ */
+export function isPageNavigation(pathname: string): boolean {
+  if (pathname === '/login' || pathname === '/logout' || pathname === '/connect') return false
+  if (pathname.startsWith('/api/') || pathname.startsWith('/pairing/') || pathname.startsWith('/plugins/')) return false
+  const last = pathname.slice(pathname.lastIndexOf('/') + 1)
+  return !last.includes('.')
+}
+
+/**
+ * Register everything this plugin puts in front of a browser.
+ * @param ctx - the plugin scope, already carrying `webServer`.
+ * @param deps - the plugin's facts.
+ */
+export function registerLoginRoutes(ctx: Context, deps: LoginRouteDeps): void {
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact', path: '/login', auth: 'anonymous', handler: makeLoginHandler(deps),
+  }), 'login: /login')
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact', path: '/logout', auth: 'required', handler: makeLogoutHandler(deps),
+  }), 'login: /logout')
+  if (deps.config.redirectUnauthenticated) {
+    ctx.effect(() => ctx.on('webserver/request', async (request, response, next) => {
+      const method = request.method ?? 'GET'
+      if (method !== 'GET' && method !== 'HEAD') {
+        await next()
+        return
+      }
+      /* v8 ignore next -- node:http always supplies url on server requests. */
+      const url = new URL(request.url ?? '/', 'http://dsh.invalid')
+      // A token exchange and a QR exchange own their own documents, and neither is
+      // this plugin's business.
+      if (url.searchParams.has('token') || url.searchParams.has('login')) {
+        await next()
+        return
+      }
+      const root = url.pathname === '/'
+      if (root && !deps.config.claimRoot) {
+        await next()
+        return
+      }
+      if (!isPageNavigation(url.pathname)) {
+        await next()
+        return
+      }
+      if (!(header(request, 'accept') ?? '').includes('text/html')) {
+        await next()
+        return
+      }
+      const admission = deps.authenticate(request)
+      if ('peer' in admission) {
+        await next()
+        return
+      }
+      if (admission.rejection !== 401) {
+        // A 503 says a verifier failed: that is the Host's problem to answer, and a
+        // form cannot fix it.
+        await next()
+        return
+      }
+      const path = url.pathname.slice(1)
+      const query = url.search === '' ? '' : url.search.slice(1)
+      const target = safeNext(query === '' ? path : `${path}?${query}`)
+      send(response, 302, {
+        ...REDIRECT_HEADERS,
+        location: target === '' ? './login' : `./login?next=${encodeURIComponent(target)}`,
+      })
+    }), 'login: page challenge')
+  }
+  ctx.effect(() => ctx.on('webserver/entry-url', (baseUrl: string, entries: WebEntryUrl[]) => {
+    entries.push({ label: 'login', url: new URL('./login', baseUrl).href, open: false })
+  }), 'login: entry url')
+}

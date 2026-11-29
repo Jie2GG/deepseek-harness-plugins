@@ -1,0 +1,13 @@
+minimumReleaseAgeExclude:
+  - '@deepseek-ai/cordis@4.2.0-alpha.2'
+  - '@deepseek-ai/cosmokit@1.10.0-alpha.2'
+  - '@deepseek-ai/dsh-brand@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-connection@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-credentials@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-error@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-host-webserver@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-launch-environment@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-scope@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-typert-protocol@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-util-values@0.2.3-alpha.3'
+  - '@deepseek-ai/schemastery@3.20.0-alpha.2'

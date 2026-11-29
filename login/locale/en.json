@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Login accounts",
+    "description": "Signs a browser into this host with an account and a password: an anonymous `/login` page, a session cookie of its own, and a Settings → Login accounts page that adds accounts, replaces passwords, and ends another browser's session — all beside the launch token, pairing, and QR paths, which keep working unchanged. Passwords are stored only as salted digests in the credential store, attempts on one account are rate limited, and a session ends when it expires, when this browser signs out, or when the host restarts.",
+    "detail": "docs/DETAIL.md"
+  }
+}
