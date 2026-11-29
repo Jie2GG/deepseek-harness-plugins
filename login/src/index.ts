@@ -157,6 +157,10 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
     return {
       enabled: true,
       accounts: -1,
+      // The window the page should reflect: allowed by configuration, and still open
+      // because no account exists. A deployment that landed a bootstrap account sees it
+      // closed without any further bookkeeping.
+      firstRunSetup: config.firstRunSetup,
       sessions: sessions.size,
       maxSessions: config.maxSessions,
       sessionLifetimeHours: config.sessionLifetimeHours,
@@ -179,9 +183,13 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
       fetch: createRpcHandler({
         store,
         sessions,
-        // The account count is read live: a page that showed a cached number would
-        // tell a reader their new account is not there yet.
-        status: async () => ({ ...status(), accounts: await store.count().catch(() => -1) }),
+        // The account count is read live: a page that showed a cached number would tell a
+        // reader their new account is not there yet, and the first-run window is derived
+        // from the very same read, so the two can never disagree.
+        status: async () => {
+          const accounts = await store.count().catch(() => -1)
+          return { ...status(), accounts, firstRunSetup: config.firstRunSetup && accounts === 0 }
+        },
       }),
     })
   }, `login: ${RPC_ROUTE_PATH}`)
@@ -199,6 +207,7 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
       // The root document belongs to whoever mounted a sign-in page there. Only that
       // plugin knows, and the service it registers is the observable fact.
       otherMethodsAtRoot: () => webCtx.get('remoteConnection') !== undefined,
+      log: message => ctx.logger.info(message),
     })
   })
 }

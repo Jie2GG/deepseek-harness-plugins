@@ -1,10 +1,10 @@
 {
   "name": "@jie2gg/dsh-plugin-login",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publishConfig": {
     "access": "public"
   },
-  "description": "Signs a browser in from outside the machine with a stored account and password: an anonymous `/login` page, an authority-bound session Cookie, and a Settings section for the accounts, while the launch-Token path keeps working untouched.",
+  "description": "Signs a browser in from outside the machine with an account and password: an unauthenticated visit to `/` lands on the sign-in page, a host with no account yet sets its first one inline, and the session rides an authority-bound Cookie of its own — while the launch-Token, pairing, and QR paths keep working untouched.",
   "keywords": [
     "dsh",
     "dsh-bundle",

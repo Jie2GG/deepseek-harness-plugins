@@ -90,7 +90,8 @@ plugin_manager → install_bundle → target: D:\deepseek-harness-plugins\login
 | `failureWindowSeconds` | `60` | 一次失败计多久 |
 | `minLoginIntervalMs` | `200` | 同一账号两次尝试的最小间隔（等待落在响应上，不拒绝） |
 | `redirectUnauthenticated` | `true` | 未登录的 HTML 导航 302 到 `./login?next=…` |
-| `claimRoot` | `false` | 是否也接管未登录的根路径 GET |
+| `claimRoot` | `true` | 是否也接管未登录的根路径 GET；关掉即把 `/` 完整交回 token/配对文档 |
+| `firstRunSetup` | `true` | 账号表为空时，登录页是否当场变成“设置第一个账号”的表单 |
 | `bootstrap` | `{username:'',passwordRef:''}` | 可选的首账号 |
 
 字段在激活时读取：改一个值会重启插件，并随之结束它持有的会话。
@@ -99,8 +100,8 @@ plugin_manager → install_bundle → target: D:\deepseek-harness-plugins\login
 
 | 路由 | auth | 行为 |
 | --- | --- | --- |
-| `GET /login` | anonymous | 登录文档（按 `Accept-Language` 出中英）；已登录则 303 到 `next`；`?out=1` 显示「已退出」 |
-| `POST /login` | anonymous | `application/x-www-form-urlencoded`，字段 `username`/`password`/`next`；成功 303 + `Set-Cookie`；口令错 401；限流 429 + `Retry-After`；其它 400/405 |
+| `GET /login` | anonymous | 登录文档（按 `Accept-Language` 出中英）；账号表为空且窗口开着时渲染 **setup 模式**（多一个「重复密码」字段）；已登录则 303 到 `next`；`?out=1` 显示「已退出」 |
+| `POST /login` | anonymous | `application/x-www-form-urlencoded`，字段 `username`/`password`/`next`（setup 模式另有 `confirm`）。已有账号：成功 303 + `Set-Cookie`，口令错 401，限流 429 + `Retry-After`。空账号表：建号并直接登录（303），两次密码不一致 401，被别人抢先 409，`firstRunSetup: false` 时 403；其它 400/405 |
 | `GET`/`POST /logout` | required | 撤销本会话的 Peer，并清掉本浏览器呈现过的 `dsh-login-*` 与 `dsh-auth-*` cookie 副本；303 到 `./login?out=1` |
 | `GET`/`HEAD`/`POST /api/login/rpc` | 共享 `/api` 精确 Fetch 路由（仅 owner Peer 可达） | 方法白名单 `status`/`list`/`add`/`remove`/`setPassword`/`revoke`；`revoke` 按会话行展示的 8 字符标识寻址，前缀指向多个会话时拒绝而不是猜 |
 | `webserver/request` 中间件 | — | 只处理 `GET`/`HEAD` 且 `Accept: text/html`、不带 `token`/`login` query、不在 `/login`/`/logout`/`/connect`/`/api/`/`/pairing/` 的请求 |
@@ -108,10 +109,23 @@ plugin_manager → install_bundle → target: D:\deepseek-harness-plugins\login
 
 会话 cookie：名字是 `dsh-login-<base64url(sha256(authority))>`，值是 `v1.<base64url body>.<base64url HMAC-SHA256>`，body 里带 `authority`、`sid`、`iat`、`exp`；属性固定为 `HttpOnly; SameSite=Strict; Path=/; Max-Age; Expires`，监听器是 TLS 时再加 `Secure`。签名密钥是 32 字节随机值，存在 `login/session-secret` 记录里，损坏时直接报错而不是重置（否则所有已登录浏览器会被静默踢掉）。
 
+## 根路径与首次设置
+
+`claimRoot` 默认开着，所以外部用户只要打开 `http://<authority>:3080/` 就会落到登录页（302 到 `/login`，地址栏停在 `/login`）。三件事被刻意留在原处，中间件会让路：
+
+- 带 `?token=` 的请求 —— 主机启动时打印的那条 URL 照旧直接签 `dsh-auth-*` 并进应用；
+- 带 `?login=` 的请求 —— `?login=qr` 仍是 QR 兑换，`?login=token` 仍是 remote-connection 那份「粘贴 token + 设备配对」文档（登录页底部的回链就指它）；
+- 任何已持有凭据的浏览器 —— provider 链认出来的 peer 直接放行，`/` 照旧渲染 SPA。
+
+不接受这个默认就把 `claimRoot` 设回 `false`，`/` 完整交还给 token/配对文档，`/login` 仍可用。
+
+**首次设置**是一扇一次性的门，不是一个注册开关：账号表为空时登录页直接变成「设置第一个账号」表单，谁先填完谁就是第一个账号的持有者，页面在提交前就把这件事写明；一旦有账号，同一个页面立刻回到普通登录。窗口只在这段空档里成立，因此不需要事后关闭，也不会让第二个人塞进第二个名字（竞态按 409 拒绝，并把页面切回登录）。不想要这扇门的部署设 `firstRunSetup: false`：空主机改为明确拒绝（403），首账号只能由已登录的本机用户在设置页建立，或由 `bootstrap` 引用落地。
+
 ## 已知限制
 
 - **会话不跨重启**：会话表在进程内存里，Host 重启后所有人都要重新登录（token cookie 反而更耐久）。这是「退出即刻生效」的代价。
-- **`/login` 不会被自动发现**：根路径的登录文档归 remote-connection 所有，且它没有给第三方登录方式留插槽。外部用户应收藏 `https://<authority>/login`；想要根路径直接进密码页，就打开 `claimRoot`。
+- **`/` 的默认落点被本插件接管，代价是那份 token+配对文档挪了位**：`claimRoot` 开着时，未登录访问 `/` 会 302 到 `/login`，于是 remote-connection 的「粘贴 token + 设备配对」卡片不再出现在 `/`，只能从 `/?login=token`（登录页底部有回链）或 `/login` 自己的入口进。它没有给第三方登录方式留插槽，所以这是让位而不是共存；不接受就用 `claimRoot: false` 完整还回去。启动时打印的 `?token=` URL 与 QR 兑换始终不受影响。
+- **首次设置向“第一个到达的人”开放**：窗口开着时，任何能通过 DSH Host/Origin 栅栏到达这个端口的访客都能建立第一个账号（同网段即同资格）。缓解是一次性窗口、页面事先写明、有账号即关闭、以及 `firstRunSetup: false` 可彻底关掉。已经用过一次的主机不会再经过这扇门。
 - **退出登录无法撤销别人的 token cookie**：token cookie 没有服务端撤销表，`/logout` 只能清本浏览器里的那一份副本。
 - **过期会话靠下一次请求回收**：没有定时器；一个不再发请求的过期浏览器会暂时占住它的槽位（受 `maxSessions` 上限约束）。
 - **明文 HTTP 下口令与 cookie 都不加密**：插件不制造 TLS，也不改监听器；对外提供服务前应把 TLS 放在监听器或反向代理上。
@@ -152,7 +166,18 @@ dsh --profile web --no-open --host 127.0.0.1 --port 3080 \
 
 ## 验收记录
 
-2026-11-29，dsh `0.2.3-alpha.3`，web profile，监听 `http://127.0.0.1:3080`（本机 loopback，未改监听）。
+### 0.0.2 — 根路径跳转与首次设置（2026-11-29，dsh 0.2.3-alpha.3，监听 `http://10.100.1.2:3080`）
+
+Host 本轮已绑到局域网地址（`--profile web --no-open --host 10.100.1.2 --port 3080`，未加 `--trusted-host`，被接受的非回环 authority 就是绑定 IP 本身），`127.0.0.1:3080` 不再服务，所以验收全部走 `10.100.1.2`。
+
+- **离线**：`pnpm run build` 通过；`node --test` → **108 项全绿**（新增 18 项：根路径 302、`?token=`/`?login=` 交回、已登录 passthrough、POST 与 API 与非 HTML 不受挑战影响、关闭挑战时根本不注册中间件、setup 渲染与 303/401/403/409/429 各分支、回链常量拼写、中英 setup 文案）。
+- **稳态实机**：`node scripts/verify-live.mjs --base http://10.100.1.2:3080` → **39 项断言全部符合预期**（exit 0）。关键变化两项：`GET /` 未登录 → **302 → `./login`**；退出登录后 `GET /` → 302 回登录页（而不是 0.0.1 的裸 401）。回归仍然成立：`GET /?login=token` → 401 且标题仍是 “Connect to this Host”，`GET /?token=<无效>` 与 `GET /connect?token=<无效>` 仍由 token 中间件回答，`rpc status` 报 `authority=10.100.1.2:3080`、`firstRunSetup=false`（窗口已被现存账号关闭）。
+- **首次设置实机**（把 `login/accounts` 记录临时移出凭据库 → 重载插件 → 跑脚本）：`node scripts/verify-first-run.mjs` → **14 项断言全部符合预期**（exit 0）。观察到的顺序：`GET /` 302 → `GET /login` 出 setup 表单（含「重复密码」、`autocomplete="new-password"`、提交前写明谁完成谁持有）→ 两次密码不一致 401 且高亮 confirm、窗口仍开着 → 填一致后 303 + `dsh-login-*` cookie → 带该会话 `GET /` 得 200 SPA → 无会话再取 `/login` 已是普通登录页（confirm 消失）→ 同一组凭据重投 303（按登录回答，没有建出第二个账号：`accounts=1`、`firstRunSetup=false`）。
+- **同一个 `/?login=token` 的两种身份**都单独验了：无会话时 401 且是 remote-connection 的 token+配对文档；有会话时 200 且是应用本身——这条规则在本插件前后一致。
+- 收尾：验证会话全部结束（`revoke` + `logout`），主机留下 1 个账号 `admin`、0 个活动会话；被清空过的凭据文件有备份（`%TEMP%\credentials.yaml.pre-first-run-*`、`credentials.yaml.second-clear-*`），profile 补丁无残留 login 行。
+- **仍未覆盖**：登录页与设置页在浏览器里的渲染外观（无浏览器控制）；本轮只核对文档内容、状态码、cookie 属性与脚本被页面加载。
+
+### 0.0.1（2026-11-29，dsh 0.2.3-alpha.3 / web profile / 监听 `http://127.0.0.1:3080`）
 
 - **离线**：`pnpm run test` → 90 项 `node:test` 全绿（跑在构建产物 `lib/` 上）。
 - **安装**：`plugin_manager install_bundle`（本地目录链接安装）→ 激活成功、`warnings: []`、无 manifest 诊断；凭据库随即出现 `login/session-secret`，证明 `apply()` 与记录读写都落在真机上。

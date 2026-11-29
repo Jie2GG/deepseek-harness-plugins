@@ -17,7 +17,7 @@
  * line, so no password lands in a shell history entry.
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -31,12 +31,26 @@ const bootstrapRef = flag('bootstrap-ref', 'CU_API_KEY')
 const newPassword = flag('password', process.env.DSH_LOGIN_VERIFY_PASSWORD ?? 'Adm1n-Login-2026')
 
 /**
+ * Find the local credential store, preferring what the running Harness says it is.
+ * @returns the first existing candidate path.
+ */
+function credentialsFile() {
+  const candidates = [
+    process.env.DSH_CREDENTIALS_FILE,
+    process.env.DSH_HOME ? join(process.env.DSH_HOME, '.credentials.yaml') : undefined,
+    process.env.USERPROFILE ? join(process.env.USERPROFILE, '.dsh', '.credentials.yaml') : undefined,
+    join(homedir(), '.dsh', '.credentials.yaml'),
+  ].filter(path => typeof path === 'string' && path !== '')
+  return candidates.find(candidate => existsSync(candidate)) ?? candidates[0] ?? ''
+}
+
+/**
  * Read one credential reference out of the local store's YAML, without a YAML parser.
  * @param name - the reference to look up under `refs:`.
  * @returns the value, or undefined when the store holds no such reference.
  */
 function readRef(name) {
-  const file = process.env.DSH_CREDENTIALS_FILE ?? join(homedir(), '.dsh', '.credentials.yaml')
+  const file = credentialsFile()
   const line = readFileSync(file, 'utf8').split(/\r?\n/u).find(candidate => candidate.trimStart().startsWith(`${name}:`))
   if (line === undefined) return undefined
   return line.slice(line.indexOf(':') + 1).trim()
@@ -136,7 +150,8 @@ function rpc(session, method, params, caseName) {
 const EXPECTED = new Map([
   ['GET /login anonymous', 200],
   ['rpc status anonymous', 401],
-  ['GET / anonymous', 401],
+  ['GET / anonymous', 302],
+  ['GET /?login=token (the way back)', 401],
   ['GET page path anonymous', 302],
   ['GET unadvertised asset anonymous', 404],
   ['GET advertised browser half', 200],
@@ -159,7 +174,7 @@ const EXPECTED = new Map([
   ['rpc no-credentials POST', 401],
   ['GET /logout', 303],
   ['rpc status after logout', 401],
-  ['GET / after logout', 401],
+  ['GET / after logout', 302],
   ['rpc status other browser', 200],
   ['POST /login third browser', 303],
   ['rpc list sessions', 200],
@@ -170,7 +185,7 @@ const EXPECTED = new Map([
   ['rpc revoke short prefix', 404],
   ['GET /logout other browser', 303],
   ['GET /?token invalid', 401],
-  ['GET / again anonymous', 401],
+  ['GET / again anonymous', 302],
   ['GET /connect invalid', 401],
 ])
 
@@ -184,6 +199,7 @@ console.log(`\nbase ${base}   bootstrap reference ${bootstrapRef} (${String(boot
 // ── 1. A visitor who holds nothing ────────────────────────────────────────────
 const page = await call(undefined, 'GET', '/login', { case: 'GET /login anonymous', headers: html })
 show(page, `form=${/name="password"/u.test(page.body)} lang=${(page.body.match(/<html lang="(\w+)/u) ?? [])[1]} csp-form-action=${String(page.csp.includes("form-action 'self'"))} csp-frame-ancestors=${String(page.csp.includes("frame-ancestors 'none'"))} nosniff=${String(page.headers.get('x-content-type-options') === 'nosniff')}`)
+console.log(`    posture on a host that already stores accounts: setup field absent=${!page.body.includes('name="confirm"')}  way-back link=${page.body.includes('<a href="./?login=token">')}`)
 
 const anonRpc = await rpc(undefined, 'status', undefined, 'rpc status anonymous')
 show(anonRpc, anonRpc.body.trim().slice(0, 30))
@@ -191,7 +207,10 @@ const noCreds = await call(undefined, 'POST', '/api/login/rpc', { case: 'rpc no-
 show(noCreds, 'the shared /api channel refuses an owner-only route before the method is read')
 
 const rootPage = await call(undefined, 'GET', '/', { case: 'GET / anonymous', headers: html })
-show(rootPage, `title="${(rootPage.body.match(/<title>([^<]*)</u) ?? [])[1] ?? ''}" — the root document is still remote-connection’s`)
+show(rootPage, `claimRoot is on, so the outside visitor is sent to ${rootPage.location || '(no redirect)'} instead of being handed a 401`)
+// The document this plugin displaced is still one link away, and still answered by its owner.
+const wayBack = await call(undefined, 'GET', '/?login=token', { case: 'GET /?login=token (the way back)', headers: html })
+show(wayBack, `title="${(wayBack.body.match(/<title>([^<]*)</u) ?? [])[1] ?? ''}" — remote-connection’s token-and-pairing page, still answered by remote-connection`)
 
 const challenged = await call(undefined, 'GET', '/session/0123456789abcdef?tab=files', { case: 'GET page path anonymous', headers: html })
 show(challenged, `-> ${challenged.location}`)
@@ -251,6 +270,7 @@ const status0 = await rpc(first, 'status', undefined, 'rpc status')
 show(list0, list0.body.slice(0, 110))
 const statusJson = JSON.parse(status0.body)
 show(status0, `accounts=${String(statusJson.result.accounts)} sessions=${String(statusJson.result.sessions)} secure=${String(statusJson.result.cookieSecure)} authority=${statusJson.result.authority}`)
+console.log(`    first-run window open=${String(statusJson.result.firstRunSetup)} — closed here because this host already stores an account`)
 
 const changed = await rpc(first, 'setPassword', { username: 'admin', password: newPassword }, 'rpc setPassword')
 show(changed, `the same password works on the next attempt=${changed.status === 200}`)
@@ -334,7 +354,7 @@ const replay = await fetch(`${base}/api/login/rpc?method=status`, {
 })
 console.log(`    replaying the same signed value (${heldName.slice(0, 14)}…=${heldValue.slice(0, 12)}…): ${String(replay.status)} ${replay.status === 401 ? '— the value never changed, the Host stopped accepting it' : '— expected 401'}`)
 const afterOutIndex = await call(first, 'GET', '/', { case: 'GET / after logout', headers: html })
-show(afterOutIndex, 'the application is closed to that browser at once')
+show(afterOutIndex, `the browser is bounced to ${afterOutIndex.location || '(no redirect)'} — closed to the application at once, and pointed at the form that can reopen it`)
 const otherStill = await rpc(second, 'status', undefined, 'rpc status other browser')
 show(otherStill, `the second browser kept its own session=${otherStill.status === 200}`)
 const outOther = await call(second, 'GET', '/logout', { case: 'GET /logout other browser', headers: html })

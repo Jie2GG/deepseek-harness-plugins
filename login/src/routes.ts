@@ -75,6 +75,13 @@ export interface LoginRouteDeps {
   authenticate: (request: IncomingMessage) => PeerAdmission
   /** Whether another sign-in method is reachable at the root, which decides the page's alternative link. */
   otherMethodsAtRoot: () => boolean
+  /**
+   * Report one fact worth keeping in the Host log, used for the moment an empty host
+   * gains its first account. Optional: a composition that carries no logger still signs
+   * people in.
+   * @param message - the line to record.
+   */
+  log?: (message: string) => void
 }
 
 /**
@@ -177,13 +184,113 @@ async function renderDocument(
     ...(options.error === undefined ? {} : { error: options.error }),
     ...(options.signedOut === undefined ? {} : { signedOut: options.signedOut }),
     accountsConfigured: accounts > 0,
+    setupOpen: deps.config.firstRunSetup,
     plainHttp: !deps.secure(),
     otherMethods: deps.otherMethodsAtRoot(),
   })
 }
 
 /**
- * Answer `POST /login`: verify the pair, then mint a session and its cookie.
+ * Open a session for an account that just proved itself, and leave on a clean URL.
+ *
+ * Both doors lead here — a password that matched, and the first account this host ever
+ * stored — so the cookie's shape, its audience binding, and the redirect are stated once
+ * rather than twice. A request with no usable `Host` cannot be given a cookie at all:
+ * the value would be signed for an audience nobody could present again.
+ * @param request - the request that earned the session.
+ * @param response - the owned response.
+ * @param deps - the plugin's facts.
+ * @param username - the account the new session speaks for.
+ * @param next - the sanitized mount-relative path to land on.
+ * @returns resolution once the response is complete.
+ */
+async function establishSession(
+  request: IncomingMessage,
+  response: ServerResponse,
+  deps: LoginRouteDeps,
+  username: string,
+  next: string,
+): Promise<void> {
+  const authority = requestAuthority(request.headers, deps.secure())
+  if (authority === undefined) {
+    send(response, 400, { ...REDIRECT_HEADERS, 'content-type': 'text/plain; charset=utf-8' }, 'The request carried no usable Host header.\n')
+    return
+  }
+  const now = Date.now()
+  const lifetimeMs = deps.config.sessionLifetimeHours * 60 * 60 * 1000
+  const { session } = await deps.sessions.create(username, now)
+  const value = signSessionCookie({ v: 1, authority, sid: session.sid, iat: now, exp: session.expiresAt }, deps.secret)
+  send(response, 303, {
+    ...REDIRECT_HEADERS,
+    location: nextTarget(next),
+    'set-cookie': sessionCookieHeader(cookieName(authority), value, session.expiresAt, Math.floor(lifetimeMs / 1000), deps.secure()),
+  })
+}
+
+/**
+ * Answer `POST /login` on a host that stores no account yet: the first-run window.
+ *
+ * The window is one-shot by construction rather than by a flag that could be forgotten:
+ * it is open exactly while the account list is empty, and the account that lands first is
+ * the one that closes it. A submission that arrives after somebody else won the race is
+ * refused as a conflict and answered with the ordinary sign-in page, because at that point
+ * the reader has a real account to try — and pretending otherwise would let a second
+ * visitor create a second name for the same host.
+ * @param request - the incoming request, whose form this reads.
+ * @param response - the owned response.
+ * @param deps - the plugin's facts.
+ * @param attempt - the normalized values the form carried.
+ * @returns resolution once the response is complete.
+ */
+async function firstRunSetup(
+  request: IncomingMessage,
+  response: ServerResponse,
+  deps: LoginRouteDeps,
+  attempt: { username: string; password: string; confirm: string; next: string },
+): Promise<void> {
+  if (!deps.config.firstRunSetup) {
+    send(response, 403, PAGE_HEADERS, await renderDocument(request, deps, {
+      next: attempt.next,
+      error: { code: 'forbidden', message: 'Self-service setup is disabled on this host.' },
+    }))
+    return
+  }
+  if (attempt.confirm !== attempt.password) {
+    send(response, 401, PAGE_HEADERS, await renderDocument(request, deps, {
+      next: attempt.next,
+      error: { code: 'bad-input', message: 'The two passwords do not match.', field: 'confirm' },
+    }))
+    return
+  }
+  let account: Awaited<ReturnType<AccountStore['add']>>
+  try {
+    account = await deps.store.add(attempt.username, attempt.password)
+  } catch (error: unknown) {
+    if (error instanceof LoginError && error.code === 'exists') {
+      // The window closed between opening the form and submitting it.
+      send(response, 409, PAGE_HEADERS, await renderDocument(request, deps, {
+        next: attempt.next,
+        error: { code: 'conflict', message: 'The first account already exists.' },
+      }))
+      return
+    }
+    const failure: LoginFailure = error instanceof LoginError
+      ? error.toFailure()
+      : { code: 'storage-error', message: 'The stored accounts could not be written.' }
+    send(response, failure.code === 'bad-input' ? 401 : 500, PAGE_HEADERS, await renderDocument(request, deps, {
+      next: attempt.next,
+      error: failure,
+    }))
+    return
+  }
+  deps.limiter.clear(attempt.username.trim().toLowerCase() || 'unknown')
+  deps.log?.(`login: the first account “${account.username}” was created through the first-run window at ${account.createdAt}`)
+  await establishSession(request, response, deps, account.username, attempt.next)
+}
+
+/**
+ * Answer `POST /login`: either open the first-run window or verify the pair, then mint a
+ * session and its cookie.
  * @param request - the incoming request, whose body this handler reads.
  * @param response - the owned response.
  * @param deps - the plugin's facts.
@@ -200,11 +307,14 @@ async function submitLogin(request: IncomingMessage, response: ServerResponse, d
   const queryNext = safeNext(url.searchParams.get('next'))
   let username = ''
   let password = ''
+  let confirm = ''
   let next = queryNext
   try {
     const form = new URLSearchParams(await readBody(request, MAX_FORM_BYTES))
     username = form.get('username') ?? ''
     password = form.get('password') ?? ''
+    // Only the first-run form sends this half; a sign-in never asks for a repeat.
+    confirm = form.get('confirm') ?? ''
     // The hidden field carries the path the challenge noticed; a query parameter the
     // reader typed themselves outranks it.
     if (next === '') next = safeNext(form.get('next'))
@@ -228,6 +338,23 @@ async function submitLogin(request: IncomingMessage, response: ServerResponse, d
   }
 
   await deps.pacer.wait(key)
+
+  let accounts = -1
+  try {
+    accounts = await deps.store.count()
+  } catch (error: unknown) {
+    const failure: LoginFailure = error instanceof LoginError
+      ? error.toFailure()
+      : { code: 'storage-error', message: 'The stored accounts could not be read.' }
+    send(response, 500, PAGE_HEADERS, await renderDocument(request, deps, { next, error: failure }))
+    return
+  }
+  if (accounts === 0) {
+    // An empty host has nothing to verify against, so this is the window speaking.
+    await firstRunSetup(request, response, deps, { username, password, confirm, next })
+    return
+  }
+
   let account: Awaited<ReturnType<AccountStore['authenticate']>>
   try {
     account = await deps.store.authenticate(username, password)
@@ -257,20 +384,7 @@ async function submitLogin(request: IncomingMessage, response: ServerResponse, d
   }
 
   deps.limiter.clear(key)
-  const authority = requestAuthority(request.headers, deps.secure())
-  if (authority === undefined) {
-      send(response, 400, { ...REDIRECT_HEADERS, 'content-type': 'text/plain; charset=utf-8' }, 'The request carried no usable Host header.\n')
-    return
-  }
-  const now = Date.now()
-  const lifetimeMs = deps.config.sessionLifetimeHours * 60 * 60 * 1000
-  const { session } = await deps.sessions.create(account.username, now)
-  const value = signSessionCookie({ v: 1, authority, sid: session.sid, iat: now, exp: session.expiresAt }, deps.secret)
-  send(response, 303, {
-    ...REDIRECT_HEADERS,
-    location: nextTarget(next),
-    'set-cookie': sessionCookieHeader(cookieName(authority), value, session.expiresAt, Math.floor(lifetimeMs / 1000), deps.secure()),
-  })
+  await establishSession(request, response, deps, account.username, next)
 }
 
 /**

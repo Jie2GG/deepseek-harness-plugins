@@ -53,6 +53,10 @@ window.__ModuleLoader__.load({
         statusHours: '{hours} h',
         statusSecure: 'Cookie marked Secure',
         statusAuthority: 'Listening authority',
+        statusSetup: 'First-account window',
+        statusSetupOpen: 'Open — the sign-in page is a setup form',
+        statusSetupClosed: 'Closed by the first account',
+        statusSetupOff: 'Disabled by configuration',
         statusBootstrap: 'Bootstrap account',
         statusBootstrapApplied: 'Landed on this startup from a credential reference.',
         statusBootstrapSkipped: 'Not used: accounts were already stored, or the reference was empty.',
@@ -111,6 +115,10 @@ window.__ModuleLoader__.load({
         statusHours: '{hours} 小时',
         statusSecure: 'Cookie 标记 Secure',
         statusAuthority: '监听 authority',
+        statusSetup: '首账号窗口',
+        statusSetupOpen: '开放中 — 登录页当前是设置表单',
+        statusSetupClosed: '已因第一个账号关闭',
+        statusSetupOff: '已被配置关闭',
         statusBootstrap: '初始账号',
         statusBootstrapApplied: '本次启动已从凭据引用落地一个账号。',
         statusBootstrapSkipped: '未使用：已存有账号，或引用为空。',
@@ -584,6 +592,12 @@ window.__ModuleLoader__.load({
             h(Bound, { label: t('statusLifetime'), value: hours === undefined ? '—' : format(t('statusHours'), { hours: String(hours) }) }),
             h(Bound, { label: t('statusSecure'), value: status.cookieSecure === true ? t('statusOn') : t('statusOff') }),
             h(Bound, { label: t('statusAuthority'), value: String(status.authority ?? '—') }),
+            h(Bound, {
+              label: t('statusSetup'),
+              value: status.firstRunSetup === true
+                ? t('statusSetupOpen')
+                : (Number(status.accounts) === 0 ? t('statusSetupOff') : t('statusSetupClosed')),
+            }),
           ),
           status.bootstrapApplied === true
             ? h('p', { class: 'dshlogin-hint' }, t('statusBootstrapApplied'))

@@ -9,13 +9,20 @@
  *
  * The copy is rendered on the server from the request's `Accept-Language`, and it is
  * chosen by failure **code**, never by the Host's own English message: a reader who
- * typed a Chinese password into the wrong field deserves to be told in the language
- * of the page they are looking at.
+ * typed a Chinese password into the wrong field deserves to be told in the language of
+ * the page they are looking at.
+ *
+ * One document serves two postures, and the difference is stated before the reader
+ * types anything. On a host that already has an account this is a sign-in. On a host
+ * with none — the first run, or a deployment that cleared its accounts — the same card
+ * becomes a **setup** form that says plainly what completing it means: whoever creates
+ * the first account holds this host, the window closes as soon as one account exists,
+ * and the machine's own launch token still reaches it either way.
  *
  * The visual rules come from the product's own anonymous document — the same font
- * stack, the same `light-dark()` surfaces, the same 44-pixel controls, the same
- * content security policy — so the two sign-in pages that exist on one host read as
- * one window. Nothing the reader types travels anywhere but this Host.
+ * stack, the same `light-dark()` surfaces, the same 44-pixel controls, the same content
+ * security policy — so the two sign-in pages that exist on one host read as one window.
+ * Nothing the reader types travels anywhere but this Host.
  *
  * @module @jie2gg/dsh-plugin-login/login-page
  */
@@ -39,14 +46,28 @@ export interface PageCopy {
   signedOut: string
   /** Nothing usable arrived in the form. */
   missing: string
+  /** The two passwords a first-run setup asked for differ. */
+  mismatch: string
   /** The pair did not match, worded so it does not say which half was wrong. */
   denied: string
+  /** Self-service setup is switched off while no account exists. */
+  refused: string
+  /** Another visitor claimed the empty host between opening the form and submitting it. */
+  closed: string
   /** Too many attempts for this account. */
   locked: (seconds: number) => string
   /** The Host could not answer the question at all. */
   unavailable: string
-  /** No account exists, so no attempt can succeed. */
+  /** No account exists and no window is open, so no attempt can succeed. */
   noAccounts: string
+  /** The heading of the first-run form. */
+  setupHeading: string
+  /** What the first-run form asks for. */
+  setupDescription: string
+  /** The consequence of completing the form while the host is empty, stated up front. */
+  setupNotice: string
+  confirm: string
+  submitSetup: string
 }
 
 /** The shipped dictionaries. */
@@ -63,10 +84,18 @@ export const PAGE_COPY: Record<PageLanguage, PageCopy> = {
     insecure: 'This connection is plain HTTP: the password and the session cookie travel unencrypted.',
     signedOut: 'You have been signed out of this browser.',
     missing: 'Enter both the account and the password.',
+    mismatch: 'The two passwords do not match.',
     denied: 'That account and password do not match.',
+    refused: 'This host does not accept self-service setup, and no account is stored yet.',
+    closed: 'The first account was created by someone else just now. Sign in with it instead.',
     locked: seconds => `Too many failed attempts for this account. Try again in ${String(seconds)} seconds.`,
     unavailable: 'This host could not check the password just now. Try again shortly.',
-    noAccounts: 'No account is stored on this host yet. Sign in another way and add one under Settings.',
+    noAccounts: 'No account is stored on this host yet. Sign in with the launch token or a pairing code and add one under Settings.',
+    setupHeading: 'Set the first account',
+    setupDescription: 'This host has no login account yet. Choose the account and password that will open it from outside.',
+    setupNotice: 'Whoever completes this form holds the first account of this host. The window closes as soon as one account exists, and the launch token this host printed still opens it.',
+    confirm: 'Repeat password',
+    submitSetup: 'Create account and sign in',
   },
   zh: {
     title: '登录',
@@ -80,10 +109,18 @@ export const PAGE_COPY: Record<PageLanguage, PageCopy> = {
     insecure: '当前是明文 HTTP：密码与会话 cookie 都未加密传输。',
     signedOut: '本浏览器的登录已退出。',
     missing: '请填写账号与密码。',
+    mismatch: '两次输入的密码不一致。',
     denied: '账号或密码不正确。',
+    refused: '这台主机不开放自助设置，而且当前还没有任何账号。',
+    closed: '第一个账号刚刚由别人建立了。请改用该账号登录。',
     locked: seconds => `该账号失败次数过多，请在 ${String(seconds)} 秒后重试。`,
     unavailable: '主机此刻无法校验密码，请稍后重试。',
-    noAccounts: '这台主机还没有存储任何账号。请先用其他方式登录，再到设置里添加。',
+    noAccounts: '这台主机还没有存储任何账号。请先用启动 token 或配对码登录，再到设置里添加。',
+    setupHeading: '设置第一个账号',
+    setupDescription: '这台主机还没有登录账号。请现在选定要从外部打开它所用的账号与密码。',
+    setupNotice: '完成这个表单的人就成为这台主机第一个账号的持有者。一旦有账号存在，此窗口立即关闭；本机启动时打印的 token 无论如何都还能进去。',
+    confirm: '重复密码',
+    submitSetup: '创建账号并登录',
   },
 }
 
@@ -119,8 +156,10 @@ export interface LoginPageOptions {
   next?: string
   /** Why the previous attempt failed, when one did. */
   error?: LoginFailure
-  /** Whether any account can sign in; a host with none says so instead of refusing every attempt. */
+  /** Whether any account can sign in. */
   accountsConfigured: boolean
+  /** Whether the first-account window is open, which turns an empty host into a setup form. */
+  setupOpen: boolean
   /** Whether the listener is serving plain HTTP, which a password page should say out loud. */
   plainHttp: boolean
   /** Whether another sign-in method is reachable at the root, which decides the alternative link. */
@@ -146,6 +185,7 @@ input::placeholder{color:var(--dsw-alias-label-caption,light-dark(#adb2b8,#81858
 input:focus{border-color:var(--dsw-alias-state-business-primary,light-dark(#4176e6,#7aaaff))}
 input[aria-invalid='true']{border:1px solid light-dark(#ec1313,#f25a5a)}
 .notice{display:flex;flex-direction:column;gap:8px;padding:12px;border:.5px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:8px;background:light-dark(#f5f5f5,#2a2a2b)}
+.notice[hidden]{display:none}
 .notice[data-state='error']{color:light-dark(#a10c0c,#ffb3b3);border-color:light-dark(#f5b5b5,#8c3030);background:light-dark(#fff3f3,#381e1e)}
 .notice[data-state='warn']{color:light-dark(#7a4b00,#ffd591);border-color:light-dark(#f0c674,#6b4a12);background:light-dark(#fff8e8,#2d2412)}
 button{cursor:pointer;font-weight:500;color:light-dark(#fff,#222);background:light-dark(#222,#eee);border:0}
@@ -169,6 +209,16 @@ export const PAGE_HEADERS: Readonly<Record<string, string>> = Object.freeze({
 })
 
 /**
+ * The root-path query that reaches the other plugin's sign-in document.
+ *
+ * The root document belongs to the pairing and QR provider, whose own route answers a
+ * request carrying a `login` parameter; any *other* value selects its ordinary token
+ * page. Naming the parameter is therefore the honest way back, and this plugin's
+ * challenge leaves a root request carrying one exactly as it found it.
+ */
+export const ALTERNATIVE_METHOD_PATH = './?login=token'
+
+/**
  * The sentence a failure deserves on this page, chosen by its code.
  * @param copy - the page's language.
  * @param error - what the attempt returned.
@@ -181,17 +231,30 @@ export function pageErrorText(copy: PageCopy, error: LoginFailure): string {
     case 'storage-error':
     case 'internal':
       return copy.unavailable
+    case 'forbidden':
+      return copy.refused
+    case 'conflict':
+      return copy.closed
     case 'denied':
       return copy.denied
     case 'bad-input':
-      return copy.missing
+      return error.field === 'confirm' ? copy.mismatch : copy.missing
     default:
       return copy.unavailable
   }
 }
 
 /**
- * Render the sign-in document.
+ * Whether this render is a first-run setup or an ordinary sign-in.
+ * @param options - the host's posture, as the route read it.
+ * @returns `setup` only for an empty host whose window is open.
+ */
+export function pageMode(options: Pick<LoginPageOptions, 'accountsConfigured' | 'setupOpen'>): 'setup' | 'sign-in' {
+  return !options.accountsConfigured && options.setupOpen ? 'setup' : 'sign-in'
+}
+
+/**
+ * Render the sign-in document, in whichever posture the host is in.
  * @param options - language, return path, the outcome of the last attempt, and the host's posture.
  * @returns a complete, self-contained HTML document.
  */
@@ -199,6 +262,8 @@ export function renderLoginPage(options: LoginPageOptions): string {
   const copy = PAGE_COPY[options.language]
   const next = options.next ?? ''
   const error = options.error
+  const mode = pageMode(options)
+  const setup = mode === 'setup'
   const invalidField = error?.code === 'bad-input' ? error.field : undefined
   const notices: string[] = []
   if (options.signedOut === true) {
@@ -207,21 +272,30 @@ export function renderLoginPage(options: LoginPageOptions): string {
   if (error !== undefined) {
     notices.push(`<div class="notice" data-state="error" role="alert"><p>${escapeHtml(pageErrorText(copy, error))}</p></div>`)
   }
-  if (!options.accountsConfigured) {
+  if (setup) {
+    notices.push(`<div class="notice" data-state="warn"><p>${escapeHtml(copy.setupNotice)}</p></div>`)
+  } else if (!options.accountsConfigured) {
     notices.push(`<div class="notice" role="status"><p>${escapeHtml(copy.noAccounts)}</p></div>`)
   }
   if (options.plainHttp) {
     notices.push(`<div class="notice" data-state="warn"><p>${escapeHtml(copy.insecure)}</p></div>`)
   }
-  const alternative = options.otherMethods ? `<p class="hint"><a href="./">${escapeHtml(copy.otherMethods)}</a></p>` : ''
-  const form = `<form action="./login" method="post" autocomplete="on" novalidate>
+  const alternative = options.otherMethods
+    ? `<p class="hint"><a href="${ALTERNATIVE_METHOD_PATH}">${escapeHtml(copy.otherMethods)}</a></p>`
+    : ''
+  const confirmField = setup
+    ? `\n<label for="confirm">${escapeHtml(copy.confirm)}</label>\n<input id="confirm" name="confirm" type="password" autocomplete="new-password" required${invalidField === 'confirm' ? ' aria-invalid="true"' : ''}>`
+    : ''
+  const form = `<form action="./login" method="post" autocomplete="on" novalidate${setup ? ' data-mode="setup"' : ''}>
 <input type="hidden" name="next" value="${escapeHtml(next)}">
 <label for="username">${escapeHtml(copy.username)}</label>
 <input id="username" name="username" type="text" placeholder="${escapeHtml(copy.usernamePlaceholder)}" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required${invalidField === 'username' ? ' aria-invalid="true"' : ''}>
 <label for="password">${escapeHtml(copy.password)}</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required${invalidField === 'password' ? ' aria-invalid="true"' : ''}>
-<button type="submit">${escapeHtml(copy.submit)}</button>
+<input id="password" name="password" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required${invalidField === 'password' ? ' aria-invalid="true"' : ''}>${confirmField}
+<button type="submit">${escapeHtml(setup ? copy.submitSetup : copy.submit)}</button>
 </form>`
+  const heading = setup ? copy.setupHeading : copy.heading
+  const description = setup ? copy.setupDescription : copy.description
   return `<!doctype html>
-<html lang="${options.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml(copy.title)}</title><style>${PAGE_STYLE}</style></head><body><main class="page"><section class="card" aria-labelledby="heading"><h1 id="heading">${escapeHtml(copy.heading)}</h1><p class="description">${escapeHtml(copy.description)}</p>${notices.join('')}${form}${alternative}</section></main></body></html>`
+<html lang="${options.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml(setup ? copy.setupHeading : copy.title)}</title><style>${PAGE_STYLE}</style></head><body><main class="page"><section class="card" aria-labelledby="heading"><h1 id="heading">${escapeHtml(heading)}</h1><p class="description">${escapeHtml(description)}</p>${notices.join('')}${form}${alternative}</section></main></body></html>`
 }

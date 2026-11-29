@@ -44,8 +44,26 @@ export interface LoginConfig {
   minLoginIntervalMs: number
   /** Whether an unauthenticated browser navigation to a page path is redirected to the login page instead of answering 401. */
   redirectUnauthenticated: boolean
-  /** Whether the root path is claimed too. Off, the root keeps whatever the mounted Token or pairing sign-in page serves there. */
+  /**
+   * Whether the root path is claimed too, which is what makes an outside visitor land on
+   * the password page instead of on a 401 or on another plugin's token-and-pairing page.
+   *
+   * On by default, because a host that mounted a login plugin expects a reader at `/` to be
+   * asked for a password. Three answers deliberately stay with their owner and are never
+   * redirected: the printed `?token=` launch URL, the `?login=qr` exchange, and a browser
+   * that already holds any credential. The token-and-pairing page remains reachable at
+   * `/?login=token`, which is where the login page links.
+   */
   claimRoot: boolean
+  /**
+   * Whether the first account may be created by the first visitor to reach an empty host.
+   *
+   * This is a bootstrap window, not an open registration: while the stored account list is
+   * empty the sign-in page becomes a "set the first account" form, and the window closes the
+   * moment one account exists. Off, an empty host says so and only an already-signed-in owner
+   * (launch token, pairing, QR) or a `bootstrap` reference can create an account.
+   */
+  firstRunSetup: boolean
   /** Optional first account, so a deployment with no browser session yet can get one without the settings page. */
   bootstrap: BootstrapAccount
 }
@@ -62,7 +80,8 @@ export const Config: z<LoginConfig> = z.object({
   failureWindowSeconds: positiveBounded(86_400).default(60),
   minLoginIntervalMs: z.natural().max(10_000).default(200),
   redirectUnauthenticated: z.boolean().default(true),
-  claimRoot: z.boolean().default(false),
+  claimRoot: z.boolean().default(true),
+  firstRunSetup: z.boolean().default(true),
   bootstrap: z
     .object({
       username: z.string().default(''),

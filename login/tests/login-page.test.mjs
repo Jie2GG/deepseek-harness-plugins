@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { PAGE_CSP, PAGE_HEADERS, escapeHtml, pageErrorText, pickLanguage, renderLoginPage } from '../lib/login-page.js'
+import { ALTERNATIVE_METHOD_PATH, PAGE_CSP, PAGE_HEADERS, escapeHtml, pageErrorText, pageMode, pickLanguage, renderLoginPage } from '../lib/login-page.js'
 
 /** The smallest set of options every case shares. */
 function page(options = {}) {
   return renderLoginPage({
     language: 'en',
     accountsConfigured: true,
+    setupOpen: false,
     plainHttp: false,
     otherMethods: true,
     ...options,
@@ -34,7 +35,7 @@ test('the document is a form this Host owns, with no JavaScript required to subm
   assert.match(html, /<input type="hidden" name="next"/u)
   assert.match(html, /name="password"[^>]*autocomplete="current-password"/u)
   assert.equal(html.includes('<script'), false, 'a login page must work with scripts blocked')
-  assert.match(html, /rel="noopener|<a href="\.\/"/u, 'the alternative sign-in link is relative too')
+  assert.match(html, /<a href="\.\/\?login=token">/u, 'the alternative sign-in link is relative, and names the root request the other plugin answers')
 })
 
 test('the response headers say the same thing the shipped anonymous page says', () => {
@@ -101,4 +102,72 @@ test('the return path travels in the form, and only in the form', () => {
   const html = page({ next: 'session/12?tab=files' })
   assert.match(html, /name="next" value="session\/12\?tab=files"/u)
   assert.equal(html.includes('action="./login?next='), false, 'the action stays clean; the credential never rides a URL')
+})
+
+test('an empty host with the window open is a setup form, not an invitation to guess', () => {
+  const html = page({ accountsConfigured: false, setupOpen: true })
+  assert.match(html, /<title>Set the first account<\/title>/u)
+  assert.match(html, /<h1 id="heading">Set the first account<\/h1>/u)
+  assert.match(html, /data-mode="setup"/u)
+  assert.match(html, /name="confirm"[^>]*type="password"/u)
+  assert.match(html, /autocomplete="new-password"/u)
+  assert.match(html, /Create account and sign in/u)
+  assert.match(html, /holds the first account/u)
+  assert.equal(html.includes('No account is stored'), false, 'the window explains itself instead of only reporting emptiness')
+  assert.equal(pageMode({ accountsConfigured: false, setupOpen: true }), 'setup')
+})
+
+test('an empty host with the window closed is the plain page again, and says the host is empty', () => {
+  const html = page({ accountsConfigured: false, setupOpen: false })
+  assert.equal(html.includes('name="confirm"'), false)
+  assert.match(html, /No account is stored/u)
+  assert.match(html, /autocomplete="current-password"/u, 'a returning reader gets their password manager back')
+  assert.equal(pageMode({ accountsConfigured: false, setupOpen: false }), 'sign-in')
+  assert.equal(pageMode({ accountsConfigured: true, setupOpen: true }), 'sign-in', 'an account closes the window whatever the configuration says')
+})
+
+test('the way back to the token and pairing page is the root request that other plugin answers', () => {
+  assert.equal(ALTERNATIVE_METHOD_PATH, './?login=token')
+  assert.equal(page().includes(`<a href="${ALTERNATIVE_METHOD_PATH}">`), true)
+  assert.equal(page({ otherMethods: false }).includes('<a href='), false, 'no link when nothing else is mounted')
+})
+
+test('a first-run answer is localized by code, like every other', () => {
+  const copy = {
+    mismatch: 'The two passwords do not match.',
+    refused: 'This host does not accept self-service setup, and no account is stored yet.',
+    closed: 'The first account was created by someone else just now. Sign in with it instead.',
+    missing: 'Enter both the account and the password.',
+  }
+  assert.equal(pageErrorText(copy, { code: 'bad-input', message: 'The two passwords do not match.', field: 'confirm' }), copy.mismatch)
+  assert.equal(pageErrorText(copy, { code: 'bad-input', message: 'A password is required.', field: 'password' }), copy.missing)
+  assert.equal(pageErrorText(copy, { code: 'forbidden', message: 'Self-service setup is disabled on this host.' }), copy.refused)
+  assert.equal(pageErrorText(copy, { code: 'conflict', message: 'The first account already exists.' }), copy.closed)
+
+  const zh = page({ language: 'zh', accountsConfigured: false, setupOpen: true, error: { code: 'bad-input', message: 'mismatch', field: 'confirm' } })
+  assert.match(zh, /两次输入的密码不一致/u)
+  assert.match(zh, /设置第一个账号/u)
+  assert.match(zh, /重复密码/u)
+  assert.match(zh, /完成这个表单的人/u)
+  assert.equal(page({ language: 'zh', error: { code: 'forbidden', message: 'refused' } }).includes('不开放自助设置'), true)
+  assert.equal(page({ language: 'zh', error: { code: 'conflict', message: 'closed' } }).includes('刚刚由别人建立'), true)
+})
+
+test('the setup form keeps the reader’s path and its own mode when an answer comes back wrong', () => {
+  const html = page({
+    language: 'en',
+    accountsConfigured: true,
+    setupOpen: true,
+    next: 'workspaces',
+    error: { code: 'conflict', message: 'The first account already exists.' },
+  })
+  assert.match(html, /name="next" value="workspaces"/u)
+  assert.equal(html.includes('name="confirm"'), false, 'the window closed under the reader, so the page closed it too')
+  const stillEmpty = page({
+    accountsConfigured: false,
+    setupOpen: true,
+    error: { code: 'bad-input', message: 'The two passwords do not match.', field: 'confirm' },
+  })
+  assert.equal(stillEmpty.includes('name="confirm"'), true, 'a host that is still empty keeps offering the setup form')
+  assert.match(stillEmpty, /id="confirm"[^>]*aria-invalid="true"/u)
 })

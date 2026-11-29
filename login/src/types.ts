@@ -14,6 +14,10 @@ export type LoginErrorCode =
   | 'bad-input'
   /** The credentials did not match, or the browser holds no usable session. */
   | 'denied'
+  /** The host refuses this attempt as a matter of policy, not because a value was wrong. */
+  | 'forbidden'
+  /** The attempt lost a race with another one that changed the same state first. */
+  | 'conflict'
   /** Too many failed attempts inside the window; try again later. */
   | 'locked'
   /** Named an account that does not exist. */
@@ -29,6 +33,8 @@ export type LoginErrorCode =
 export const STATUS_OF: Record<LoginErrorCode, number> = {
   'bad-input': 400,
   denied: 401,
+  forbidden: 403,
+  conflict: 409,
   locked: 429,
   'not-found': 404,
   exists: 409,
@@ -75,6 +81,8 @@ export interface LoginStatus {
   enabled: boolean
   /** How many accounts can currently sign in. */
   accounts: number
+  /** Whether the first-account setup window is open: true only while no account is stored. */
+  firstRunSetup: boolean
   /** How many sessions are live in this process. */
   sessions: number
   /** Configured ceiling on concurrent sessions. */

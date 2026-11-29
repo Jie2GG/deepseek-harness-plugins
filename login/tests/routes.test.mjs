@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { isPageNavigation, makeLoginHandler, makeLogoutHandler, nextTarget, safeNext } from '../lib/routes.js'
+import { isPageNavigation, makeLoginHandler, makeLogoutHandler, nextTarget, registerLoginRoutes, safeNext } from '../lib/routes.js'
 import { LoginError } from '../lib/types.js'
 
 const SECRET = Buffer.alloc(32, 3)
@@ -50,7 +50,7 @@ function deps(overrides = {}) {
   const calls = { created: [], revoked: [], pruned: 0 }
   const peers = new Map()
   const base = {
-    config: { sessionLifetimeHours: 12, maxSessions: 4, maxFailures: 3, failureWindowSeconds: 60, minLoginIntervalMs: 0, redirectUnauthenticated: true, claimRoot: false, enabled: true, bootstrap: { username: '', passwordRef: '' } },
+    config: { sessionLifetimeHours: 12, maxSessions: 4, maxFailures: 3, failureWindowSeconds: 60, minLoginIntervalMs: 0, redirectUnauthenticated: true, claimRoot: false, firstRunSetup: false, enabled: true, bootstrap: { username: '', passwordRef: '' } },
     store: {
       async count() {
         return 1
@@ -316,12 +316,13 @@ test('an unreadable store answers 500 with copy that does not blame the reader',
   assert.equal(out.seen.body.includes('EACCES'), false)
 })
 
-test('a host with no stored account says so instead of pretending the form could work', async () => {
+test('an empty host with the window switched off refuses instead of inviting', async () => {
   const world = deps({ store: { async count() { return 0 }, async authenticate() { return undefined } } })
   const out = response()
   await makeLoginHandler(world.deps)(request({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form({ username: 'admin', password: 'long enough!' }) }), out)
-  assert.equal(out.seen.status, 401)
-  assert.match(out.seen.body, /No account is stored/u)
+  assert.equal(out.seen.status, 403)
+  assert.match(out.seen.body, /does not accept self-service setup/u)
+  assert.match(out.seen.body, /No account is stored/u, 'and the page still says the host is empty')
 })
 
 test('sign-out retires this browser’s session and clears the credentials it presented', async () => {
@@ -364,4 +365,234 @@ test('a logout with no cookies still answers a redirect rather than an error', a
   await makeLogoutHandler(world.deps)(request({ url: '/logout' }), out, undefined)
   assert.equal(out.seen.status, 303)
   assert.equal(out.seen.headers['set-cookie'], undefined)
+})
+
+/**
+ * Register the routes against a scope narrow enough to hold the two things the
+ * middleware needs — the route table and the event handlers — so the challenge itself is
+ * testable without a Harness runtime.
+ * @param overrides - route deps to replace, most often the configuration.
+ * @returns the registered routes, the event handlers, and the entries collected.
+ */
+function registered(overrides = {}) {
+  const handlers = new Map()
+  const routes = []
+  const world = deps(overrides)
+  const ctx = {
+    webServer: {
+      register: route => {
+        routes.push(route)
+        return () => undefined
+      },
+    },
+    effect: setup => {
+      const disposer = typeof setup === 'function' ? setup() : undefined
+      return typeof disposer === 'function' ? disposer : () => undefined
+    },
+    on: (event, handler) => {
+      handlers.set(event, handler)
+      return () => undefined
+    },
+  }
+  registerLoginRoutes(ctx, world.deps)
+  return { handlers, routes, world }
+}
+
+/**
+ * Run one request through the registered challenge.
+ * @param handlers - the event handlers a scope recorded.
+ * @param options - method, path, and headers to present.
+ * @returns what the challenge decided: a status, or a delegation to the next owner.
+ */
+async function challenge(handlers, { method = 'GET', path = '/', headers = { accept: 'text/html' } } = {}) {
+  const middleware = handlers.get('webserver/request')
+  assert.ok(middleware, 'the challenge is registered')
+  const out = response()
+  let delegated = false
+  await middleware(request({ method, url: path, headers }), out, async () => {
+    delegated = true
+  })
+  return { status: out.seen.status, location: out.seen.headers.location ?? '', delegated }
+}
+
+test('an outside visitor arriving at the root is sent to the login page', async () => {
+  const { handlers } = registered({ config: { ...deps().deps.config, claimRoot: true } })
+  const answer = await challenge(handlers, { path: '/' })
+  assert.deepEqual(answer, { status: 302, location: './login', delegated: false })
+})
+
+test('the root is left alone when the plugin is not claiming it, which is the switch back', async () => {
+  const { handlers } = registered()
+  const answer = await challenge(handlers, { path: '/' })
+  assert.equal(answer.delegated, true, 'the mounted token-and-pairing document keeps its page')
+  assert.equal(answer.status, 0)
+})
+
+test('a launch-token exchange and a QR or token page request are never hijacked', async () => {
+  const { handlers } = registered({ config: { ...deps().deps.config, claimRoot: true } })
+  assert.equal((await challenge(handlers, { path: '/?token=sometoken' })).delegated, true)
+  assert.equal((await challenge(handlers, { path: '/?login=qr' })).delegated, true)
+  assert.equal((await challenge(handlers, { path: '/?login=token' })).delegated, true, 'the way back from the login page has to stay open')
+})
+
+test('a browser that already holds any credential reaches the application, not the form', async () => {
+  const { handlers } = registered({
+    config: { ...deps().deps.config, claimRoot: true },
+    authenticate: () => ({ peer: { id: 'someone' } }),
+  })
+  assert.equal((await challenge(handlers, { path: '/' })).delegated, true)
+  assert.equal((await challenge(handlers, { path: '/session/0123456789abcdef' })).delegated, true)
+})
+
+test('a page path is carried into the form so the reader lands where they were going', async () => {
+  const { handlers } = registered({ config: { ...deps().deps.config, claimRoot: true } })
+  const answer = await challenge(handlers, { path: '/session/0123456789abcdef?tab=files' })
+  assert.equal(answer.status, 302)
+  assert.equal(answer.location, './login?next=session%2F0123456789abcdef%3Ftab%3Dfiles')
+})
+
+test('a verifier failure is answered by the Host, not by a form that cannot fix it', async () => {
+  const { handlers } = registered({ authenticate: () => ({ rejection: 503 }) })
+  assert.equal((await challenge(handlers, { path: '/session/abc' })).delegated, true)
+})
+
+test('the challenge leaves methods, API calls, and non-HTML callers alone', async () => {
+  const { handlers } = registered({ config: { ...deps().deps.config, claimRoot: true } })
+  assert.equal((await challenge(handlers, { method: 'POST', path: '/' })).delegated, true)
+  assert.equal((await challenge(handlers, { path: '/api/remote.mux' })).delegated, true)
+  assert.equal((await challenge(handlers, { path: '/', headers: { accept: 'application/json' } })).delegated, true)
+})
+
+test('switching the challenge off registers no middleware at all', () => {
+  const { handlers, routes } = registered({ config: { ...deps().deps.config, redirectUnauthenticated: false } })
+  assert.equal(handlers.has('webserver/request'), false)
+  assert.deepEqual(routes.map(route => route.path), ['/login', '/logout'], 'the routes themselves stay')
+})
+
+test('the login page is advertised as a startup entry without competing for the browser', () => {
+  const { handlers } = registered()
+  const entries = []
+  handlers.get('webserver/entry-url')('http://10.100.1.2:3080/', entries)
+  assert.deepEqual(entries, [{ label: 'login', url: 'http://10.100.1.2:3080/login', open: false }])
+})
+
+test('the first-run window turns an empty host into a setup form that creates the account', async () => {
+  const created = []
+  const store = {
+    async count() {
+      return 0
+    },
+    async authenticate() {
+      throw new Error('a sign-in against an empty host should not reach verification')
+    },
+    async add(username, password) {
+      created.push({ username, password })
+      return { username: String(username).trim().toLowerCase(), createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }
+    },
+  }
+  const logged = []
+  const world = deps({
+    config: { ...deps().deps.config, firstRunSetup: true },
+    store,
+    log: message => logged.push(message),
+  })
+  const page = response()
+  await makeLoginHandler(world.deps)(request(), page)
+  assert.equal(page.seen.status, 200)
+  assert.match(page.seen.body, /Set the first account/u)
+  assert.match(page.seen.body, /name="confirm"/u)
+  assert.match(page.seen.body, /holds the first account/u)
+  assert.equal(page.seen.body.includes('autocomplete="new-password"'), true, 'a setup form asks for a new password, not a current one')
+
+  const out = response()
+  await makeLoginHandler(world.deps)(request({
+    method: 'POST',
+    url: '/login?next=session/12',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form({ username: 'Ops', password: 'first-secret!', confirm: 'first-secret!', next: 'workspaces' }),
+  }), out)
+  assert.deepEqual(created, [{ username: 'Ops', password: 'first-secret!' }], 'the values reach the store as typed, which normalizes them')
+  assert.equal(out.seen.status, 303)
+  assert.equal(out.seen.headers.location, './session/12', 'a query next outranks the form field')
+  assert.match(String(out.seen.headers['set-cookie']), /^dsh-login-/u)
+  assert.equal(world.calls.created.length, 1, 'and the reader is signed in by the same answer')
+  assert.equal(logged.length, 1)
+  assert.match(logged[0], /first account “ops”/u)
+})
+
+test('a setup form that loses the race to another visitor is refused as a conflict', async () => {
+  let accounts = 0
+  const world = deps({
+    config: { ...deps().deps.config, firstRunSetup: true },
+    store: {
+      async count() {
+        return accounts
+      },
+      async add() {
+        // The other visitor's write landed first, and the list is no longer empty by the
+        // time this answer is rendered.
+        accounts = 1
+        throw new LoginError('exists', 'The account “admin” already exists.', { field: 'username' })
+      },
+    },
+  })
+  const out = response()
+  await makeLoginHandler(world.deps)(request({
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form({ username: 'admin', password: 'first-secret!', confirm: 'first-secret!' }),
+  }), out)
+  assert.equal(out.seen.status, 409)
+  assert.match(out.seen.body, /created by someone else just now/u)
+  assert.match(out.seen.body, /name="password"/u, 'the answer is the ordinary sign-in page, because there is now an account to try')
+  assert.equal(out.seen.body.includes('name="confirm"'), false, 'and the window is visibly closed')
+})
+
+test('the two passwords a setup form asks for must agree before anything is written', async () => {
+  let added = 0
+  const world = deps({
+    config: { ...deps().deps.config, firstRunSetup: true },
+    store: {
+      async count() {
+        return 0
+      },
+      async add() {
+        added += 1
+        return { username: 'admin', createdAt: 'now', updatedAt: 'now' }
+      },
+    },
+  })
+  const out = response()
+  await makeLoginHandler(world.deps)(request({
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form({ username: 'admin', password: 'first-secret!', confirm: 'typed-it-again' }),
+  }), out)
+  assert.equal(out.seen.status, 401)
+  assert.match(out.seen.body, /do not match/u)
+  assert.match(out.seen.body, /id="confirm"[^>]*aria-invalid="true"/u)
+  assert.equal(added, 0, 'and nothing was created')
+})
+
+test('the setup window still pays the failure limit, so a scanner cannot hammer an empty host', async () => {
+  const world = deps({
+    config: { ...deps().deps.config, firstRunSetup: true },
+    limiter: { state: () => ({ failures: 3, retryAfterMs: 20_000 }), record: () => ({ failures: 4, retryAfterMs: 20_000 }), clear() {} },
+    store: {
+      async count() {
+        return 0
+      },
+      async add() {
+        throw new Error('must not be reached while the account is held')
+      },
+    },
+  })
+  const out = response()
+  await makeLoginHandler(world.deps)(request({
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form({ username: 'admin', password: 'a', confirm: 'a' }),
+  }), out)
+  assert.equal(out.seen.status, 429)
+  assert.equal(out.seen.headers['retry-after'], '20')
 })

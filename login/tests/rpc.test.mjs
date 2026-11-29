@@ -47,6 +47,7 @@ const fakeSessions = {
 const baseStatus = {
   enabled: true,
   accounts: 1,
+  firstRunSetup: false,
   sessions: 2,
   maxSessions: 16,
   sessionLifetimeHours: 12,
