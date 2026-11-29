@@ -1,0 +1,104 @@
+# webauth — WebAuth 登录门（`@jie2gg/dsh-plugin-webauth`）
+
+给 DSH Web 面板加前置认证层：**未登录时页面 / 接口 / 直播通道全部拦住**，登录后按登录用户隔离
+会话与工作区，并在【设置】里增加【用户管理】【分享管理】与按用户的【模型】页。
+面向使用者的说明见 [docs/DETAIL.md](docs/DETAIL.md) / [docs/DETAIL.zh.md](docs/DETAIL.zh.md)；
+本文件是**开发者文档**（模块职责、宿主接缝、构建与验收）。
+
+## 来源与差异
+
+本插件是 `dsh-ui-auth` v0.7.2（[0QwQ0/dsh-ui-auth](https://github.com/0QwQ0/dsh-ui-auth)）的**功能移植**：
+用户体系、TOTP、通行密钥（WebAuthn）、按用户模型与 API Key 信封加密、策略层、审计与 i18n
+全部迁入本仓；**传输层按 DSH 0.2.3 重写**，因为上游依赖的接缝在 0.2.2-rc.2 已被移除：
+
+| 上游做法（DSH 0.2.0-rc.2） | 本移植做法（DSH ≥ 0.2.3-alpha.3） |
+|---|---|
+| `ctx.get('webServer').server` 拿到 `node:http` 服务器，`removeAllListeners` 后挂自己的闸门 | 订阅 `webserver/request` waterfall（路由分发前），需要放行时调用 `next()` |
+| `connection.authorizeIndex()` 现铸原生载体 Cookie + `requestRejection()` 判定 | 注册 `connection.authentication` 凭据校验器：本插件的会话 Cookie 就是宿主准入凭据 |
+| 转发 `/api/*` 时改写请求 Cookie，让宿主自己的路由表处理 | `connection.createSharedFetchHandler('/api').fetch(request, peer)` 进程内派发，Peer 由 `connection.createPeer({ principal: { kind: 'owner' } })` 铸造 |
+| 捕获宿主 `ServerResponse` 写入再投影（`forwardJson` + `replay`） | 宿主返回 Fetch `Response`，由 `respond()` 投影后写回（`modern-gateway-response.test.mjs` 11 例锁住契约） |
+| 升级路径自行转发给宿主监听器 | 订阅 `webserver/upgrade` waterfall（宿主准入之后），mux 仍由本插件透明代理并逐帧裁决 |
+
+宿主的 `connection.authorizeIndex` / `authenticatedUrl` / `requestRejection` 已随
+`docs/upgrade-guide/v0.2.2-rc.2/connection-page-peer` 迁入
+`@deepseek-ai/dsh-host-authentication-token`，因此这些名字在本仓源码里已不存在。
+上游的宿主兼容性文档（0.1.5 / 0.2.0 线）保留在 `docs/` 里作为端点面与威胁模型的历史证据，
+其中描述的路由细节对应上游版本，不代表本移植的运行路径。
+
+## 模块职责
+
+| 文件 | 职责 |
+|---|---|
+| `src/index.ts` | Host 半边全部业务：用户与凭据记录、会话与 Cookie、限流与锁定、登录 / 注册 / 引导页渲染、`/auth/rpc/*`、归属表、审计、网关接线与凭据校验器 |
+| `src/modern-gateway.ts` | 传输适配：`webserver/request` / `webserver/upgrade` 闸门、进程内 Remote 派发与响应投影、mux 透明代理与逐帧裁决、`uiAuth` 对外接口 |
+| `src/modern-policy.ts` | 端点面策略（唯一事实来源）：`authorize` / `result` / `frame`，按角色与归属裁决 |
+| `src/webauthn.ts` | 通行密钥服务端侧：挑战存储、RP 评估、注册与认证完成、签名计数器回退检测、凭据摘要 |
+| `src/model-profiles.ts` | 按用户模型配置存储 + 密钥托管（AES-256-GCM、AAD 绑定 `<uid>/<profileId>`） |
+| `src/profile-kek.ts` | 口令派生 KEK 与私有配置信封（DEK 包裹） |
+| `src/profile-service.ts` | 配置生命周期：增删改、解锁、分享与授权、余额查询编排 |
+| `src/user-routes.ts` | 每条模型配置一条宿主 provider 路由的登记（R1-ii） |
+| `src/i18n.ts` / `src/i18n-phrases.ts` | 语义键词典 + 约 320 条短语表（服务端渲染页与 RPC 文案的英文兜底） |
+| `src/client.ts` | 浏览器半边：【用户管理】【分享管理】【按用户的模型】三个 settings.section 面板、DOM 级双语替换 |
+| `src/passkey-browser.ts` | 登录页用的 `@simplewebauthn/browser` IIFE bundle（宿主半区页面拿不到 DSH 模块表） |
+
+## 构建
+
+```bash
+pnpm install                      # 运行时 + 开发依赖（本目录独立，不用 workspace）
+npm run check                     # 两套类型检查：tsconfig.host.json（宿主）、tsconfig.client.json（浏览器）
+npm run build                     # clean-lib → tsc(宿主) → scripts/bundle-client.mjs(esbuild：client.js + passkey-browser.js)
+npm test                          # scripts/test.mjs：构建 + 语法检查 + 全套离线回归
+node scripts/check-manifest.mjs   # 仓库规范契约核对（元信息 / locale / detail / icon / files / engines）
+node tests/live/webauth-live-check.mjs --port 3231   # 一次性真实 DSH 实例端到端验收
+```
+
+`lib/` 由根 `.gitignore` 忽略，安装前必须先构建（本仓不把构建产物纳入版本控制，与上游不同）。
+客户端产物必须保持 DSH 客户端契约：`window.__ModuleLoader__.load({ id: '@jie2gg/dsh-plugin-webauth', factory })`，
+`scripts/bundle-client.mjs` 会在构建末尾自检该形状。
+
+## 测试
+
+离线套件（`npm test`）不依赖 DSH 安装、浏览器或网络：它用
+[`tests/helpers/host023.mjs`](tests/helpers/host023.mjs) 里那份**宿主微型管线**驱动真实闸门 ——
+该替身按 `packages/host/webserver/src/index.ts` 的顺序复刻：waterfall → 路由匹配（exact 优先、prefix 最长）
+→ `auth` 策略 → provider 准入 → handler，升级路径复刻为「没有具名升级路由就销毁 socket」。
+`legacyServer()` 保留了旧 harness 的 `server.emit('request', req, res)` 写法，因此断言体没有改写，
+只改了 harness 管线（`effect` 按 cordis 语义先执行 setup 并回收返回的 disposer；响应等待改为
+`settled()` 轮询，因为新管线全链路异步）。
+
+覆盖：PBKDF2 / AES-GCM / TOTP 向量、客户端 bundle 冒烟、宿主插件冒烟、登录 / 注册页渲染、
+安全套件 17 个分类（HTTP / SESSION / INJ / CSRF / AUTHZ / AVAIL / DEPLOY / WS-ISO / CFG / REG /
+TOTP / I18N / PROFILE / RPC / SHARE …）、策略矩阵、profile 加密与信封、user routes、响应桥契约、
+i18n 词典完整性、独立状态目录。
+
+`tests/live/` 是需要真实实例的检查（`webauth-live-check.mjs` 会自己装一次性 CLI + profile 并起服务；
+其余从上游带来的 `live-*` / `shot*` 脚本面向上游的 DSH 0.1.5 / 0.2.0 与 puppeteer，仅作参考，未接入本仓门禁）。
+
+## 已知限制
+
+- **宿主 Principal 仍是单机语义**：0.2.3 的 `PrincipalMap` 只有 `owner`，跨用户分离由本插件的
+  策略层 + 投影层 + mux 逐帧过滤负责；多租户级强隔离要等宿主提供 per-user principal。
+- **端点清单按 0.2.0 盘点**：`modern-policy.ts` 的 allow/deny 表来自上游对 0.2.0 端点面的实测。
+  0.2.3 新增或改名的端点对普通用户默认拒绝（fail-closed），不会放开未知面，但可能让个别
+  新按钮对普通用户不可用；按 `uiAuth.registerPolicy()` 逐条放开即可。
+- **`stream` 策略挂在代理上**：只有 mux 被本插件代理时 `stream` 段规则才生效；
+  `DSH_AUTH_MUX_PROXY=0` 退避期间它们会被跳过（与上游一致，退避只为排障）。
+- **通行密钥需要安全上下文**：IP 字面量或明文 HTTP 下浏览器不允许注册 / 使用 passkey，
+  面板会给出应改用的地址提示，其余登录方式不受影响。
+- **`dsh.client.inject` 只声明了 settings 与 locale 两个宿主包**：面板注册依赖 `settings.section`
+  slot 与 `ctx.locale`；若将来需要别的 slot，需在同一 commit 更新 `package.json` 的注入清单。
+
+## 版本与验收
+
+版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
+第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
+
+- 0.0.1：移植 + 0.2.3 传输层重写；`tsc` 两套配置零错误、`npm test` 22/22 步骤全绿（含构建步骤）、
+  `node scripts/check-manifest.mjs` 45 条契约断言通过、一次性真实 DSH 0.2.3-alpha.3 实例端到端
+  21/21 项 PASS（`tests/live/webauth-live-check.mjs`），本 profile `plugin_manager install_bundle`
+  安装成功且 `warnings: []`（验收后置为停用，面板行为不变）。
+
+## 许可
+
+Apache-2.0（见仓库根 [LICENSE](../LICENSE)）。上游 `dsh-ui-auth` 为 MIT，作者 0QwQ0；
+移植部分保留其功能与文档脉络，上游版本历史归档在 `docs/UPSTREAM-CHANGELOG.md`。

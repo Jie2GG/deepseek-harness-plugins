@@ -1,0 +1,99 @@
+# CHANGELOG
+
+本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
+[CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
+
+## 0.0.1 — 移植 dsh-ui-auth v0.7.2 并按 DSH 0.2.3 重写传输层
+
+**来源**：`D:\dsh-ui-auth`（`dsh-ui-auth` v0.7.2，MIT，作者 0QwQ0）→ 本仓 `webauth/`
+（`@jie2gg/dsh-plugin-webauth`，Apache-2.0）。功能面**完整移植**：登录门与全接口拦截、
+注册 + 邀请码、用户管理与引导式改密、TOTP（RFC 6238）、通行密钥（WebAuthn / Passkey，含
+手机扫码绑定与无用户名一键登录）、按用户隔离的模型与 API Key（口令派生密钥信封加密 +
+管理员分享）、按登录用户隔离会话与工作区、mux 直播通道逐帧过滤、审计与限流锁定、
+中 / English 双语。上游版本历史归档在 [docs/UPSTREAM-CHANGELOG.md](docs/UPSTREAM-CHANGELOG.md)。
+
+**按 0.2.3-alpha.3 宿主接缝重写的部分**（上游依赖的接缝自 DSH 0.2.2-rc.2 起不存在）：
+
+- 闸门接入点从「包装 `node:http` 监听器」改为订阅 `webserver/request` waterfall；
+  放行时调用宿主的 `next()`，不留旁路。
+- `/auth/*` 以 `webServer.register({ kind: 'prefix', path: '/auth', auth: 'anonymous' })`
+  注册为官方公开路由；升级拦截改为 `webserver/upgrade` waterfall（宿主准入之后）。
+- 准入身份从「现铸原生载体 Cookie（`connection.authorizeIndex` + `requestRejection`）」改为
+  注册 `connection.authentication` 凭据校验器 + 自铸进程内 owner Peer
+  （`connection.createPeer({ principal: { kind: 'owner' } })`）。
+- `/api` 的 Remote 派发从「改写 Cookie 后转给宿主监听器 + 捕获 `ServerResponse`」改为
+  `connection.createSharedFetchHandler('/api').fetch(request, peer)` 进程内调用，
+  宿主返回的 Fetch `Response` 由新的 `respond()` 投影后写回（multipart `metadata` 投影语义不变）。
+- `connection.authentication` 是**独立服务键**：cordis 拒绝读取未声明的接缝
+  （实测报 `cannot get property "connection.authentication" without inject`），
+  因此插件级 `inject` 增加该键。
+- 宿主缺少上述任一接缝时 fail-closed：除 `/auth/*` 外一律 503 并打印明确版本提示，
+  绝不降级成无门放行。
+- mux 代理的上游地址改用 `webServer.getOrigin()`（0.2.3 不再暴露监听器 host/port），
+  逐帧归属裁决与 `$events/result` 严格属主绑定保持原语义。
+
+**命名与状态迁移**（避免与原插件同机冲突）：cordis 插件名 `webauth`、客户端模块 id
+`@jie2gg/dsh-plugin-webauth`、locale 命名空间 `webauth`、凭据 scope `webauth/*`、
+会话 Cookie 前缀 `webauth_<实例哈希>`、状态文件 `webauth-bootstrap.txt` /
+`webauth-sessions.json` / `webauth-audit.jsonl` / `webauth-init.log`、日志前缀 `[webauth]`、
+mux 代理头 `x-webauth-mux-proxy`。运维环境变量沿用 `DSH_AUTH_*` 前缀（不影响既有部署习惯）。
+
+**仓库规范对齐**：`package.json` 改为本仓命名与 `engines.dsh >=0.2.3-alpha.3 <0.3.0`、
+`peerDependencies @deepseek-ai/cordis ~4.2.0-alpha.2`、`exports` 暴露 `./client` 与
+`./locale/*.json`、`icon`/`files` 齐备；新增 `locale/{en,zh}.json`、
+`docs/DETAIL.md`、`docs/DETAIL.zh.md`、`icon.svg`、本仓 `README.md`；
+`dsh.client` 声明 `immediately` 与 `inject`（settings-general + client-locale）。
+构建链改为 `scripts/clean-lib.mjs` → `tsc -p tsconfig.host.json` → `scripts/bundle-client.mjs`，
+`lib/` 按本仓约定不入库（与上游「产物一并提交」相反）。上游放在 `build/` 的两个构建脚本
+移到了 `scripts/`（`bundle-client.mjs`、`docs-matrix.mjs`）——本仓根 `.gitignore` 把 `build/`
+当作构建输出目录，留在原地会让**构建器本身不被跟踪**，一份新克隆就再也产不出 `lib/client.js`。测试门禁收进
+`scripts/test.mjs`（逐步 PASS/FAIL 汇报），上游只跑在外部 DSH 安装上的 `live-*` 与
+puppeteer 截图脚本移入 `tests/live/` 备用，`port-fidelity.mjs`（依赖上游 git 历史）与
+`store-contract-check.mjs`（上游商城契约）不再随包携带。
+
+**测试替身升级**：新增 `tests/helpers/host023.mjs`，按 `packages/host/webserver/src/index.ts`
+复刻宿主管线（waterfall → 路由匹配 → `auth` 策略 → provider 准入 → handler；升级路径无具名
+路由即销毁 socket），并以 `legacyServer()` 保留旧 harness 的 `server.emit('request'|'upgrade')`
+写法，因此断言体零改写；`effect` 桩改为 cordis 语义（立即执行 setup、回收返回的 disposer），
+响应等待改为 `settled()` 轮询（新管线全链路异步）。`tests/modern-gateway-response.test.mjs`
+按新接缝重写为 11 例（进程内派发必须带上被交给它的 Peer、必须请求 identity 编码、
+multipart / JSON / 未知 media type / 自定义 projector / 登录中途撤消的 fail-closed 语义）。
+
+**验收**（本轮实测，DSH 0.2.3-alpha.3 / Node v24.22.3 / Windows）：
+
+- `tsc -p tsconfig.host.json` 与 `tsc -p tsconfig.client.json` 零错误；esbuild 产物通过
+  DSH 客户端契约自检（`__ModuleLoader__.load` + id + factory + `return module.exports`）。
+- 离线套件 `npm test`：**21/21 步骤全绿**——安全套件 17 个分类全通过（HTTP 11/11、
+  AUTHZ 18/18、WS-ISO 20/20、REG 19/19、TOTP 21/21…），响应桥契约 11 例、
+  策略矩阵、profile 加密 / 信封 / 服务、user routes、i18n、独立状态目录全部通过。
+- 仓库规范契约 `node scripts/check-manifest.mjs`：**45 条断言全通过**
+  （包名与短名一致、`engines.dsh` 覆盖运行版本、`exports` 指向的产物存在、
+  patch 行 id/name、icon 是自包含 SVG 且 ≤256 KiB、中英 locale 的 title/description/detail
+  与 detail 目标文件均可读、files 清单齐备）。
+- 端到端 `node tests/live/webauth-live-check.mjs`：**21/21 项全部 PASS**（提交态重跑一次仍 21/21），
+  实例由脚本用一次性 CLI + profile 现装现起：未登录页面 302 → 登录页、未登录接口 401、
+  登录页可匿名访问且含通行密钥入口、引导文件写出随机密码、管理员登录签发会话 Cookie、
+  登录后 `GET /` 由宿主返回 index.html 且 index 里注入了 `@jie2gg/dsh-plugin-webauth` 客户端模块、
+  自有 RPC 可用、**mux 升级经本插件代理并收到 `$events` ready 帧**、未登录 mux 被拒、
+  普通用户只看到自己的会话列表、普通用户写端点 403 / 列全体用户 403、登出后旧 Cookie 回到 302、
+  宿主日志无 fail-closed 告警也无未捕获异常。
+- 本 profile `plugin_manager install_bundle`：**安装并启用成功，`warnings: []`、
+  `application: applied`**，随后已置为**停用**（安装验收完成即恢复面板原有行为，
+  下次启动不会被登录门拦住）。验收过程中修掉两处真实的 0.2.3 接缝错配：
+  `connection.authentication` 必须进 `inject`（否则 apply 直接抛
+  `cannot get property "connection.authentication" without inject`），
+  `webserver/upgrade` 是**五元** waterfall（少一个参数会把 admittedPeer 当 `next`，
+  mux 直通分支同步抛错、客户端只看到 closed early）。
+
+**环境备注**：这台机器上 DSH 宿主进程以 `NT AUTHORITY\SYSTEM` 运行，而 profile 的
+`node_modules` 链接自 `C:\Users\Administrator\AppData\Local\pnpm\store\v11`，
+因此从本会话首次安装任意带依赖的本地 bundle 都会撞 `ERR_PNPM_UNEXPECTED_STORE`。
+处理办法是给 SYSTEM 账号设一次全局 store 指向（`pnpm config set store-dir <Administrator store> --global`），
+并在 `~/.dsh/profiles/web/.npmrc` 里留下同样的 `store-dir` 固定；两者都只是让安装可复用，
+不改 profile 的包内容。安装后 `import.meta.resolve` 验证 `@simplewebauthn/server/helpers`、
+`qrcode`、`ws` 与 `./lib/index.js` / `./lib/client.js` 都能从安装位置解析。
+
+**已知限制**：宿主 Principal 仍是单机 `owner`，跨用户分离由本插件策略层与投影层负责；
+`modern-policy.ts` 的端点清单按上游对 DSH 0.2.0 端点面的实测盘点，0.2.3 新增或改名的端点
+对普通用户默认拒绝（fail-closed），需要放开时用 `uiAuth.registerPolicy()` 逐条登记；
+`stream` 段策略仅在 mux 被代理时生效；通行密钥仍需 `localhost` 或域名 + HTTPS。
