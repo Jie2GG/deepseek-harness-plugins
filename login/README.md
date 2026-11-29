@@ -136,6 +136,8 @@ login: refused / with 403 from the source fence; Host=win-kdqjj112sbp:3080 Origi
 dsh --profile web --no-open --host 10.100.1.2 --port 3080 --trusted-host win-kdqjj112sbp
 ```
 
+**正常登录页也带一行小字回显**：`主机收到：Host=… · Origin=… · Sec-Fetch-Site=… · listening=<监听地址> (<scheme>)`。来源栅栏只看这四个事实，而它们在地址栏里看不见 —— 有了这行，「一直提示 forbidden」就从一句感受变成一行能核对的数据：`Host` 与 `listening` 不一致、或 `Origin` 端口不同，都是地址拼法问题；两者一致却仍失败，才轮到账号或限流。回显只带请求头事实，绝不打印 cookie、口令、摘要或会话 id。
+
 ### 登录成功后落在哪
 
 两条规则，都是为了让「登录成功」在浏览器里真的等于「看到 DSH 主页」：

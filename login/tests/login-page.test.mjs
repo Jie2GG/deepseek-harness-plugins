@@ -104,6 +104,19 @@ test('the return path travels in the form, and only in the form', () => {
   assert.equal(html.includes('action="./login?next='), false, 'the action stays clean; the credential never rides a URL')
 })
 
+test('the page echoes what the host received, and never a credential', () => {
+  const html = page({
+    received: { host: '10.100.1.2:3080', origin: 'http://10.100.1.2:3080', secFetchSite: 'same-origin', listener: '10.100.1.2:3080', secure: false },
+  })
+  assert.match(html, /This host received: Host=10\.100\.1\.2:3080 · Origin=http:\/\/10\.100\.1\.2:3080 · Sec-Fetch-Site=same-origin · listening=10\.100\.1\.2:3080 \(http\)/u)
+  assert.equal(/set-cookie/iu.test(html), false, 'the echo names headers, never a cookie value')
+  assert.equal(html.includes('password='), false, 'and no submitted secret is echoed back')
+
+  const minimal = page({ language: 'zh', received: { host: 'dsh.internal', secure: true } })
+  assert.match(minimal, /主机收到：Host=dsh\.internal · listening=unknown \(https\)/u)
+  assert.match(minimal, /<label for="password">密码</u, 'the echo sits below the form, not instead of it')
+})
+
 test('an empty host with the window open is a setup form, not an invitation to guess', () => {
   const html = page({ accountsConfigured: false, setupOpen: true })
   assert.match(html, /<title>Set the first account<\/title>/u)

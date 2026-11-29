@@ -74,6 +74,8 @@ export interface PageCopy {
   refusalHint: string
   refusalOrigin: (origin: string) => string
   refusalRetry: string
+  /** The one-line echo of what this Host received, so a `forbidden` can be read back. */
+  received: (parts: string) => string
 }
 
 /** The shipped dictionaries. */
@@ -107,6 +109,7 @@ export const PAGE_COPY: Record<PageLanguage, PageCopy> = {
     refusalHint: 'Your password was never checked, so nothing is wrong with the account. Use the address above, or start the host with --trusted-host set to the address you are typing.',
     refusalOrigin: origin => `The request also carried an Origin of ${origin}, which must name the same authority.`,
     refusalRetry: 'Try the address the host listens on',
+    received: parts => `This host received: ${parts}`,
   },
   zh: {
     title: '登录',
@@ -137,6 +140,7 @@ export const PAGE_COPY: Record<PageLanguage, PageCopy> = {
     refusalHint: '你的密码根本没被校验，所以问题不在账号。请改用上面的地址，或在启动参数里加上 --trusted-host 并写明你正在输入的地址。',
     refusalOrigin: origin => `这个请求还带了 Origin：${origin}，它必须与同一个 authority 相符。`,
     refusalRetry: '改用主机监听的地址',
+    received: parts => `主机收到：${parts}`,
   },
 }
 
@@ -182,6 +186,23 @@ export interface LoginPageOptions {
   otherMethods: boolean
   /** Set after a sign-out, so the reader sees why the page came back. */
   signedOut?: boolean
+  /**
+   * What this Host actually received, echoed in one quiet line.
+   *
+   * A `forbidden` on this host is always about the authority carried by the request —
+   * `Host`, `Origin`, `Sec-Fetch-Site`, and the listener's own scheme — and none of those
+   * are visible from the address bar. Showing what the Host saw turns "it keeps saying
+   * forbidden" into one readable line. No cookie value and no credential belongs here.
+   */
+  received?: {
+    host: string
+    origin?: string
+    secFetchSite?: string
+    /** The authority this listener answers, spelled as a reader would type it. */
+    listener?: string
+    /** Whether that listener serves TLS, which is what decides a `Secure` cookie. */
+    secure: boolean
+  }
 }
 
 /** The document's own stylesheet, mirroring the product's anonymous page so this one still reads as part of the window. */
@@ -323,6 +344,15 @@ export function renderLoginPage(options: LoginPageOptions): string {
   if (options.plainHttp) {
     notices.push(`<div class="notice" data-state="warn"><p>${escapeHtml(copy.insecure)}</p></div>`)
   }
+  const seen = options.received
+  const receivedLine = seen === undefined
+    ? ''
+    : `<p class="hint">${escapeHtml(copy.received([
+        `Host=${seen.host}`,
+        ...(seen.origin === undefined || seen.origin === '' ? [] : [`Origin=${seen.origin}`]),
+        ...(seen.secFetchSite === undefined || seen.secFetchSite === '' ? [] : [`Sec-Fetch-Site=${seen.secFetchSite}`]),
+        `listening=${seen.listener ?? 'unknown'} (${seen.secure ? 'https' : 'http'})`,
+      ].join(' · ')))}</p>`
   const alternative = options.otherMethods
     ? `<p class="hint"><a href="${ALTERNATIVE_METHOD_PATH}">${escapeHtml(copy.otherMethods)}</a></p>`
     : ''
@@ -340,5 +370,5 @@ export function renderLoginPage(options: LoginPageOptions): string {
   const heading = setup ? copy.setupHeading : copy.heading
   const description = setup ? copy.setupDescription : copy.description
   return `<!doctype html>
-<html lang="${options.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml(setup ? copy.setupHeading : copy.title)}</title><style>${PAGE_STYLE}</style></head><body><main class="page"><section class="card" aria-labelledby="heading"><h1 id="heading">${escapeHtml(heading)}</h1><p class="description">${escapeHtml(description)}</p>${notices.join('')}${form}${alternative}</section></main></body></html>`
+<html lang="${options.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml(setup ? copy.setupHeading : copy.title)}</title><style>${PAGE_STYLE}</style></head><body><main class="page"><section class="card" aria-labelledby="heading"><h1 id="heading">${escapeHtml(heading)}</h1><p class="description">${escapeHtml(description)}</p>${notices.join('')}${form}${alternative}${receivedLine}</section></main></body></html>`
 }

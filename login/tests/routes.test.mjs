@@ -149,6 +149,12 @@ test('an unauthenticated GET renders the form, and a signed-in one is sent on it
   await makeLoginHandler(world.deps)(request(), html)
   assert.equal(html.seen.status, 200)
   assert.match(html.seen.body, /name="password"/u)
+  assert.match(
+    html.seen.body,
+    /This host received: Host=127\.0\.0\.1:3080 · listening=127\.0\.0\.1:3080 \(http\)/u,
+    'the document names what the Host saw, so a reader can report a forbidden in one line',
+  )
+  assert.equal(/cookie=/iu.test(html.seen.body), false, 'and it echoes headers, never a cookie or a secret')
   assert.equal(html.seen.headers['cache-control'], 'no-store')
   assert.equal(html.seen.headers['content-security-policy'].includes("form-action 'self'"), true)
 

@@ -123,6 +123,26 @@ function header(request: IncomingMessage, name: string): string | undefined {
 }
 
 /**
+ * What this Host saw of a request, spelled the way a reader needs to see it.
+ * @param request - the incoming request.
+ * @param deps - the plugin's facts, for the listener's own address and scheme.
+ * @returns the echo the login page renders in one quiet line.
+ */
+function receivedBy(request: IncomingMessage, deps: LoginRouteDeps) {
+  const origin = header(request, 'origin')
+  const secFetchSite = header(request, 'sec-fetch-site')
+  const listener = deps.listenerOrigin()
+  return {
+    host: header(request, 'host') ?? '',
+    ...(origin === undefined ? {} : { origin }),
+    ...(secFetchSite === undefined ? {} : { secFetchSite }),
+    // A bind with no URL form is stated by its absence, which the page reads as "unknown".
+    ...(listener === null ? {} : { listener }),
+    secure: deps.secure(),
+  }
+}
+
+/**
  * Decide whether a submitted `next` may become a redirect target.
  *
  * Accepted: a relative path of ordinary characters, optionally with a query.
@@ -272,6 +292,10 @@ async function renderDocument(
     setupOpen: deps.config.firstRunSetup,
     plainHttp: !deps.secure(),
     otherMethods: deps.otherMethodsAtRoot(),
+    // What this Host saw of the reader's own request, echoed so a `forbidden` can be read
+    // back as a fact: the authority in `Host`, the `Origin` and `Sec-Fetch-Site` the browser
+    // attached, and the address and scheme the listener actually answers.
+    received: receivedBy(request, deps),
   })
 }
 
