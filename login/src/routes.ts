@@ -36,6 +36,7 @@ import type { AccountStore } from './store.ts'
 import type { SessionTable } from './sessions.ts'
 import type { FailureWindow, Pacer } from './limiter.ts'
 import { PAGE_HEADERS, pickLanguage, renderLoginPage } from './login-page.ts'
+import { renderRefusalPage } from './login-page.ts'
 import type { LoginConfig } from './config.ts'
 
 /** The cookie-name prefix the default Token provider mints, so sign-out can name it. */
@@ -73,6 +74,21 @@ export interface LoginRouteDeps {
   secure: () => boolean
   /** Credential-only admission across every registered provider, which is how "already signed in?" is answered. */
   authenticate: (request: IncomingMessage) => PeerAdmission
+  /**
+   * Full admission — the source fence first, then the provider chain.
+   *
+   * The challenge asks *this* question rather than the credential-only one, because a
+   * request the fence will refuse has no business being redirected to a sign-in form: the
+   * form's own route is refused too, and the reader is left holding a one-word `forbidden`
+   * with nothing about their password in it. Asking the fence first is what lets the answer
+   * name the address the host accepts.
+   */
+  admit: (request: IncomingMessage) => PeerAdmission
+  /**
+   * The authority this listener answers, spelled as a reader would type it, or `null`
+   * when the bind has no URL form (a non-loopback zoned address).
+   */
+  listenerOrigin: () => string | null
   /** Whether another sign-in method is reachable at the root, which decides the page's alternative link. */
   otherMethodsAtRoot: () => boolean
   /**
@@ -507,6 +523,43 @@ export function registerLoginRoutes(ctx: Context, deps: LoginRouteDeps): void {
         await next()
         return
       }
+      if (!(header(request, 'accept') ?? '').includes('text/html')) {
+        // An API caller or a page-load subresource keeps the answers it already expects;
+        // nothing below this line applies to it.
+        await next()
+        return
+      }
+      const admission = deps.admit(request)
+      if ('peer' in admission) {
+        // Signed in by any provider — including one that is not this plugin's. The route
+        // that owns this path decides what the peer may see.
+        await next()
+        return
+      }
+      if (admission.rejection === 403) {
+        // The address itself was refused before any credential was read, and that answer
+        // arrives on *every* path — including `/login` itself, which would otherwise hand a
+        // reader the word "forbidden" as their sign-in page. Naming the address the host
+        // does answer, and the flag that would accept theirs, is the whole value here.
+        const wantsPage = method === 'GET'
+        const listener = deps.listenerOrigin()
+        if (!wantsPage || listener === null) {
+          await next()
+          return
+        }
+        /* v8 ignore next -- node:http always supplies url on server requests. */
+        const refusedUrl = new URL(request.url ?? '/', 'http://dsh.invalid')
+        const refusedHost = header(request, 'host') ?? listener
+        const refusedOrigin = header(request, 'origin')
+        deps.log?.(`login: refused ${refusedUrl.pathname} with 403 from the source fence; Host=${refusedHost}${refusedOrigin === undefined ? '' : ` Origin=${refusedOrigin}`} — this listener answers ${listener} (start with --trusted-host ${refusedHost} to accept this one)`)
+        send(response, 403, PAGE_HEADERS, renderRefusalPage({
+          language: pickLanguage(header(request, 'accept-language')),
+          listener,
+          host: refusedHost,
+          ...(refusedOrigin === undefined ? {} : { origin: refusedOrigin }),
+        }))
+        return
+      }
       /* v8 ignore next -- node:http always supplies url on server requests. */
       const url = new URL(request.url ?? '/', 'http://dsh.invalid')
       // A token exchange and a QR exchange own their own documents, and neither is
@@ -515,27 +568,17 @@ export function registerLoginRoutes(ctx: Context, deps: LoginRouteDeps): void {
         await next()
         return
       }
-      const root = url.pathname === '/'
-      if (root && !deps.config.claimRoot) {
-        await next()
-        return
-      }
       if (!isPageNavigation(url.pathname)) {
         await next()
         return
       }
-      if (!(header(request, 'accept') ?? '').includes('text/html')) {
-        await next()
-        return
-      }
-      const admission = deps.authenticate(request)
-      if ('peer' in admission) {
+      if (url.pathname === '/' && !deps.config.claimRoot) {
         await next()
         return
       }
       if (admission.rejection !== 401) {
-        // A 503 says a verifier failed: that is the Host's problem to answer, and a
-        // form cannot fix it.
+        // A 503 says a verifier failed: that is the Host's problem to answer, and a form
+        // cannot fix it.
         await next()
         return
       }

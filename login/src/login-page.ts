@@ -68,6 +68,12 @@ export interface PageCopy {
   setupNotice: string
   confirm: string
   submitSetup: string
+  /** The address itself was refused before any credential was read. */
+  refusalHeading: string
+  refusalBody: (host: string) => string
+  refusalHint: string
+  refusalOrigin: (origin: string) => string
+  refusalRetry: string
 }
 
 /** The shipped dictionaries. */
@@ -96,6 +102,11 @@ export const PAGE_COPY: Record<PageLanguage, PageCopy> = {
     setupNotice: 'Whoever completes this form holds the first account of this host. The window closes as soon as one account exists, and the launch token this host printed still opens it.',
     confirm: 'Repeat password',
     submitSetup: 'Create account and sign in',
+    refusalHeading: 'This address is not accepted by the host',
+    refusalBody: host => `The host refused the request before it looked at any credential: it answers to its loopback address, to the address it bound (${host}), and to authorities named at startup with --trusted-host.`,
+    refusalHint: 'Your password was never checked, so nothing is wrong with the account. Use the address above, or start the host with --trusted-host set to the address you are typing.',
+    refusalOrigin: origin => `The request also carried an Origin of ${origin}, which must name the same authority.`,
+    refusalRetry: 'Try the address the host listens on',
   },
   zh: {
     title: '登录',
@@ -121,6 +132,11 @@ export const PAGE_COPY: Record<PageLanguage, PageCopy> = {
     setupNotice: '完成这个表单的人就成为这台主机第一个账号的持有者。一旦有账号存在，此窗口立即关闭；本机启动时打印的 token 无论如何都还能进去。',
     confirm: '重复密码',
     submitSetup: '创建账号并登录',
+    refusalHeading: '这台主机不接受你正在访问的地址',
+    refusalBody: host => `主机在读任何凭据之前就拒绝了这个请求：它只回答回环地址、它自己绑定的地址（${host}），以及启动时用 --trusted-host 明确点名的 authority。`,
+    refusalHint: '你的密码根本没被校验，所以问题不在账号。请改用上面的地址，或在启动参数里加上 --trusted-host 并写明你正在输入的地址。',
+    refusalOrigin: origin => `这个请求还带了 Origin：${origin}，它必须与同一个 authority 相符。`,
+    refusalRetry: '改用主机监听的地址',
   },
 }
 
@@ -251,6 +267,33 @@ export function pageErrorText(copy: PageCopy, error: LoginFailure): string {
  */
 export function pageMode(options: Pick<LoginPageOptions, 'accountsConfigured' | 'setupOpen'>): 'setup' | 'sign-in' {
   return !options.accountsConfigured && options.setupOpen ? 'setup' : 'sign-in'
+}
+
+/**
+ * Render the explanatory document for a request the source fence refused.
+ *
+ * The status stays 403 and the cache and security headers stay the fence's own — this is
+ * a clearer answer, not a softer one. What it adds is the only thing a reader can act on:
+ * which address the host does accept, and the startup flag that would accept theirs.
+ * @param options - language, the authority the host listens on, and what the request sent.
+ * @returns a complete, self-contained HTML document.
+ */
+export function renderRefusalPage(options: {
+  language: PageLanguage
+  /** The authority this listener answers, as a reader would type it. */
+  listener: string
+  /** The `Host` the refused request carried. */
+  host: string
+  /** The `Origin` it carried, when it carried one. */
+  origin?: string
+}): string {
+  const copy = PAGE_COPY[options.language]
+  const originLine = options.origin === undefined || options.origin === ''
+    ? ''
+    : `<p class="hint">${escapeHtml(copy.refusalOrigin(options.origin))}</p>`
+  const mismatch = options.host !== '' && options.host !== options.listener
+  return `<!doctype html>
+<html lang="${options.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>${escapeHtml(copy.refusalHeading)}</title><style>${PAGE_STYLE}</style></head><body><main class="page"><section class="card" aria-labelledby="heading"><h1 id="heading">${escapeHtml(copy.refusalHeading)}</h1><p class="description">${escapeHtml(copy.refusalBody(options.listener))}</p><div class="notice" data-state="warn"><p>${escapeHtml(`Host: ${options.host}`)}</p>${originLine}</div>${mismatch ? `<p class="hint"><a href="//${escapeHtml(options.listener)}/">${escapeHtml(copy.refusalRetry)}: ${escapeHtml(options.listener)}</a></p>` : ''}<p class="hint">${escapeHtml(copy.refusalHint)}</p></section></main></body></html>`
 }
 
 /**

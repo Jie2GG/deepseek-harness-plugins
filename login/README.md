@@ -104,7 +104,7 @@ plugin_manager → install_bundle → target: D:\deepseek-harness-plugins\login
 | `POST /login` | anonymous | `application/x-www-form-urlencoded`，字段 `username`/`password`/`next`（setup 模式另有 `confirm`）。已有账号：成功 303 + `Set-Cookie`，口令错 401，限流 429 + `Retry-After`。空账号表：建号并直接登录（303），两次密码不一致 401，被别人抢先 409，`firstRunSetup: false` 时 403；其它 400/405 |
 | `GET`/`POST /logout` | required | 撤销本会话的 Peer，并清掉本浏览器呈现过的 `dsh-login-*` 与 `dsh-auth-*` cookie 副本；303 到 `./login?out=1` |
 | `GET`/`HEAD`/`POST /api/login/rpc` | 共享 `/api` 精确 Fetch 路由（仅 owner Peer 可达） | 方法白名单 `status`/`list`/`add`/`remove`/`setPassword`/`revoke`；`revoke` 按会话行展示的 8 字符标识寻址，前缀指向多个会话时拒绝而不是猜 |
-| `webserver/request` 中间件 | — | 只处理 `GET`/`HEAD` 且 `Accept: text/html`、不带 `token`/`login` query、不在 `/login`/`/logout`/`/connect`/`/api/`/`/pairing/` 的请求 |
+| `webserver/request` 中间件 | — | 只处理 `GET`/`HEAD` 且 `Accept` 含 `text/html` 的请求；先问 `connection.admit`（来源栅栏 + provider 链一次问完）：已登录 → 原路交回；缺凭据 → 302 到 `./login?next=…`（跳过 `token`/`login` query 与非页面路径）；**被栅栏拒绝（403）→ 就地出说明页，不再跳转**。API、资源与非 HTML 调用一个字节都不改 |
 | `webserver/entry-url` | — | 追加 `{ label: 'login', url: <root>/login, open: false }` |
 
 会话 cookie：名字是 `dsh-login-<base64url(sha256(authority))>`，值是 `v1.<base64url body>.<base64url HMAC-SHA256>`，body 里带 `authority`、`sid`、`iat`、`exp`；属性固定为 `HttpOnly; SameSite=Strict; Path=/; Max-Age; Expires`，监听器是 TLS 时再加 `Secure`。签名密钥是 32 字节随机值，存在 `login/session-secret` 记录里，损坏时直接报错而不是重置（否则所有已登录浏览器会被静默踢掉）。
@@ -120,6 +120,21 @@ plugin_manager → install_bundle → target: D:\deepseek-harness-plugins\login
 不接受这个默认就把 `claimRoot` 设回 `false`，`/` 完整交还给 token/配对文档，`/login` 仍可用。
 
 **首次设置**是一扇一次性的门，不是一个注册开关：账号表为空时登录页直接变成「设置第一个账号」表单，谁先填完谁就是第一个账号的持有者，页面在提交前就把这件事写明；一旦有账号，同一个页面立刻回到普通登录。窗口只在这段空档里成立，因此不需要事后关闭，也不会让第二个人塞进第二个名字（竞态按 409 拒绝，并把页面切回登录）。不想要这扇门的部署设 `firstRunSetup: false`：空主机改为明确拒绝（403），首账号只能由已登录的本机用户在设置页建立，或由 `bootstrap` 引用落地。
+
+### 页面只出现 `forbidden` 一个词
+
+那不是登录失败，是**根本没走到读密码那一步**。DSH 在读任何凭据之前先检查 `Host`/`Origin`/`Sec-Fetch-Site`（防 DNS rebinding 与跨站），只接受三种 authority：回环（`127.0.0.1`、`localhost`、`::1`）、监听器自己绑定的地址字面量、以及启动时 `--trusted-host` 点名的 authority。用机器名、hosts 别名、或 Origin 端口与 `Host` 不一致都会撞上它，而且这对匿名路由（含 `/login`）同样生效——所以「打开登录页很正常，提交后只见 forbidden」绝大多数是地址拼法问题，不是密码问题。
+
+0.0.3 起，这类请求不再被 302 支开到登录页再撞第二次墙：中间件先问 `connection.admit`，栅栏已拒绝就地回一份说明页（状态仍是 403，`no-store`/CSP 照旧），写明主机实际回答哪个地址、你的请求带了什么 `Host` 与 `Origin`、要接受这个地址该加哪个参数，并说明密码没有被校验。非 HTML 的调用方（API、资源、`POST`）仍拿到栅栏原本那一行 `forbidden`，一字未改。每次这种拒绝同时在 Host 日志留一行可直接照抄的修法：
+
+```
+login: refused / with 403 from the source fence; Host=win-kdqjj112sbp:3080 Origin=http://win-kdqjj112sbp:3080 — this listener answers 10.100.1.2:3080 (start with --trusted-host win-kdqjj112sbp:3080 to accept this one)
+```
+
+```sh
+# 于是这个地址就能用了
+dsh --profile web --no-open --host 10.100.1.2 --port 3080 --trusted-host win-kdqjj112sbp
+```
 
 ## 已知限制
 
@@ -165,6 +180,24 @@ dsh --profile web --no-open --host 127.0.0.1 --port 3080 \
 `--host` 只接受一个具体的本机 IPv4/IPv6 字面量，通配地址会被拒绝；`--public-url` 只公告、不授予信任，浏览器可见的 authority 必须再用 `--trusted-host` 点名。DSH 只看监听器自己的协议来决定 cookie 的 `Secure`，不看 `X-Forwarded-Proto`。
 
 ## 验收记录
+
+### 0.0.3 — `forbidden` 不再被伪装成登录失败（2026-11-29，监听 `http://10.100.1.2:3080`）
+
+现象来自真实使用：账号密码登录后返回 `forbidden`。复现（`artifacts/0.0.2/probe-hosts.mjs`，裸 socket 只改 `Host`/`Origin`/`Sec-Fetch-Site`）确认那是 DSH 来源栅栏的回答，响应体就是字面一行 `forbidden`；三种地址拼法都会触发：机器名替代绑定 IP、Origin 端口与 `Host` 不一致、`Sec-Fetch-Site: cross-site`。而 0.0.2 的根路径挑战会先把这种请求 302 到 `/login`，再让栅栏在那儿回同一句裸 403——看起来就像登录出了问题。
+
+修复后的实测（同一探针，同一 Host 变化）：
+
+| 请求 | 修复前 | 修复后 |
+| --- | --- | --- |
+| `GET /`，`Host: win-kdqjj112sbp:3080` | 302 → `/login`（随后 403 forbidden） | **403 + 说明文档**（`content-type: text/html`，写明监听地址、带来的 `Host`/`Origin`、`--trusted-host` 怎么加） |
+| `GET /login`，同上 | 403 一行 `forbidden` | 403 + 同一份说明文档 |
+| `GET /session/x`，同上 | 302 支开后再撞 | 403 + 说明文档 |
+| `GET /`，`Accept: application/json` | 403 一行 `forbidden` | **一字未改** |
+| `POST /login`，Host/Origin/cross-site 三种不合格 | 403 一行 `forbidden` | **一字未改**（说明页只服务 HTML GET） |
+| `POST /login`，Host = 绑定 IP | 303 | 303（未受影响） |
+
+回归：离线 111 项 `node:test` 全绿；实机 `verify-live.mjs` **39 项断言全部符合预期**（根路径 302、`/?login=token` 仍是 token+配对页、登录后 `/` 200、`/api/login/rpc` 200、WS 升级 101、退出后重放同一签名值 401、限流 429 + `Retry-After`），退出码 0。验证期间累积的 7 个探针会话已全部结束，主机留下 1 个账号、0 个活动会话。
+
 
 ### 0.0.2 — 根路径跳转与首次设置（2026-11-29，dsh 0.2.3-alpha.3，监听 `http://10.100.1.2:3080`）
 

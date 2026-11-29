@@ -117,6 +117,28 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
   /** Credential-only admission across every provider, which is how the page answers "already signed in?". */
   const authenticate = (request: IncomingMessage) => ctx.connection.authentication.authenticate(request)
 
+  /**
+   * Full admission — source fence first, then every provider in order. The challenge uses
+   * this so an address the host will not answer is refused with its own explanation rather
+   * than bounced to a sign-in form that the fence refuses too.
+   */
+  const admit = (request: IncomingMessage) => ctx.connection.admit(request)
+
+  /**
+   * The authority this listener answers, spelled as a reader would type it.
+   * @returns the `host:port` form, or `null` before the port is bound and for a bind with
+   * no URL form at all (a non-loopback zoned address).
+   */
+  const listenerOrigin = (): string | null => {
+    const webServer = ctx.get('webServer')
+    if (webServer === undefined) return null
+    try {
+      return new URL(webServer.getOrigin()).host
+    } catch {
+      return null
+    }
+  }
+
   // Whether the optional first account landed on this startup: a deployment whose
   // operator is not sitting in front of this machine's browser can still be signed in
   // on the first try, and the settings page says which startup did that.
@@ -143,17 +165,7 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
 
   /** The posture of this activation, which is what the settings page reads before it offers anything. */
   const status = (): LoginStatus => {
-    const webServer = ctx.get('webServer')
-    let authority: string | null = null
-    if (webServer !== undefined) {
-      try {
-        authority = new URL(webServer.getOrigin()).host
-      } catch {
-        // No URL form exists for a non-loopback zoned bind, and the listener may not be
-        // bound yet during an early read; neither is worth failing a status read over.
-        authority = null
-      }
-    }
+    const authority = listenerOrigin()
     return {
       enabled: true,
       accounts: -1,
@@ -204,6 +216,8 @@ export async function apply(ctx: Context, config: LoginConfig): Promise<void> {
       secret,
       secure,
       authenticate,
+      admit,
+      listenerOrigin,
       // The root document belongs to whoever mounted a sign-in page there. Only that
       // plugin knows, and the service it registers is the observable fact.
       otherMethodsAtRoot: () => webCtx.get('remoteConnection') !== undefined,

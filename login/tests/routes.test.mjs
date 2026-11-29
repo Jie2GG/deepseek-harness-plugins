@@ -90,6 +90,8 @@ function deps(overrides = {}) {
     secret: SECRET,
     secure: () => false,
     authenticate: () => ({ rejection: 401 }),
+    admit: () => ({ rejection: 401 }),
+    listenerOrigin: () => HOST,
     otherMethodsAtRoot: () => true,
     calls,
   }
@@ -412,13 +414,13 @@ async function challenge(handlers, { method = 'GET', path = '/', headers = { acc
   await middleware(request({ method, url: path, headers }), out, async () => {
     delegated = true
   })
-  return { status: out.seen.status, location: out.seen.headers.location ?? '', delegated }
+  return { status: out.seen.status, location: out.seen.headers.location ?? '', body: out.seen.body ?? '', delegated }
 }
 
 test('an outside visitor arriving at the root is sent to the login page', async () => {
   const { handlers } = registered({ config: { ...deps().deps.config, claimRoot: true } })
   const answer = await challenge(handlers, { path: '/' })
-  assert.deepEqual(answer, { status: 302, location: './login', delegated: false })
+  assert.deepEqual(answer, { status: 302, location: './login', body: '', delegated: false })
 })
 
 test('the root is left alone when the plugin is not claiming it, which is the switch back', async () => {
@@ -438,7 +440,7 @@ test('a launch-token exchange and a QR or token page request are never hijacked'
 test('a browser that already holds any credential reaches the application, not the form', async () => {
   const { handlers } = registered({
     config: { ...deps().deps.config, claimRoot: true },
-    authenticate: () => ({ peer: { id: 'someone' } }),
+    admit: () => ({ peer: { id: 'someone' } }),
   })
   assert.equal((await challenge(handlers, { path: '/' })).delegated, true)
   assert.equal((await challenge(handlers, { path: '/session/0123456789abcdef' })).delegated, true)
@@ -452,8 +454,36 @@ test('a page path is carried into the form so the reader lands where they were g
 })
 
 test('a verifier failure is answered by the Host, not by a form that cannot fix it', async () => {
-  const { handlers } = registered({ authenticate: () => ({ rejection: 503 }) })
+  const { handlers } = registered({ admit: () => ({ rejection: 503 }) })
   assert.equal((await challenge(handlers, { path: '/session/abc' })).delegated, true)
+})
+
+test('an address the host will not answer is told so, instead of being bounced into a 403 it cannot read', async () => {
+  const logged = []
+  const { handlers } = registered({
+    config: { ...deps().deps.config, claimRoot: true },
+    admit: () => ({ rejection: 403 }),
+    log: message => logged.push(message),
+  })
+  const answer = await challenge(handlers, { path: '/' })
+  assert.equal(answer.status, 403, 'the status stays the fence’s — this is a clearer answer, not a softer one')
+  assert.equal(answer.delegated, false)
+  assert.match(answer.body ?? '', /not accepted by the host/u)
+  assert.match(answer.body ?? '', /--trusted-host/u)
+  assert.match(answer.body ?? '', /127\.0\.0\.1:3080/u, 'and it names the address this listener does answer')
+  assert.equal(logged.length, 1)
+  assert.match(logged[0], /Host=127\.0\.0\.1:3080/u)
+})
+
+test('the explanation is for a reader, not for every caller', async () => {
+  const { handlers } = registered({ admit: () => ({ rejection: 403 }) })
+  assert.equal((await challenge(handlers, { path: '/', headers: { accept: 'application/json' } })).delegated, true, 'an API caller keeps the one-word answer')
+  assert.equal((await challenge(handlers, { method: 'POST', path: '/', headers: { accept: 'text/html' } })).delegated, true, 'and so does anything that is not a page fetch')
+})
+
+test('with a bind that has no URL spelling, the fence answers alone', async () => {
+  const { handlers } = registered({ admit: () => ({ rejection: 403 }), listenerOrigin: () => null })
+  assert.equal((await challenge(handlers, { path: '/' })).delegated, true)
 })
 
 test('the challenge leaves methods, API calls, and non-HTML callers alone', async () => {
