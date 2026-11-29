@@ -1,7 +1,0 @@
-# Bundle entry: one Host plugin row plus its browser settings section.
-# Defaults leave the launch-Token path exactly as it was: the plugin only
-# adds its own credential (a `dsh-login-*` Cookie) and its own routes.
-- insert:
-    - id: login
-      name: '@jie2gg/dsh-plugin-login'
-      config: {}
