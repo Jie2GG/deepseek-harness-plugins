@@ -182,21 +182,23 @@
 		// ============ 样式（手动注入 <style>，与动态运行时的 styles.insert 等价） ============
 		var AUTH_CSS = [
 '.dshua,.dshua *{box-sizing:border-box}',
-			'.dshua{display:flex;flex-direction:column;gap:16px;padding:0 2px 24px;max-width:1200px;width:100%;color:var(--dsw-alias-label-primary)}',
-			// —— 标题层级：页面 20px / 模块 16-18px / 正文 14px / 辅助 12-13px ——
-			'.dshua h2{margin:0 0 14px;font-size:20px;font-weight:700;line-height:28px}',
-			'.dshua h3{margin:0 0 4px;font-size:17px;font-weight:650;line-height:24px}',
-			'.dshua .lede{font-size:13px;color:var(--dsw-alias-label-secondary);line-height:20px;margin:0 0 12px}',
+			'.dshua{display:flex;flex-direction:column;gap:16px;padding:0 2px 24px;max-width:1200px;width:100%;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}',
+			// —— 字号档位对齐宿主设置页：页面标题 18px / 分区标题 13px / 正文与控件 13px / 辅助 12px ——
+			/* 字号对齐宿主设置页：ui-settings-general 的 .title 就是 18px/500/28px */
+			'.dshua h2{margin:0 0 12px;font-size:18px;font-weight:500;line-height:28px}',
+			/* 分区标题走宿主 .groupTitle 那一档：13px/500/22px，靠字重与间距分层而不是靠字号堆 */
+			'.dshua h3{margin:0 0 4px;font-size:13px;font-weight:500;line-height:22px}',
+			'.dshua .lede{font-size:13px;color:var(--dsw-alias-label-secondary);line-height:22px;margin:0 0 10px}',
 			// —— 卡片：白底 + 浅边框 + 8px 圆角，不用阴影；卡内靠间距与分隔线分区 ——
-			'.dshua .card{background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:20px}',
+			'.dshua .card{background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:16px 18px}',
 			'.dshua .section{border-top:1px solid var(--dsw-alias-border-l1);padding:16px 0 0;margin-top:16px}',
 			'.dshua .section:first-of-type{border-top:0;padding-top:0;margin-top:0}',
-			'.dshua .section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px}',
+			'.dshua .section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px}',
 			'.dshua .section-head .lede{margin:2px 0 0}',
 			'.dshua .section-body{margin-top:12px}',
 			// —— Tab ——
-			'.dshua .tabs{display:flex;gap:2px;border-bottom:1px solid var(--dsw-alias-border-l2);margin:0 0 22px;flex-wrap:wrap}',
-			'.dshua .tabs button{height:38px;padding:0 12px;border:0;border-radius:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:14px;font-weight:600;font:inherit;cursor:pointer}',
+			'.dshua .tabs{display:flex;gap:2px;border-bottom:1px solid var(--dsw-alias-border-l2);margin:0 0 20px;flex-wrap:wrap}',
+			'.dshua .tabs button{height:34px;padding:0 12px;border:0;border-radius:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:500;font:inherit;cursor:pointer}',
 			'.dshua .tabs button:hover{background:transparent;color:var(--dsw-alias-label-primary)}',
 			'.dshua .tabs button.active{color:var(--dsw-alias-brand-primary);box-shadow:inset 0 -2px 0 var(--dsw-alias-brand-primary)}',
 			// —— 表单：两列网格，移动端自动单列 ——
@@ -207,7 +209,7 @@
 			'.dshua .req{color:var(--dsw-alias-state-error-primary);margin-left:6px;font-weight:600}',
 			'.dshua .opt{color:var(--dsw-alias-label-tertiary);margin-left:6px;font-weight:400}',
 			'.dshua .hint{font-size:12px;color:var(--dsw-alias-label-tertiary);margin-top:4px;line-height:18px}',
-			'.dshua input, .dshua select{width:100%;min-width:0;height:40px;padding:8px 10px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:14px;font:inherit;outline:none}',
+			'.dshua input, .dshua select{width:100%;min-width:0;height:40px;padding:8px 10px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px;font:inherit;outline:none}',
 			'.dshua input:focus,.dshua select:focus{border-color:var(--dsw-alias-brand-primary)}',
 			'.dshua input:disabled,.dshua select:disabled{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}',
 			'.dshua .with-button{display:flex;gap:8px;align-items:center}',
@@ -215,7 +217,7 @@
 			'.dshua .with-button button{flex:none}',
 			'.dshua .actions-end{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap}',
 			// —— 按钮：主按钮 / 次级 / 危险，统一 36px 高 ——
-			'.dshua button{height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:13px;font-weight:600;font:inherit;cursor:pointer;white-space:nowrap}',
+			'.dshua button{height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:13px;font-weight:500;font:inherit;cursor:pointer;white-space:nowrap}',
 			'.dshua button:hover{background:var(--dsw-alias-button-primary-hover)}',
 			'.dshua button:disabled{opacity:.55;cursor:default}',
 			'.dshua button.ghost{background:transparent;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}',
@@ -226,7 +228,7 @@
 			'.dshua button.chevron{width:30px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:14px;line-height:1;border-radius:8px}',
 			'.dshua button.chevron .caret{transition:transform .18s ease;display:inline-block}',
 			'.dshua button.chevron[aria-expanded="true"] .caret{transform:rotate(180deg)}',
-			'.dshua button.link{height:auto;padding:0;border:0;background:transparent;color:var(--dsw-alias-brand-primary);font-weight:600;font-size:13px;white-space:normal;text-align:left}',
+			'.dshua button.link{height:auto;padding:0;border:0;background:transparent;color:var(--dsw-alias-brand-primary);font-weight:500;font-size:13px;white-space:normal;text-align:left}',
 			'.dshua button.link:hover{background:transparent;text-decoration:underline}',
 			// —— 状态反馈 ——
 			'.dshua .msg{font-size:13px;color:var(--dsw-alias-state-success-primary);line-height:20px}',
@@ -246,7 +248,7 @@
 			'.dshua th.col-nick,.dshua td.col-nick{width:31%}',
 			'.dshua th.col-pk,.dshua td.col-pk{width:12%;text-align:right}',
 			'.dshua th.col-ops,.dshua td.col-ops{width:16%;text-align:right}',
-			'.dshua .badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap}',
+			'.dshua .badge{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;font-weight:500;white-space:nowrap}',
 			'.dshua .badge.admin{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);color:var(--dsw-alias-brand-primary)}',
 			'.dshua .badge.user{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}',
 			'.dshua .badge.ok{background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent);color:var(--dsw-alias-state-success-primary)}',

@@ -188,7 +188,18 @@ for (let round = 0; round < 5; round += 1) {
   const blockerCount = await desktop.evaluate('[...document.querySelectorAll("[role=dialog]")].filter(d => !d.querySelector("[data-slot=\\\"settings.section\\\"]")).length')
   cleared.push(String(blockerCount))
   if (Number(blockerCount) === 0) break
-  await pressEscape()
+  // 先按文案点（向导层的「继续 / 开始使用 / 我知道了」），点不动再敲 Esc：
+  // 实测两类遮罩各有各的关闭方式，只做一种就会下一轮仍卡在同一个对话框上。
+  const clicked = await desktop.evaluate(`(() => {
+    const words = ['继续', '开始使用', '我知道了', '明白了', '稍后再说', '稍后配置', '跳过']
+    const dialogs = [...document.querySelectorAll('[role=dialog]')].filter(d => !d.querySelector('[data-slot="settings.section"]'))
+    for (const dialog of dialogs) {
+      const button = [...dialog.querySelectorAll('button')].find(b => words.includes((b.textContent || '').trim()))
+      if (button) { button.click(); return (button.textContent || '').trim() }
+    }
+    return ''
+  })()`)
+  if (clicked === '') await pressEscape()
   await sleep(700)
 }
 console.log('向导清场（每轮剩余遮罩数）：' + cleared.join(' → '))
@@ -275,6 +286,52 @@ const desktopReport = await desktop.evaluate(`(() => {
   return { overflow, tabs, active, rows, more, headings: h, pwFields, text: root.innerText.slice(0, 200) }
 })()`)
 check('桌面端：渲染出系统管理页（.dshua 存在）', !desktopReport.missing, JSON.stringify(desktopReport).slice(0, 160))
+
+/** 统计某作用域内叶子文本的字号分布：max = 标题那一档，mode = 正文那一档。 */
+const sizesIn = scopeExpr => desktop.evaluate(`(() => {
+  const root = ${scopeExpr}
+  if (!root) return null
+  const leaves = [...root.querySelectorAll('*')].filter(el => el.children.length === 0 && (el.textContent || '').trim().length > 1)
+  const sizes = leaves.map(el => Math.round(parseFloat(getComputedStyle(el).fontSize)))
+  if (sizes.length === 0) return null
+  const histogram = {}
+  for (const size of sizes) histogram[String(size)] = (histogram[String(size)] || 0) + 1
+  const ranked = Object.entries(histogram).sort((a, b) => b[1] - a[1])
+  return { max: Math.max(...sizes), mode: Number(ranked[0][0]), histogram }
+})()`)
+
+/** 宿主分区：同一对话框里把我方 .dshua 子树排掉再统计，才是"别的设置页"的真实口径。 */
+const HOST_SCOPE = `(() => {
+  const dialogs = [...document.querySelectorAll('[role=dialog]')]
+  const dialog = dialogs.find(d => d.querySelector('[data-slot="settings.section"]')) ?? dialogs[0]
+  if (!dialog) return null
+  const own = dialog.querySelector('.dshua')
+  return { querySelectorAll: () => [...dialog.querySelectorAll('*')].filter(el => el !== own && !(own && own.contains(el))) }
+})()`
+
+const clickSection = label => desktop.evaluate(`(() => {
+  const dialogs = [...document.querySelectorAll('[role=dialog]')]
+  const scope = dialogs.find(d => d.querySelector('[data-slot="settings.section"]')) ?? document
+  const hit = [...scope.querySelectorAll('[data-slot="settings.section"],button,[role=tab]')]
+    .find(el => (el.textContent || '').trim() === LABEL_PLACEHOLDER)
+  if (hit) hit.click()
+  return !!hit
+})()`.replace('LABEL_PLACEHOLDER', JSON.stringify(label)))
+
+await clickSection('通用设置')
+await sleep(1300)
+const hostType = await sizesIn(HOST_SCOPE)
+await clickSection('用户管理')
+await sleep(1100)
+const ownType = await sizesIn('document.querySelector(".dshua")')
+check('字号不高于宿主设置页（标题档与正文档一起比）',
+  hostType !== null && ownType !== null && ownType.max <= hostType.max
+  && ownType.mode <= Math.max(hostType.mode, 13)
+  // 页面里不允许还有更大一档的文本：没被显式定字号的元素会去继承浏览器 UA 的 16px，
+  // 那一档比宿主正文大，正是"字还是偏大"的来源（.dshua 已自带 13px 基准字号兜住）
+  && Object.keys(ownType.histogram).every(size => Number(size) <= hostType.max),
+  JSON.stringify({ host: hostType, own: ownType }))
+
 check('桌面端：两个 Tab 都在（用户管理 / 我的账号）',
   (desktopReport.tabs || []).length === 2 && (desktopReport.tabs || []).includes('用户管理') && (desktopReport.tabs || []).includes('我的账号'), JSON.stringify(desktopReport.tabs))
 check('桌面端：默认进入用户管理 Tab', (desktopReport.active || [])[0] === '用户管理', JSON.stringify(desktopReport.active))
