@@ -105,14 +105,6 @@ interface FailEntry {
   until: number
 }
 
-/** 一个邀请码（`webauth/invites` payload 条目）。 */
-interface InviteRecord {
-  total: number
-  used: number
-  createdBy: string
-  createdAt: number
-}
-
 /** `webauth/ownership` payload（会话/工作区 id → 用户名）。 */
 interface OwnershipTables {
   sessions: Map<string, string>
@@ -132,7 +124,7 @@ interface StepUpTicket {
   expiresAt: number
 }
 
-/** 插件运行时状态；`owners`/`invites` 在对象创建后立即挂载。 */
+/** 插件运行时状态；`owners` 在对象创建后立即挂载。 */
 interface UiAuthState {
   users: Map<string, UserRecord>
   retiredUsers: Set<string>
@@ -143,7 +135,6 @@ interface UiAuthState {
   ready: boolean
   fatal: string | null
   owners: OwnershipTables
-  invites: Map<string, InviteRecord>
 }
 
 /** `webauth-sessions.json` 文件形状（v1）。 */
@@ -156,19 +147,6 @@ interface SessionsFile {
 interface OwnershipPayload {
   sessions?: Record<string, string> | null
   workspaces?: Record<string, string> | null
-}
-
-/** `webauth/invites` 解码后的 payload。 */
-interface InvitesPayload {
-  codes?: Record<string, InviteEntry> | null
-}
-
-/** `webauth/invites` payload 中的单个条目（字段仍需逐项校验）。 */
-interface InviteEntry {
-  total: number
-  used: number
-  createdBy?: string
-  createdAt?: number
 }
 
 /** credentials 服务里的一条记录索引项。 */
@@ -184,7 +162,7 @@ interface CredentialRecord {
 
 /**
  * `ctx.get('credentials')` 接缝。`modifyRecord` 是全部持久化记录
- * （用户、归属表、邀请码）共用的 compare-and-set 写入器。
+ * （用户、归属表）共用的 compare-and-set 写入器。
  */
 interface CredentialsService {
   listRecords(): Promise<CredentialEntry[]>
@@ -257,11 +235,6 @@ interface LockConfig {
   lockMs: number
   trustProxy: boolean
 }
-
-/** `performRegister` 的返回值：成功为 200，其余为错误状态 + 文案。 */
-type RegisterResult =
-  | { status: 200; ok: true; username: string }
-  | { status: 400 | 403 | 409; error: string }
 
 // ============ WebSocket 工具（RFC 6455 最小实现，零依赖） ============
 // 仅保留 SHA-1 兜底：TOTP（RFC 6238）的 HMAC-SHA1 用它；WS 握手/帧编解码
@@ -1077,50 +1050,11 @@ const COOKIE_NAME = 'webauth_' + (() => {
       return state.owners.workspaces.get(workspaceId) ?? 'admin'
     }
 
-    // ============ 邀请码（注册功能，0.5.0） ============
-    // 持久化在 credentials 记录 webauth/invites（payload=JSON 字符串）。
-    // 每个码：total（可注册次数）/ used（已用次数）/ createdBy / createdAt。
-    const INVITES_KEY = SCOPE + '/invites'
-    const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // 去除易混淆字符
-    state.invites = new Map()
-
-    function inviteCode(): string {
-      let out = ''
-      for (let i = 0; i < 8; i++) out += INVITE_ALPHABET[randomBytes(1)[0] % INVITE_ALPHABET.length]
-      return out
-    }
-
+    // ============ TOTP 密钥生成 ============
     /** 生成随机 TOTP 密钥（20 字节 → base32；使用本 apply 的强熵随机源）。 */
     function totpGenerateSecret(): string {
       return base32Encode(randomBytes(20))
     }
-
-    async function loadInvites(): Promise<void> {
-      if (store === null) return
-      const rec = await store.readRaw(INVITES_KEY)
-      if (rec === undefined) return
-      let p: InvitesPayload | null
-      try { p = JSON.parse(rec) } catch (err) { return }
-      if (p !== null && typeof p === 'object' && p.codes !== null && typeof p.codes === 'object') {
-        for (const [code, v] of Object.entries(p.codes)) {
-          if (v !== null && typeof v === 'object' && typeof v.total === 'number' && typeof v.used === 'number') {
-            state.invites.set(code, {
-              total: v.total,
-              used: v.used,
-              createdBy: typeof v.createdBy === 'string' ? v.createdBy : 'admin',
-              createdAt: typeof v.createdAt === 'number' ? v.createdAt : 0,
-            })
-          }
-        }
-      }
-    }
-
-    async function persistInvites(): Promise<void> {
-      if (store === null) return
-      const payload = JSON.stringify({ v: 1, codes: Object.fromEntries(state.invites) })
-      await store.writeRaw(INVITES_KEY, payload)
-    }
-
     // ============ HTTP 工具 ============
     function pathnameOf(rawUrl: unknown): string {
       if (typeof rawUrl !== 'string') return '/'
@@ -1431,7 +1365,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '</form>' +
         passkeyButton +
         passkeyHint +
-        '<div class="foot">访问受保护 · <a href="/auth/register">注册账号</a></div>' +
+        '<div class="foot">访问受保护</div>' +
         '</div>' +
         passkeyScript +
         '<script>' +
@@ -2057,271 +1991,10 @@ const COOKIE_NAME = 'webauth_' + (() => {
       return false
     }
 
-    // ============ 注册（0.5.0：邮箱 + 用户名 + 密码 + 邀请码） ============
-    // 邀请码由管理员在【用户管理】中生成；每码可注册 uses 次（默认 1）。
-    // 邮箱不做格式校验（后续版本加入邮箱验证），仅限长度；注册后用户可在
-    // 【用户管理】中自行修改邮箱。
-    async function performRegister(fields: Record<string, any>): Promise<RegisterResult> {
-      const username = typeof fields !== null && typeof fields === 'object' && typeof fields.username === 'string' ? fields.username.trim() : ''
-      const password = typeof fields !== null && typeof fields === 'object' && typeof fields.password === 'string' ? fields.password : ''
-      const confirm = typeof fields !== null && typeof fields === 'object' && typeof fields.confirmPassword === 'string' ? fields.confirmPassword : ''
-      const email = typeof fields !== null && typeof fields === 'object' && typeof fields.email === 'string' ? fields.email.trim().slice(0, 120) : ''
-      const invite = typeof fields !== null && typeof fields === 'object' && typeof fields.invite === 'string' ? fields.invite.trim() : ''
-      if (username === '' || password === '') return { status: 400, error: '请输入用户名和密码' }
-      if (password !== confirm) return { status: 400, error: '两次输入的密码不一致' }
-      if (!USERNAME_RE.test(username)) return { status: 400, error: '用户名仅允许 2-32 位字母、数字、下划线、点或短横线' }
-      const pwErr = passwordError(password)
-      if (pwErr !== null) return { status: 400, error: pwErr }
-      if (invite === '') return { status: 400, error: '请输入邀请码' }
-      if (state.users.has(username)) return { status: 409, error: '用户名已存在' }
-      const inv = state.invites.get(invite)
-      if (inv === undefined || inv.used >= inv.total) return { status: 403, error: '邀请码无效或已用完' }
-      const rec = newPasswordRecord(password)
-      const now = Date.now()
-      const ok = await storeCreate({ v: 1, username, role: 'user', ...rec, displayName: username, email, createdAt: now, updatedAt: now })
-      if (!ok) return { status: 409, error: '用户名已存在' }
-      inv.used++
-      await persistInvites()
-      audit('register', 'anonymous', username, { invite: invite.slice(0, 3) + '***' })
-      return { status: 200, ok: true, username }
-    }
-
-    async function handleRegister(req: IncomingMessage, res: ServerResponse): Promise<void> {
-      if (req.method === 'GET' || req.method === 'HEAD') {
-        if (req.method === 'HEAD') {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-          res.end()
-          return
-        }
-        try {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-          res.end(translateHtml(requestLocale(req), registerPage()))
-        } catch (err) { try { res.destroy() } catch (e) { /* ignore */ } }
-        return
-      }
-      if (req.method === 'POST') {
-        if (!state.ready) { sendJson(res, 503, { error: '服务初始化中，请稍后重试' }); return }
-        let body
-        try {
-          const raw = await readBody(req, MAX_BODY_BYTES)
-          body = raw.trim() === '' ? {} : JSON.parse(raw)
-        } catch (err) { sendJson(res, 400, { error: '请求体格式错误' }); return }
-        const out = await performRegister(body)
-        if (out.status === 200) {
-          // 注册成功：自动登录并跳转 TOTP 引导页（建议立即添加两步验证令牌）
-          const token = createSession(out.username)
-          setAuthCookie(res, token, isSecureRequest(req))
-          sendJson(res, 200, { ok: true, redirect: '/auth/register/success' })
-          return
-        }
-        sendJson(res, out.status, { error: out.error })
-        return
-      }
-      sendJson(res, 405, { error: 'method not allowed' })
-    }
-
-    function registerPage() {
-      return '<!DOCTYPE html>' +
-        '<html lang="zh-CN"><head><meta charset="utf-8">' +
-        '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-        '<title>注册 · DeepSeek Harness</title><style>' +
-        '*{box-sizing:border-box;margin:0;padding:0}' +
-        'body{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;' +
-        'min-height:100vh;display:flex;align-items:center;justify-content:center;' +
-        'background:#0f1115;color:#e6e6e6}' +
-        '.card{width:380px;max-width:calc(100vw - 40px);background:#171a21;border:1px solid #2a2f3a;' +
-        'border-radius:12px;padding:32px 28px;box-shadow:0 12px 40px rgba(0,0,0,.45)}' +
-        '.brand{font-size:20px;font-weight:700;letter-spacing:.3px;margin-bottom:4px}' +
-        '.sub{font-size:13px;color:#8b93a7;margin-bottom:20px}' +
-        'label{display:block;font-size:13px;color:#aab2c3;margin:12px 0 6px}' +
-        'input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid #333a47;' +
-        'background:#101318;color:#f0f0f0;font-size:14px;outline:none;box-sizing:border-box}' +
-        'input:focus{border-color:#4f7cff}' +
-        '.pw{position:relative}' +
-        '.pw input{padding-right:46px}' +
-        '.eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:auto;margin:0;padding:6px 8px;' +
-        'background:none;border:0;border-radius:6px;font-size:15px;line-height:1;cursor:pointer;color:#8b93a7}' +
-        '.eye:hover{color:#c9d1e3}' +
-        'button{width:100%;margin-top:20px;padding:11px;border:0;border-radius:8px;' +
-        'background:#4f7cff;color:#fff;font-size:15px;font-weight:600;cursor:pointer}' +
-        'button:hover{background:#3d6bff}button:disabled{opacity:.6;cursor:default}' +
-        '.err{margin-top:14px;font-size:13px;color:#ff6b6b;min-height:18px}' +
-        '.ok{margin-top:14px;font-size:13px;color:#4cc38a;min-height:18px}' +
-        '.foot{margin-top:20px;font-size:12px;color:#5c6472;text-align:center}' +
-        '.foot a{color:#4f7cff;text-decoration:none}' +
-        '@media (prefers-color-scheme: light){' +
-        'body{background:#f4f6f9;color:#1f2329}' +
-        '.card{background:#ffffff;border:1px solid #dfe3ea;box-shadow:0 8px 24px rgba(31,35,41,.08)}' +
-        '.sub{color:#5c6472}' +
-        'label{color:#5c6472}' +
-        'input{background:#ffffff;border:1px solid #d2d7df;color:#1f2329}' +
-        'input:focus{border-color:#3b6ee0}' +
-        '.eye{color:#8a92a0}.eye:hover{color:#3a4150}' +
-        'button{background:#3b6ee0}' +
-        'button:hover{background:#315fd0}' +
-        '.foot{color:#8a92a0}' +
-        '.foot a{color:#3b6ee0}}' +
-        // 强度/锁定配色放在**媒体查询之外**：否则只有浅色模式生效（深色下边框永远不变色）
-        'input.pw-ok{border-color:#2ecc71!important;box-shadow:0 0 6px 2px rgba(46,204,113,.35)}' +
-        'input.pw-warn{border-color:#f1c40f!important;box-shadow:0 0 6px 2px rgba(241,196,15,.35)}' +
-        'input.pw-bad{border-color:#e74c3c!important;box-shadow:0 0 6px 2px rgba(231,76,60,.35)}' +
-        'input.locked{background:#eef1f5!important;opacity:.75}' +
-        '.pw-hint{font-size:9px;line-height:14px;color:#8b93a7;margin:3px 0 8px}' +
-        '</style></head><body><div class="card">' +
-        '<div class="brand">DeepSeek Harness</div>' +
-        '<div class="sub">注册新账号（需要有效邀请码）</div>' +
-        '<form id="f">' +
-        '<label for="u">用户名</label><input id="u" name="username" autocomplete="username" required autofocus>' +
-        '<label for="e">邮箱</label><input id="e" name="email" type="email" autocomplete="email" required>' +
-        '<label for="p">密码</label><div class="pw"><input id="p" name="password" type="password" autocomplete="new-password" required>' +
-        '<button type="button" class="eye" id="pe" aria-label="显示/隐藏密码">👁</button></div>' +
-        '<div class="pw-hint" id="ph"></div>' +
-        '<label for="p2">确认密码</label><div class="pw"><input id="p2" name="confirmPassword" type="password" autocomplete="new-password" required>' +
-        '<button type="button" class="eye" id="pe2" aria-label="显示/隐藏密码">👁</button></div>' +
-        '<label for="i">邀请码</label><input id="i" name="invite" autocomplete="off" required>' +
-        '<button id="b" type="submit">注 册</button>' +
-        '<div class="err" id="e2"></div><div class="ok" id="o"></div>' +
-        '</form><div class="foot"><a href="/auth/login">已有账号？返回登录</a></div>' +
-        '</div><script>' +
-        '(function(){var f=document.getElementById("f"),e=document.getElementById("e2"),o=document.getElementById("o"),b=document.getElementById("b"),' +
-        'p=document.getElementById("p"),p2=document.getElementById("p2");' +
-        'function toggleEye(input,btn){btn.addEventListener("click",function(){var on=input.type==="password";input.type=on?"text":"password";btn.textContent=on?"🙈":"👁"})}' +
-        'toggleEye(p,document.getElementById("pe"));toggleEye(p2,document.getElementById("pe2"));' +
-        'var ph=document.getElementById("ph");function level(v){var c=0;if(/[a-z]/.test(v))c++;if(/[A-Z]/.test(v))c++;if(/[0-9]/.test(v))c++;if(/[^A-Za-z0-9]/.test(v))c++;' +
-        'if(v.length<8||c<2)return "bad";if(v.length>=12&&c>=3)return "ok";return "warn";}' +
-        'function paint(el,lv){el.className=lv==="ok"?"pw-ok":lv==="warn"?"pw-warn":lv==="bad"?"pw-bad":"";}' +
-        'function sync(){var lv=level(p.value);p2.disabled=(lv==="bad");p2.className=p2.disabled?"locked":(p2.value===""?"pw-warn":(p2.value===p.value?"pw-ok":"pw-bad"));' +
-        'p.className=p.value===""?"":("pw-"+lv);' +
-        'ph.textContent=p.value===""?"至少 8 位且含两种字符类型（大小写字母/数字/符号）":("密码强度："+(lv==="ok"?"很高":lv==="warn"?"刚满足要求（建议再加长或混合更多字符类型）":"不满足要求（至少 8 位且含两类字符）"));}' +
-        'p.addEventListener("input",sync);p2.addEventListener("input",sync);sync();' +
-        'f.addEventListener("submit",function(ev){ev.preventDefault();e.textContent="";o.textContent="";' +
-        'if(level(p.value)==="bad"){e.textContent="密码不满足强度要求（至少 8 位且含两种字符类型）";return}' +
-        'if(p.value!==p2.value){e.textContent="两次输入的密码不一致";return}' +
-        'b.disabled=true;' +
-        'fetch("/auth/register",{method:"POST",headers:{"content-type":"application/json"},' +
-        'body:JSON.stringify({username:document.getElementById("u").value,password:p.value,confirmPassword:p2.value,' +
-        'email:document.getElementById("e").value,invite:document.getElementById("i").value})})' +
-        '.then(function(r){return r.json().catch(function(){return {}}).then(function(j){return {status:r.status,json:j}})}).then(function(r){' +
-        'if(r.status===200&&r.json.ok){o.textContent="注册成功！即将进入安全设置…";setTimeout(function(){location.href="/auth/register/success"},900);return}' +
-        'e.textContent=r.json.error||("注册失败 ("+r.status+")");b.disabled=false})' +
-        '.catch(function(){e.textContent="网络错误，请重试";b.disabled=false})})})()' +
-        '</script></body></html>'
-    }
-
-    // ============ 注册成功引导页（建议立即添加 TOTP，0.5.0） ============
-    function escHtml(s: unknown): string {
-      return String(s).replace(/[&<>"']/g, function (c: string): string {
-        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]
-      })
-    }
-
-    function registerSuccessPage(username: string): string {
-      return '<!DOCTYPE html>' +
-        '<html lang="zh-CN"><head><meta charset="utf-8">' +
-        '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-        '<title>注册成功 · DeepSeek Harness</title><style>' +
-        '*{box-sizing:border-box;margin:0;padding:0}' +
-        'body{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;' +
-        'min-height:100vh;display:flex;align-items:center;justify-content:center;' +
-        'background:#0f1115;color:#e6e6e6;padding:24px 0}' +
-        '.card{width:440px;max-width:calc(100vw - 40px);background:#171a21;border:1px solid #2a2f3a;' +
-        'border-radius:12px;padding:32px 28px;box-shadow:0 12px 40px rgba(0,0,0,.45)}' +
-        '.brand{font-size:20px;font-weight:700;letter-spacing:.3px;margin-bottom:4px}' +
-        '.sub{font-size:13px;color:#8b93a7;margin-bottom:14px}' +
-        '.tip{font-size:13px;color:#aab2c3;line-height:22px;background:#101318;border:1px solid #2a2f3a;' +
-        'border-radius:8px;padding:12px 14px;margin-bottom:16px}' +
-        'label{display:block;font-size:13px;color:#aab2c3;margin:12px 0 6px}' +
-        'input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid #333a47;' +
-        'background:#101318;color:#f0f0f0;font-size:14px;outline:none;box-sizing:border-box}' +
-        'input:focus{border-color:#4f7cff}' +
-        'code{display:block;padding:10px;border-radius:8px;background:#101318;border:1px solid #2a2f3a;' +
-        'font-size:12px;word-break:break-all;color:#c9d1e3}' +
-        'button{width:100%;margin-top:16px;padding:11px;border:0;border-radius:8px;' +
-        'background:#4f7cff;color:#fff;font-size:15px;font-weight:600;cursor:pointer}' +
-        'button:hover{background:#3d6bff}button:disabled{opacity:.6;cursor:default}' +
-        'button.ghost{background:transparent;border:1px solid #2a2f3a;color:#aab2c3;margin-top:10px}' +
-        'button.ghost:hover{background:#1d2129}' +
-        '.msg{margin-top:12px;font-size:13px;color:#4cc38a;min-height:18px}' +
-        '.err{margin-top:12px;font-size:13px;color:#ff6b6b;min-height:18px}' +
-        '.foot{margin-top:20px;font-size:12px;color:#5c6472;text-align:center}' +
-        '.foot a{color:#4f7cff;text-decoration:none}' +
-        '@media (prefers-color-scheme: light){' +
-        'body{background:#f4f6f9;color:#1f2329}' +
-        '.card{background:#ffffff;border:1px solid #dfe3ea;box-shadow:0 8px 24px rgba(31,35,41,.08)}' +
-        '.sub{color:#5c6472}' +
-        '.tip{color:#5c6472;background:#f7f8fa;border-color:#e5e8ee}' +
-        'label{color:#5c6472}' +
-        'input{background:#ffffff;border:1px solid #d2d7df;color:#1f2329}' +
-        'input:focus{border-color:#3b6ee0}' +
-        'code{background:#f7f8fa;border-color:#e5e8ee;color:#3a4150}' +
-        'button{background:#3b6ee0}' +
-        'button:hover{background:#315fd0}' +
-        'button.ghost{color:#5c6472;border-color:#dfe3ea}' +
-        'button.ghost:hover{background:#f2f4f7}' +
-        '.foot{color:#8a92a0}' +
-        '.foot a{color:#3b6ee0}}' +
-        '</style></head><body><div class="card">' +
-        '<div class="brand">DeepSeek Harness</div>' +
-        '<div class="sub">注册成功，欢迎 ' + escHtml(username) + '！</div>' +
-        '<div class="tip">建议现在为账号添加<b>第二个登录因子</b>，二选一（也可以两个都加）：<br>' +
-        '· <b>TOTP 动态码</b>：用 Google Authenticator / Microsoft Authenticator 等验证器 App 扫码，用下方按钮开始；<br>' +
-        '· <b>通行密钥</b>：用指纹 / 面容 / 设备 PIN 直接登录。登录后到【设置】→【用户管理】→「通行密钥（Passkey）」添加本机密钥，或用手机扫码添加。<br>' +
-        '绑定任一因子后，可在【用户管理】→「两步验证」开关启用两步验证；也可以跳过此步稍后再设置。</div>' +
-        '<button id="g">立即添加 TOTP 令牌</button>' +
-        '<div id="panel" style="display:none">' +
-        '<img id="qr" alt="TOTP 二维码" style="display:none;width:200px;height:200px;border-radius:8px;background:#fff;padding:6px;margin:6px auto;border:1px solid #2a2f3a">' +
-        '<label>密钥（无法扫码时手动输入）</label><code id="sec"></code>' +
-        '<label>验证器中的 6 位动态码</label><input id="c" inputmode="numeric" maxlength="6" placeholder="6 位动态码">' +
-        '<button id="v">启用两步验证</button>' +
-        '<div class="msg" id="m"></div><div class="err" id="e2"></div>' +
-        '</div>' +
-        '<button class="ghost" id="skip">稍后再说，进入首页</button>' +
-        '<div class="foot">访问受保护 · <a href="/auth/login">返回登录</a></div>' +
-        '</div><script>' +
-        '(function(){var g=document.getElementById("g"),panel=document.getElementById("panel"),qr=document.getElementById("qr"),' +
-        'sec=document.getElementById("sec"),c=document.getElementById("c"),v=document.getElementById("v"),' +
-        'm=document.getElementById("m"),e2=document.getElementById("e2");' +
-        'document.getElementById("skip").addEventListener("click",function(){location.href="/"});' +
-        'g.addEventListener("click",function(){g.disabled=true;e2.textContent="";' +
-        'fetch("/auth/rpc/totpGenerate",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})' +
-        '.then(function(r){return r.json().catch(function(){return {}}).then(function(j){return {status:r.status,json:j}})}).then(function(r){' +
-        'if(r.status===200&&r.json.ok){sec.textContent=r.json.secret;if(r.json.qrDataUrl){qr.src=r.json.qrDataUrl;qr.style.display="block"}' +
-        'panel.style.display="block";g.style.display="none";c.focus();return}' +
-        'g.disabled=false;e2.textContent=r.json.error||("生成失败 ("+r.status+")")})' +
-        '.catch(function(){g.disabled=false;e2.textContent="网络错误，请重试"})});' +
-        'v.addEventListener("click",function(){v.disabled=true;m.textContent="";e2.textContent="";' +
-        'fetch("/auth/rpc/totpVerify",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code:c.value})})' +
-        '.then(function(r){return r.json().catch(function(){return {}}).then(function(j){return {status:r.status,json:j}})}).then(function(r){' +
-        'if(r.status===200&&r.json.ok){m.textContent="✓ TOTP 已启用！即将进入首页…（如需指纹 / 面容登录，可在【用户管理】添加通行密钥）";setTimeout(function(){location.href="/"},1600);return}' +
-        'v.disabled=false;e2.textContent=r.json.error||("验证失败 ("+r.status+")")})' +
-        '.catch(function(){v.disabled=false;e2.textContent="网络错误，请重试"})})})()' +
-        '</script></body></html>'
-    }
-
     async function handleAuthPath(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
       if (pathname === '/auth/login') { await handleLogin(req, res); return }
       // 请求级语言（错误消息按同一词典翻译；页面另行翻译）
-          ;(res as ServerResponse & { dshuaLocale?: Locale }).dshuaLocale = requestLocale(req)
-          if (pathname === '/auth/register') { await handleRegister(req, res); return }
-      if (pathname === '/auth/register/success') {
-        if (req.method === 'GET' || req.method === 'HEAD') {
-          const token = readCookie(req, COOKIE_NAME)
-          const who = resolveSession(token)
-          if (who === undefined) { redirect(res, '/auth/login'); return }
-          if (req.method === 'HEAD') {
-            res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-            res.end()
-            return
-          }
-          try {
-            res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-            res.end(translateHtml(requestLocale(req), registerSuccessPage(who)))
-          } catch (err) { try { res.destroy() } catch (e) { /* ignore */ } }
-          return
-        }
-        sendJson(res, 405, { error: 'method not allowed' })
-        return
-      }
+      ;(res as ServerResponse & { dshuaLocale?: Locale }).dshuaLocale = requestLocale(req)
       if (pathname === '/auth/logout') {
         if (req.method !== 'POST') { sendJson(res, 405, { error: 'method not allowed' }); return }
         const token = readCookie(req, COOKIE_NAME)
@@ -2706,49 +2379,6 @@ const COOKIE_NAME = 'webauth_' + (() => {
           sendJson(res, 200, { ok: true })
           return
         }
-        case 'inviteCreate': {
-          if (!requireAdmin()) return
-          const amount = Number.isInteger(args.amount) && args.amount >= 1 && args.amount <= 50 ? args.amount : 1
-          const uses = Number.isInteger(args.uses) && args.uses >= 1 && args.uses <= 100 ? args.uses : 1
-          const codes = []
-          const now = Date.now()
-          for (let i = 0; i < amount; i++) {
-            let code = inviteCode()
-            while (state.invites.has(code)) code = inviteCode()
-            state.invites.set(code, { total: uses, used: 0, createdBy: who, createdAt: now })
-            codes.push(code)
-          }
-          await persistInvites()
-          audit('inviteCreate', who, undefined, { amount, uses })
-          sendJson(res, 200, { ok: true, codes })
-          return
-        }
-        case 'inviteList': {
-          if (!requireAdmin()) return
-          const list = []
-          for (const [code, v] of state.invites) {
-            list.push({
-              code,
-              total: v.total,
-              used: v.used,
-              remaining: Math.max(0, v.total - v.used),
-              createdBy: v.createdBy,
-              createdAt: v.createdAt,
-            })
-          }
-          list.sort((a, b) => b.createdAt - a.createdAt)
-          sendJson(res, 200, { ok: true, invites: list })
-          return
-        }
-        case 'inviteRevoke': {
-          if (!requireAdmin()) return
-          const code = str(args.code, 32)
-          if (code === '' || !state.invites.delete(code)) { sendJson(res, 404, { error: '邀请码不存在' }); return }
-          await persistInvites()
-          audit('inviteRevoke', who, code)
-          sendJson(res, 200, { ok: true })
-          return
-        }
         // ============ TOTP（0.5.0：每人管理自己的令牌） ============
         case 'totpStatus': {
           sendJson(res, 200, { ok: true, totp: { enabled: me.totpEnabled === true, twoFactor: me.twoFactor === true, ignore: me.totpIgnore === true } })
@@ -2932,7 +2562,6 @@ const COOKIE_NAME = 'webauth_' + (() => {
           const retired = await store.readRaw(SCOPE + '/retired-users')
           if (retired !== undefined) state.retiredUsers = new Set(JSON.parse(retired))
           await loadOwnership()
-          await loadInvites()
         }
         await bootstrap()
         await loadSessions()

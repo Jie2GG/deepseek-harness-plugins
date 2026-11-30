@@ -41,7 +41,7 @@ export DSH_AUTH_MAX_FAILS=10 DSH_AUTH_LOCK_MS=60000 DSH_AUTH_TRUST_PROXY=1
 
 | 内容 | 位置 | 说明 |
 |---|---|---|
-| 用户、角色、资料、密码哈希、TOTP 密钥、通行密钥（公钥）、邀请码 | DSH 凭据库 `~/.dsh/.credentials.yaml` 中的 `webauth/*` 记录 | 重启后保留；**不保存明文密码，也不保存通行密钥私钥**（私钥只存在于用户设备） |
+| 用户、角色、资料、密码哈希、TOTP 密钥、通行密钥（公钥） | DSH 凭据库 `~/.dsh/.credentials.yaml` 中的 `webauth/*` 记录 | 重启后保留；**不保存明文密码，也不保存通行密钥私钥**（私钥只存在于用户设备） |
 | 登录会话 | 面板进程工作目录下的 `webauth-sessions.json` | 只存 Token 的 SHA-256 哈希；未过期会话重启后免登录恢复 |
 | 审计日志 | 面板进程工作目录下的 `webauth-audit.jsonl` | JSONL，每行含时间、操作者、动作、目标等字段 |
 | 首次启动引导文件 | 面板进程工作目录下的 `webauth-bootstrap.txt` | 任一用户改密成功后自动删除 |
@@ -56,7 +56,7 @@ export DSH_AUTH_MAX_FAILS=10 DSH_AUTH_LOCK_MS=60000 DSH_AUTH_TRUST_PROXY=1
 
 | 内容 | 位置 | 敏感度 |
 |---|---|---|
-| 用户、会话、邀请码、审计记录 | 宿主 `DSH_HOME` 的**凭据文档**（`<scope>/<id>` 键） | 高（密文与掩码，无明文口令） |
+| 用户、会话、审计记录 | 宿主 `DSH_HOME` 的**凭据文档**（`<scope>/<id>` 键） | 高（密文与掩码，无明文口令） |
 | 私有模型配置（密文 + 掩码） | 同上，键 `webauth/profile-private-<uid>` 等 | 高（**无口令无法解密**） |
 | 分享配置（服务端主密钥托管） | 同上，键 `webauth/profile-shared-<uid>` | 高 |
 | 初始管理员口令 | 进程工作目录 `webauth-bootstrap.txt` | **极高，用后即删** |
@@ -80,6 +80,13 @@ export DSH_AUTH_MAX_FAILS=10 DSH_AUTH_LOCK_MS=60000 DSH_AUTH_TRUST_PROXY=1
 4. **改密后的影响**：改密会**重包裹**私有配置的 DEK（不需要重新录入 Key）。
 
 ## 5. 升级与回滚
+
+**0.0.2 → 0.0.3 的特别注意**：自助注册与邀请码已下线。
+- `GET|POST /auth/register`、`GET /auth/register/success` 一律 **404**（不再是 302 / 405），
+  `POST /auth/rpc/inviteCreate|inviteList|inviteRevoke` 返回 **404 未知方法** —— 还在自动注册账号的
+  脚本或书签要改成由管理员建号（`/auth/rpc/createUser`）；
+- 升级前生成的邀请码存在凭据记录 `webauth/invites` 里，新代码不再读写：留着无害，需要清理就手工删除该记录
+  （用户名保留字 `invites` 仍被占用，防止新账号与该键冲突）。
 
 1. 阅读 [CHANGELOG](../CHANGELOG.md) 中目标版本的**破坏性变更**；
 2. 备份（见 §4）；
@@ -112,7 +119,7 @@ export DSH_AUTH_MAX_FAILS=10 DSH_AUTH_LOCK_MS=60000 DSH_AUTH_TRUST_PROXY=1
 - [ ] 管理员口令改为强口令；**开启 TOTP 或绑定通行密钥**（两者都可开）
 - [ ] 若面板暴露在公网：启用 HTTPS + 反代，并设置 `DSH_AUTH_TRUST_PROXY=1`
 - [ ] 检查限流/锁定参数符合你的风险偏好
-- [ ] 普通用户**只**通过邀请码创建；不再需要注册时关闭入口
+- [ ] 新用户**只**由管理员在【用户管理】创建（0.0.3 起无自助注册与邀请码）
 - [ ] 备份 `DSH_HOME`，并确认恢复流程演练过
 - [ ] 若为**互不信任的多用户**部署：确认 `DSH_AUTH_MUX_PROXY` 未被设为 `0`，并跑一次
       `PROBE_URL=http://127.0.0.1:<port> npm run test:mux:leak` 看是否为 **NO-LEAK**（普通用户可见工作区数必须为 0）；

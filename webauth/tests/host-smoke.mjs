@@ -549,56 +549,26 @@ if (disposers.length > 0) {
   const adminB = cookieOf(loginB)
   check('reg: admin 登录成功', adminB !== undefined)
   // 1) 生成邀请码（1 个码，可用 2 次）
-  const inv = await call('POST', '/auth/rpc/inviteCreate', { amount: 1, uses: 2 }, adminB)
-  const code = (parseJson(inv) || {}).codes !== undefined ? parseJson(inv).codes[0] : undefined
-  check('reg: 生成邀请码', inv.status === 200 && typeof code === 'string' && /^[A-Z2-9]{8}$/.test(code), 'status=' + inv.status)
-  // 2) inviteList 显示剩余数
-  const list1 = await call('POST', '/auth/rpc/inviteList', {}, adminB)
-  const inv1 = (parseJson(list1) || {}).invites !== undefined ? parseJson(list1).invites.find((i) => i.code === code) : undefined
-  check('reg: inviteList 显示 total=2 used=0 remaining=2', inv1 !== undefined && inv1.total === 2 && inv1.used === 0 && inv1.remaining === 2)
-  // 3) 注册页可达
-  const page = await call('GET', '/auth/register')
-  check('reg: 注册页 200', page.status === 200 && page.body.includes('邀请码'))
-  // 4) 有效邀请码注册成功（自动登录并跳转 TOTP 引导页）
-  const reg1 = await call('POST', '/auth/register', { username: 'reg1', password: 'reg1-pw-1234', confirmPassword: 'reg1-pw-1234', email: 'reg1@example.com', invite: code })
-  const reg1AutoCookie = cookieOf(reg1)
-  check('reg: 有效邀请码注册成功（自动登录 + 引导页 redirect）', reg1.status === 200 && parseJson(reg1).ok === true && reg1AutoCookie !== undefined && parseJson(reg1).redirect === '/auth/register/success', 'status=' + reg1.status + ' body=' + reg1.body)
-  // 4b) 注册成功引导页：带 cookie 可访问，未登录重定向
-  const successPage = await call('GET', '/auth/register/success', undefined, reg1AutoCookie)
-  check('reg: 引导页可达（含「立即添加 TOTP」）', successPage.status === 200 && successPage.body.includes('立即添加 TOTP') && successPage.body.includes('两步验证'))
-  const successNoCookie = await call('GET', '/auth/register/success')
-  check('reg: 未登录访问引导页 → 302 登录页', successNoCookie.status === 302 && (successNoCookie.headers.location || '').startsWith('/auth/login'))
-  // 5) 同一码第二次注册成功（uses=2）
-  const reg2 = await call('POST', '/auth/register', { username: 'reg2', password: 'reg2-pw-1234', confirmPassword: 'reg2-pw-1234', email: '', invite: code })
-  check('reg: 同一码第二次注册成功（可注册 2 次）', reg2.status === 200)
-  // 6) 第三次被拒（次数耗尽）
-  const reg3 = await call('POST', '/auth/register', { username: 'reg3', password: 'reg3-pw-1234', confirmPassword: 'reg3-pw-1234', email: '', invite: code })
-  check('reg: 次数耗尽后 403', reg3.status === 403)
-  // 7) 无效邀请码 403
-  const regBad = await call('POST', '/auth/register', { username: 'reg4', password: 'reg4-pw-1234', confirmPassword: 'reg4-pw-1234', email: '', invite: 'XXXX9999' })
-  check('reg: 无效邀请码 403', regBad.status === 403)
-  // 8) 弱密码 400
-  const regWeak = await call('POST', '/auth/register', { username: 'reg5', password: 'short', confirmPassword: 'short', email: '', invite: code })
-  check('reg: 弱密码（长度不足）400', regWeak.status === 400)
-  // 8b) 复杂度不足（8 位纯字母，仅一种字符类型）400
-  const regComplex = await call('POST', '/auth/register', { username: 'reg6', password: 'abcdefgh', confirmPassword: 'abcdefgh', email: '', invite: code })
-  check('reg: 复杂度不足（纯字母）400', regComplex.status === 400 && parseJson(regComplex).error.includes('字符类型'))
-  // 9) 用户名已存在 409
-  const regDup = await call('POST', '/auth/register', { username: 'reg1', password: 'reg1-pw-1234', confirmPassword: 'reg1-pw-1234', email: '', invite: code })
-  check('reg: 用户名已存在 409', regDup.status === 409)
-  // 10) 注册的新用户可登录（role=user）
+  // 0.0.3：自助注册与邀请码下线。注册面必须 404（不是 302、不是静默放行），登录页不再挂注册入口，
+  // 唯一建号路径是管理员 createUser —— 下面创建的 reg1 会被场景 19 / 20 / 20b 复用。
+  const regPage = await call('GET', '/auth/register')
+  check('reg: GET /auth/register → 404（注册页已移除）', regPage.status === 404, 'status=' + regPage.status)
+  const regPost = await call('POST', '/auth/register', { username: 'reg0', password: 'reg0-pw-1234', confirmPassword: 'reg0-pw-1234', email: '', invite: 'NOPE1234' })
+  check('reg: POST /auth/register → 404（不再自助建号）', regPost.status === 404, 'status=' + regPost.status)
+  const guidePage = await call('GET', '/auth/register/success', undefined, adminB)
+  check('reg: GET /auth/register/success → 404（引导页随注册下线）', guidePage.status === 404, 'status=' + guidePage.status)
+  const goneInvite = await call('POST', '/auth/rpc/inviteCreate', { amount: 1 }, adminB)
+  check('reg: inviteCreate → 404 未知方法（邀请码接口已下线）', goneInvite.status === 404 && (parseJson(goneInvite) || {}).error === '未知方法', 'status=' + goneInvite.status)
+  const loginPageHtml = await call('GET', '/auth/login')
+  check('reg: 登录页不再含注册入口（foot 文案仍在）', !String(loginPageHtml.body).includes('/auth/register') && String(loginPageHtml.body).includes('访问受保护'))
+  const createdReg1 = await call('POST', '/auth/rpc/createUser', { username: 'reg1', password: 'reg1-pw-1234', role: 'user', email: 'reg1@example.com' }, adminB)
+  check('reg: 管理员 createUser 建出 reg1（唯一入口）', createdReg1.status === 200, 'status=' + createdReg1.status)
   const regLogin = await call('POST', '/auth/login', { username: 'reg1', password: 'reg1-pw-1234' })
   const regCookie = cookieOf(regLogin)
   const regMe = await call('POST', '/auth/rpc/me', {}, regCookie)
-  check('reg: 新用户登录成功且为普通用户', regCookie !== undefined && parseJson(regMe).me !== undefined && parseJson(regMe).me.role === 'user' && parseJson(regMe).me.email === 'reg1@example.com')
-  // 11) 普通用户不能管理邀请码
-  const deniedInv = await call('POST', '/auth/rpc/inviteCreate', { amount: 1 }, regCookie)
-  check('reg: 普通用户 inviteCreate 403', deniedInv.status === 403)
-  // 12) 管理员撤销邀请码
-  const rev = await call('POST', '/auth/rpc/inviteRevoke', { code: code }, adminB)
-  const list2 = await call('POST', '/auth/rpc/inviteList', {}, adminB)
-  const afterRevoke = (parseJson(list2) || {}).invites !== undefined ? parseJson(list2).invites.some((i) => i.code === code) : true
-  check('reg: 撤销邀请码成功', rev.status === 200 && !afterRevoke)
+  check('reg: 新建用户可登录且为普通用户', regCookie !== undefined && parseJson(regMe).me !== undefined && parseJson(regMe).me.role === 'user')
+  const deniedInv = await call('POST', '/auth/rpc/inviteList', {}, regCookie)
+  check('reg: 普通用户调用已下线的 inviteList → 404', deniedInv.status === 404)
 }
 
 // ---- 19) TOTP 绑定与移除（0.5.0） ----

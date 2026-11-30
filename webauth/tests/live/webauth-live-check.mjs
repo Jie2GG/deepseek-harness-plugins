@@ -148,6 +148,20 @@ async function main() {
     check('登录页可匿名访问（200 text/html）', login.status === 200 && /<html/i.test(login.text) && /passkey|通行密钥/i.test(login.text), `status=${String(login.status)} len=${String(login.text.length)}`)
     const coldApi = await request('/api/session/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId: 'probe', method: 'session/list', payload: { args: {} } }) })
     check('未登录 API → 401（无旁路）', coldApi.status === 401, `status=${String(coldApi.status)} body=${coldApi.text.slice(0, 120)}`)
+    // 0.0.3：自助注册与邀请码下线。注册面必须明确 404，而不是 302 或静默放行。
+    const registerGet = await request('/auth/register')
+    check('未登录 GET /auth/register → 404（注册页已移除）', registerGet.status === 404, `status=${String(registerGet.status)} body=${registerGet.text.slice(0, 120)}`)
+    const registerPost = await request('/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'ghost', password: 'ghost-pw-1234', email: '', invite: 'NOPE1234' }) })
+    check('POST /auth/register → 404（不再自助建号）', registerPost.status === 404, `status=${String(registerPost.status)}`)
+    const guideGet = await request('/auth/register/success')
+    check('GET /auth/register/success → 404（引导页随注册下线）', guideGet.status === 404, `status=${String(guideGet.status)}`)
+    const inviteGone = await request('/auth/rpc/inviteList', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    check('未登录 inviteList → 401（网关先拦，接口本身也已下线）', inviteGone.status === 401, `status=${String(inviteGone.status)}`)
+    // foot 文案按客户端语言渲染：node fetch 不带 Accept-Language 时服务端可能走 en 分支，
+    // 所以两种渲染都接受（关键是注册链接确实没了）。
+    check('登录页不再含注册入口',
+      !login.text.includes('/auth/register') && (login.text.includes('访问受保护') || login.text.includes('Protected access')),
+      `status=${String(login.status)} hasZh=${String(login.text.includes('访问受保护'))} hasEn=${String(login.text.includes('Protected access'))}`)
 
     // ---- 2) 引导管理员 + 登录 ----
     const bootstrapPath = path.join(WORK, 'webauth-bootstrap.txt')

@@ -1,10 +1,10 @@
 {
   "name": "@jie2gg/dsh-plugin-webauth",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publishConfig": {
     "access": "public"
   },
-  "description": "Puts a username and password door in front of the DSH Web UI: every page, API call and live channel is blocked until you sign in, and the settings pages add user management, invite-code registration, TOTP two-factor sign-in and passkey (WebAuthn) login.",
+  "description": "Puts a username and password door in front of the DSH Web UI: every page, API call and live channel stays blocked until you sign in, and the settings pages add user management, TOTP two-factor sign-in and passkey (WebAuthn) login.",
   "keywords": [
     "dsh",
     "dsh-bundle",
@@ -37,7 +37,8 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "docs"
+    "docs",
+    "assets"
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0",

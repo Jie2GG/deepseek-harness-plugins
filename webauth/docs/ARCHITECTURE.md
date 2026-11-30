@@ -9,7 +9,7 @@
 
 | 半边 | 运行位置 | 入口 | 职责 |
 |---|---|---|---|
-| **Host** | DSH Node 进程 | `src/index.ts` | 认证闸门、`/auth/*` 页面与 RPC、用户/会话/邀请码/审计、TOTP 与通行密钥校验、按用户模型的 provider 路由、服务端渲染页与错误消息的本地化 |
+| **Host** | DSH Node 进程 | `src/index.ts` | 认证闸门、`/auth/*` 页面与 RPC、用户/会话/审计、TOTP 与通行密钥校验、按用户模型的 provider 路由、服务端渲染页与错误消息的本地化 |
 | **Client** | 浏览器页面 | `src/client.ts` | 设置面板三块 UI（用户管理 / 模型 / 分享管理）、通行密钥浏览器流程、i18n DOM 替换、导航去重、插件管理器只读 |
 
 两者通过宿主的 `slots`（UI）与 `remote`（RPC）机制协作；本插件自己的 RPC 走 `/auth/rpc/<method>`（Cookie 认证）。
@@ -18,8 +18,8 @@
 
 | 文件 | 角色 | 关键内容 |
 |---|---|---|
-| `index.ts` | 宿主主模块（最大） | 闸门与路由分发、`/auth/rpc/*` 全部方法、存储读写（宿主凭据文档）、会话文件、TOTP/通行密钥、邀请码、审计、页面 HTML、i18n 出口 |
-| `modern-gateway.ts` | 现代传输网关 | 拦截 `request`/`upgrade`；`prepare()` **现铸载体 Cookie** 并注入；Remote 分发与结果投影；扩展规则 |
+| `index.ts` | 宿主主模块（最大） | 闸门与路由分发、`/auth/rpc/*` 全部方法、存储读写（宿主凭据文档）、会话文件、TOTP/通行密钥、审计、页面 HTML、i18n 出口 |
+| `modern-gateway.ts` | 现代传输网关 | 订阅 `webserver/request` / `webserver/upgrade` waterfall；`prepare()` 取本插件铸造的 **owner Peer**；用 `createSharedFetchHandler` 进程内分发 Remote 并投影结果；扩展规则 |
 | `modern-policy.ts` | 授权策略 | 每端点 allow/deny、`result()` 投影（R2 按用户裁剪模型目录）、`officeToPdf` 三重归属、会话/工作区属主校验 |
 | `model-profiles.ts` | 配置存储 | 私有/分享记录的封装与解封、掩码 `keyHint`、`profileKey` **键语法守卫**、主密钥加载 |
 | `profile-kek.ts` | 口令派生密钥 | `PBKDF2 → userKek`、`KekRegistry`（token → uid）、信封加解密与改密重包裹 |

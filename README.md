@@ -15,7 +15,7 @@ commit 同步本表。「状态」列仅限 `stable` / `experimental` / `depreca
 | 插件目录 | 包名（`@jie2gg/dsh-plugin-*`） | 简介 | 状态 |
 | --- | --- | --- | --- |
 | `ssh/` | `@jie2gg/dsh-plugin-ssh` | 在设置页管理命名 SSH 目标与凭据（密钥 / 密码）；`ssh_client` 工具把别名清单交给模型按对话选择，可远程执行（长任务可挂后台）、读写与精确编辑文件、scp 上传下载 | experimental |
-| `webauth/` | `@jie2gg/dsh-plugin-webauth` | 给 Web 面板加用户名 / 密码门：未登录时页面、接口与直播通道一律拦住；登录后提供用户管理、邀请码注册、TOTP 与通行密钥（Passkey）登录，并按登录用户隔离会话、工作区与模型 API Key | experimental |
+| `webauth/` | `@jie2gg/dsh-plugin-webauth` | 给 Web 面板加用户名 / 密码门：未登录时页面、接口与直播通道一律拦住；登录后提供用户管理、TOTP 与通行密钥（Passkey）登录（新账号由管理员创建），并按登录用户隔离会话、工作区与模型 API Key | experimental |
 
 ## 使用
 

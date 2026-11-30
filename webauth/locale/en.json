@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "WebAuth login gate",
-    "description": "Puts a username and password door in front of the Web UI: every page, API call and live channel stays closed until someone signs in, and Settings gains user management, invite-code registration, TOTP two-factor codes and passkey (WebAuthn) sign-in, with sessions and workspaces separated per signed-in user.",
+    "description": "Puts a username and password door in front of the Web UI: every page, API call and live channel stays closed until someone signs in, and Settings gains user management, TOTP two-factor codes and passkey (WebAuthn) sign-in — new accounts come from an administrator, and sessions and workspaces stay separated per signed-in user.",
     "detail": "docs/DETAIL.md"
   }
 }

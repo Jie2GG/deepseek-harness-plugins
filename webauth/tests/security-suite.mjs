@@ -542,78 +542,30 @@ check('CSRF', 'SameSite=Strict 已启用（见 SESSION 组）', true)
   check('CFG', '未信任反代时 X-Forwarded-Proto 不启用 Secure', new RegExp(COOKIE_NAME + '=').test(xfpLogin.headers['set-cookie'] || '') && !(xfpLogin.headers['set-cookie'] || '').includes('Secure'))
 }
 
-// ==================== M. 注册 + 邀请码（0.5.0） ====================
+// ==================== M. 自助注册与邀请码已下线（0.0.3） ====================
 {
-  const postReg = (body) => new Promise(async (resolve) => {
+  const regGet = makeRes()
+  server.emit('request', makeReq('GET', '/auth/register', undefined, undefined), regGet)
+  await settled(regGet)
+  check('REG', '注册页 GET → 404（功能已移除，不静默放行）', regGet.status === 404, `status=${regGet.status}`)
+  const regPost = makeRes()
+  server.emit('request', makeReq('POST', '/auth/register', undefined, JSON.stringify({ username: 'ghost', password: 'ghost-pw-1234', confirmPassword: 'ghost-pw-1234', email: '', invite: 'NOPE1234' })), regPost)
+  await settled(regPost)
+  check('REG', '注册页 POST → 404（不再自助建号）', regPost.status === 404, `status=${regPost.status}`)
+  const guide = makeRes()
+  server.emit('request', makeReq('GET', '/auth/register/success', adminCookie, undefined), guide)
+  await settled(guide)
+  check('REG', '注册成功引导页 → 404（连旧会话也不可达）', guide.status === 404, `status=${guide.status}`)
+  for (const m of ['inviteCreate', 'inviteList', 'inviteRevoke']) {
     const r = makeRes()
-    // 默认补 confirmPassword = password（除非调用方显式传不一致值）
-    const withConfirm = { confirmPassword: body.password, ...body }
-    server.emit('request', makeReq('POST', '/auth/register', undefined, JSON.stringify(withConfirm), '10.1.0.1'), r)
+    server.emit('request', makeReq('POST', '/auth/rpc/' + m, adminCookie, '{}'), r)
     await settled(r)
-    setTimeout(() => resolve(r), 60)
-  })
-  const page = makeRes()
-  server.emit('request', makeReq('GET', '/auth/register', undefined, undefined), page)
-  await settled(page)
-  check('REG', '注册页 GET 200（含邀请码字段）', page.status === 200 && page.body.includes('邀请码') && page.body.includes('已有账号？返回登录'))
-  check('REG', '注册页含确认密码与眼睛按钮', page.body.includes('确认密码') && page.body.includes('eye') && page.body.includes('显示/隐藏密码'))
-  check('REG', '注册页/接口 no-store', (page.headers['cache-control'] || '').includes('no-store'))
-  const bad = await postReg({ username: 'regs1', password: 'regs1-pw-1', email: '', invite: 'NOPE1234' })
-  check('REG', '无效邀请码 → 403', bad.status === 403 && parseJson(bad).error === '邀请码无效或已用完')
-  const mismatch = await postReg({ username: 'regs1b', password: 'regs1-pw-1', confirmPassword: 'different-pw', email: '', invite: 'NOPE1234' })
-  check('REG', '两次密码不一致 → 400', mismatch.status === 400 && parseJson(mismatch).error === '两次输入的密码不一致')
-  const weak = await postReg({ username: 'regs2', password: 'short', email: '', invite: 'NOPE1234' })
-  check('REG', '弱密码（长度不足）→ 400（先于邀请码校验）', weak.status === 400)
-  const noComplex = await postReg({ username: 'regs2c', password: 'abcdefgh', email: '', invite: 'NOPE1234' })
-  check('REG', '复杂度不足（8 位纯字母）→ 400', noComplex.status === 400 && parseJson(noComplex).error.includes('字符类型'))
-  const badName = await postReg({ username: 'x', password: 'regs2-pw-1234', email: '', invite: 'NOPE1234' })
-  check('REG', '用户名格式非法 → 400', badName.status === 400)
-  // 有效邀请码全流程（admin 生成 → 注册 → 次数耗尽）
-  const inv = makeRes()
-  server.emit('request', makeReq('POST', '/auth/rpc/inviteCreate', adminCookie, JSON.stringify({ amount: 1, uses: 1 })), inv)
-  await settled(inv)
-  const code = (parseJson(inv) || {}).codes !== undefined ? parseJson(inv).codes[0] : undefined
-  check('REG', '管理员生成邀请码（8 位去混淆字符集）', inv.status === 200 && typeof code === 'string' && /^[A-Z2-9]{8}$/.test(code))
-  const okReg = await postReg({ username: 'regs3', password: 'regs3-pw-1234', email: 'regs3@example.com', invite: code })
-  check('REG', '有效邀请码注册成功（自动登录 + 引导页 redirect）', okReg.status === 200 && parseJson(okReg).ok === true && new RegExp(COOKIE_NAME + '=').test(okReg.headers['set-cookie'] || '') && parseJson(okReg).redirect === '/auth/register/success')
-  // 引导页：带注册会话可访问，未登录重定向
-  const regs3Cookie = new RegExp(COOKIE_NAME + '=([^;]+)').exec(okReg.headers['set-cookie'] || '')[1]
-  const succPage = makeRes()
-  server.emit('request', makeReq('GET', '/auth/register/success', regs3Cookie, undefined), succPage)
-  await settled(succPage)
-  check('REG', '注册引导页含「立即添加 TOTP」', succPage.status === 200 && succPage.body.includes('立即添加 TOTP'))
-  const succNoLogin = makeRes()
-  server.emit('request', makeReq('GET', '/auth/register/success', undefined, undefined), succNoLogin)
-  await settled(succNoLogin)
-  check('REG', '未登录访问引导页 → 302 登录页', succNoLogin.status === 302 && (succNoLogin.headers.location || '').startsWith('/auth/login'))
-  const exhausted = await postReg({ username: 'regs4', password: 'regs4-pw-1234', email: '', invite: code })
-  check('REG', '邀请码次数耗尽 → 403', exhausted.status === 403)
-  const denied = makeRes()
-  server.emit('request', makeReq('POST', '/auth/rpc/inviteCreate', test1Cookie, JSON.stringify({ amount: 1 })), denied)
-  await settled(denied)
-  check('REG', '普通用户 inviteCreate → 403（越权）', denied.status === 403)
-  // 管理员撤销不存在的邀请码 → 404
-  const revMissing = makeRes()
-  server.emit('request', makeReq('POST', '/auth/rpc/inviteRevoke', adminCookie, JSON.stringify({ code: 'ZZZZ9999' })), revMissing)
-  await settled(revMissing)
-  check('REG', '撤销不存在的邀请码 → 404', revMissing.status === 404)
-  // 用户名 XSS 字符被拒绝（USERNAME_RE 不允许 < > 等）
-  const xssName = await postReg({ username: 'a<script>', password: 'xss-pw-1234', confirmPassword: 'xss-pw-1234', email: '', invite: 'NOPE1234' })
-  check('REG', '用户名含 HTML 字符 → 400（无 XSS 注入面）', xssName.status === 400)
-  const regLogin = makeRes()
-  server.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'regs3', password: 'regs3-pw-1234' }), '10.1.0.2'), regLogin)
-  await settled(regLogin)
-  check('REG', '新注册用户可登录（role=user，邮箱保留）', regLogin.status === 200 && new RegExp(COOKIE_NAME + '=').test(regLogin.headers['set-cookie'] || ''))
-  const page2 = makeRes()
-  server.emit('request', makeReq('POST', '/auth/register', undefined, '{oops not json'), page2)
-  await settled(page2)
-  check('REG', '注册接口畸形 JSON → 400', page2.status === 400)
-  // 引导页 no-store
-  const succPage2 = makeRes()
-  const regs3c = new RegExp(COOKIE_NAME + '=([^;]+)').exec(regLogin.headers['set-cookie'] || '') !== null ? new RegExp(COOKIE_NAME + '=([^;]+)').exec(regLogin.headers['set-cookie'] || '')[1] : ''
-  server.emit('request', makeReq('GET', '/auth/register/success', regs3c, undefined), succPage2)
-  await settled(succPage2)
-  check('REG', '引导页 no-store', (succPage2.headers['cache-control'] || '').includes('no-store'))
+    check('REG', m + ' → 404 未知方法（邀请码接口下线）', r.status === 404 && (parseJson(r) || {}).error === '未知方法', `status=${r.status}`)
+  }
+  const loginHtml = makeRes()
+  server.emit('request', makeReq('GET', '/auth/login', undefined, undefined), loginHtml)
+  await settled(loginHtml)
+  check('REG', '登录页不再含注册入口（保留 foot 文案）', !String(loginHtml.body).includes('/auth/register') && String(loginHtml.body).includes('访问受保护'))
 }
 
 // ==================== N. TOTP 两步验证（0.5.0） ====================
@@ -720,7 +672,8 @@ check('INFO', '网关异常时返回通用 500（不泄露堆栈）', HOST_SRC.i
 
 // ==================== G. 越权（垂直 + 水平） ====================
 {
-  for (const m of ['listUsers', 'createUser', 'resetPassword', 'setRole', 'deleteUser', 'inviteCreate', 'inviteList', 'inviteRevoke']) {
+  // 邀请码三个方法已随注册下线（0.0.3）：留在清单里会拿到 404 而不是 403，语义完全不同。
+  for (const m of ['listUsers', 'createUser', 'resetPassword', 'setRole', 'deleteUser']) {
     const r = makeRes()
     server.emit('request', makeReq('POST', '/auth/rpc/' + m, test1Cookie, '{}'), r)
     await settled(r)

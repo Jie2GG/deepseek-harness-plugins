@@ -188,28 +188,16 @@ check('未登录 passkeyList → 401', list.status === 401, `status=${list.statu
 const scriptMethod = await call('POST', '/auth/passkey/browser.js', '{}')
 check('通行密钥脚本仅允许 GET/HEAD → 405', scriptMethod.status === 405, `status=${scriptMethod.status}`)
 
-// ---- 7) register-success guide page: same inline-script contract, both factors advertised ----
-const bootstrap = fsFiles.get('webauth-bootstrap.txt') ?? ''
-const adminPassword = (/密码:\s+(\S+)/.exec(bootstrap) ?? [])[1]
-check('引导页用例：已取得一次性管理员口令', typeof adminPassword === 'string' && adminPassword !== '')
-
-const login = await call('POST', '/auth/login', JSON.stringify({ username: 'admin', password: adminPassword }), 'localhost:3080')
-const cookieMatch = new RegExp(COOKIE_NAME + '=([^;]+)').exec(login.headers['set-cookie'] ?? '')
-const adminCookie = cookieMatch === null ? '' : cookieMatch[1]
-check('管理员登录成功（用于访问引导页）', login.status === 200 && adminCookie !== '', `status=${login.status}`)
-
-const guide = await call('GET', '/auth/register/success', undefined, 'localhost:3080', 0, adminCookie)
-check('引导页带会话可达（含「立即添加 TOTP」）', guide.status === 200 && guide.body.includes('立即添加 TOTP'), `status=${guide.status}`)
-check('引导页同时介绍通行密钥（第二个因子二选一）',
-  guide.body.includes('通行密钥') && guide.body.includes('Passkey') && guide.body.includes('本机密钥'))
-const guideInline = /<script>([\s\S]*?)<\/script><\/body>/.exec(guide.body)
-check('引导页存在内联脚本', guideInline !== null)
-if (guideInline !== null) {
-  let parsed = true
-  let detail = ''
-  try { new vm.Script(guideInline[1], { filename: 'guide-inline.js' }) } catch (e) { parsed = false; detail = String(e && e.message) }
-  check('引导页内联脚本可解析（括号/语法正确）', parsed, detail)
-}
+// ---- 7) self-service registration is gone (0.0.3): every register surface answers 404 ----
+const registerPage = await call('GET', '/auth/register', undefined, 'localhost:3080')
+check('GET /auth/register → 404（注册页已移除）', registerPage.status === 404, `status=${registerPage.status}`)
+const registerPost = await call('POST', '/auth/register', JSON.stringify({ username: 'ghost', password: 'ghost-pw-1234', email: '', invite: 'NOPE1234' }), 'localhost:3080')
+check('POST /auth/register → 404（不再有自助建号入口）', registerPost.status === 404, `status=${registerPost.status}`)
+const guidePage = await call('GET', '/auth/register/success', undefined, 'localhost:3080')
+check('GET /auth/register/success → 404（引导页随注册下线）', guidePage.status === 404, `status=${guidePage.status}`)
+const footerPage = await call('GET', '/auth/login', undefined, 'localhost:3080')
+check('登录页不再含注册入口，foot 文案仍保留',
+  !String(footerPage.body).includes('/auth/register') && String(footerPage.body).includes('访问受保护'), `status=${footerPage.status}`)
 
 console.log(failures === 0 ? '\nLOGIN PAGE + PASSKEY ENDPOINT CHECK PASSED' : `\n${failures} CHECK(S) FAILED`)
 process.exit(failures === 0 ? 0 : 1)

@@ -3,6 +3,63 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.3 — 移除自助注册与邀请码；界面截图纳入打包
+
+**决定**（用户确认）：自助注册**彻底删除**代码，不留开关；邀请码体系**一并下线**（注册没了它就没有意义）。
+新账号的唯一入口是管理员在【设置】→【用户管理】→「创建用户」。
+
+**删除的功能面**：
+
+- Host `src/index.ts`：`/auth/register`（页面 + `POST`）、`/auth/register/success` 引导页、
+  `performRegister` / `handleRegister` / `registerPage` / `registerSuccessPage` 与只服务它们的
+  `escHtml`、`RegisterResult` 类型；邀请码整块 `INVITES_KEY` / `INVITE_ALPHABET` / `inviteCode()` /
+  `loadInvites()` / `persistInvites()`、`InviteRecord` / `InvitesPayload` / `InviteEntry` 类型、
+  `UiAuthState.invites`、三个 RPC 方法 `inviteCreate` / `inviteList` / `inviteRevoke`、
+  登录页 foot 的「注册账号」链接。
+  夹在邀请码区块里的 `totpGenerateSecret()` 是 TOTP 共用工具，已单独安置到「TOTP 密钥生成」小节，
+  没有被顺手删掉（它被 `totpGenerate` RPC 调用）。
+- Client `src/client.ts`：`InviteRecord` / `InvitesResult` 类型、四个邀请码 state、`inviteList`
+  刷新 effect、`createInvites` / `revokeInvite`、整块「邀请码管理（管理员）」卡片。
+- i18n：`src/i18n-phrases.ts` 删除 **39 条**只被注册页 / 引导页 / 邀请码卡片使用的短语，
+  登录页 foot 的短语键 `访问受保护 · ` 随之改为 `访问受保护`；仍被其它界面共用的
+  `邮箱`、`密码强度：`、`通行密钥`、`TOTP 动态码` 逐条 grep 确认后保留。
+  语义词典 `dictionaries()` 无注册相关键，未改动。
+
+**行为变化**：`GET|POST /auth/register`、`GET /auth/register/success` → **404 `not found`**
+（不是 302、不是 405）；`POST /auth/rpc/invite*` → **404 `未知方法`**。
+仍在自动注册的脚本 / 书签必须改成管理员 `createUser`，已写进 `docs/OPERATIONS.md` §5 升级注意。
+
+**数据兼容**：不做破坏性迁移。升级前生成的邀请码仍留在凭据记录 `webauth/invites` 里，新代码不再读写；
+`userRecordKey` 的保留名清单继续保留 `invites`，防止新用户名与遗留键冲突。
+`retiredUsers` 墓碑机制保留（它防的是删过的用户名被复用后继承旧归属，与注册无关）。
+二因子提醒改由客户端既有的登录弹窗（`showTotpReminder`）覆盖，引导页不再有跳转目标。
+
+**截图纳入打包**：`package.json` 的 `files` 增加 `assets`。
+`docs/DETAIL*.md` 里的 `../assets/…` 写法经宿主解析规则核实为合法
+（`dsh-plugin-detail` 的 `detailImage()` 按 `posix.join(dirname(document), destination)` 归一，
+不越出包根即合法），因此**只补打包、不改链接**。linked 安装本来就能读到工作树里的图，
+缺图只会发生在 `npm pack` / registry 安装之后 —— 所以 `scripts/check-manifest.mjs` 新增按宿主同规则
+解析每张图并断言「文件存在**且**被 `files` 覆盖」的检查，防止再退化。
+随注册下线删掉 `assets/screenshot-register.png` 与 `assets/screenshot-guide.png`，
+`tests/live/shot.mjs` 去掉对应两处捕获；DETAIL 预览区改为 5 张现存界面图。
+
+**测试改写**：`tests/host-smoke.mjs` 场景 18 由「注册 + 邀请码 13 项」改写为「注册面 404 + 管理员
+`createUser` 建 `reg1`」——**下游场景 19 / 20 / 20b 复用同一个 `reg1`**（同名同密码），因此 TOTP、
+2FA 登录、通行密钥管理面三块断言一字未改仍全绿；`tests/security-suite.mjs` section M 改为 7 项
+404/文案下线断言，AUTHZ 清单去掉三个 `invite*`（否则拿到 404 会让 403 断言假性失败）；
+`tests/login-page-check.mjs` 的引导页块换成 5 项 404 与 foot 断言；
+`tests/client-smoke.cjs` 的邀请码卡片断言反转为「不再出现」并补一条「创建用户入口仍存在」。
+`docs/SECURITY-VERIFICATION.md` §2 由 `node scripts/docs-matrix.mjs` 依据新的套件结果重建
+（**154/154 通过、17 个分类**），引言与 A04 行的「邀请码注册」措辞同步去掉。
+
+**验收**：`npm run build` 两套 tsc 零错误 + 客户端契约自检通过；`npm test` **22/22 步骤全绿**
+（REG 分类 7/7、AUTHZ 15/15…）；`node scripts/check-manifest.mjs` 全绿且新增图片覆盖断言；
+`npm pack --dry-run` 清单含 `assets/` 5 张 PNG；`node tests/live/webauth-live-check.mjs` 真实实例
+端到端 **26/26 项 PASS**（原 21 项 + 注册下线新增 5 项）。
+
+**元信息**：版本按三段语义递增 `0.0.2 → 0.0.3`（agent 自动迭代段，`minor` 未动）；
+中英 `meta.description` 与包 `description`、根 README 索引行去掉「邀请码注册 / invite-code registration」。
+
 ## 0.0.2 — 修复客户端半边在 0.2.3 上激活失败（`reading 'dicts'`）
 
 **症状**（用户在真实面板重启后实测报回）：插件管理页

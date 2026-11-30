@@ -13,7 +13,6 @@
  *
  * 产出（写入 assets/）：
  *   screenshot-login.png    登录页（含「使用通行密钥登录」按钮）
- *   screenshot-register.png 注册页
  *   screenshot-users.png    「用户管理」页（含通行密钥列）
  *   screenshot-passkey.png  「通行密钥（Passkey）」卡片（未绑定状态：两个添加入口）
  */
@@ -131,10 +130,6 @@ try {
   console.log('登录页通行密钥按钮：', (await page.$('#pk')) !== null ? '存在' : '不存在（来源不可用或脚本未加载）')
   await shot(page, 'screenshot-login.png')
 
-  // 2) 注册页
-  await page.goto(`${base}/auth/register`, { waitUntil: 'domcontentloaded' })
-  await wait(600)
-  await shot(page, 'screenshot-register.png')
 
   // 3) 登录后进入设置面板 → 用户管理
   await page.goto(`${base}/auth/login`, { waitUntil: 'domcontentloaded' })
@@ -146,10 +141,7 @@ try {
   // 登录后先清掉可能弹出的提醒层，否则它会盖住要截图的设置页（这正是上一版截图出错的原因）
   await dismissOverlays()
 
-  // 4) 注册成功引导页（第二个因子二选一：TOTP 或通行密钥）
-  await page.goto(`${base}/auth/register/success`, { waitUntil: 'domcontentloaded' })
-  await wait(900)
-  await shot(page, 'screenshot-guide.png')
+
   await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' })
   await wait(2000)
   await dismissOverlays()

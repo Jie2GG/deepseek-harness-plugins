@@ -127,7 +127,12 @@ const tick = () => new Promise((r) => setTimeout(r, 20))
   check('TOTP reminder once per session (sessionStorage gate + logout clear)', code.includes('dshua-totp-reminded') && code.includes('sessionStorage'))
   // 产物由 esbuild 生成，引号风格会被规范化（单引号→双引号），因此该断言不绑定引号风格。
 check('2FA toggle is a switch (not checkbox)', /className: ['"]switch['"]/.test(code) && code.includes('dshua .switch input:checked + .track'))
-  check('invite management card present (邀请码管理)', code.includes('邀请码管理（管理员）') && code.includes('inviteCreate') && code.includes('inviteList'))
+  // 自助注册与邀请码已下线（0.0.3）：管理员面板不再出现邀请码卡片，
+  // 但「创建用户」这条唯一入口必须仍在，否则删掉注册后就没有任何建号路径。
+  check('invite card gone (邀请码管理已随注册下线)',
+    !code.includes('邀请码管理（管理员）') && !code.includes('inviteCreate') && !code.includes('inviteList'))
+  check('admin panel still creates users (唯一建号入口保留)',
+    code.includes('createUser') && code.includes('创建用户'))
 
   // ---- 通行密钥（Passkey，0.6.4）----
   check('Passkey card present (通行密钥)', code.includes('通行密钥（Passkey）') && code.includes('passkeyList') && code.includes('passkeyStepUp'))

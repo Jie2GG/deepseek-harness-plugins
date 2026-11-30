@@ -106,6 +106,7 @@ if (typeof pkg.icon === 'string') {
 }
 
 // Locale metadata and the detail document each language points at.
+const detailDocs = []
 for (const [language, file] of [['en', 'locale/en.json'], ['zh', 'locale/zh.json']]) {
   const path = join(root, file)
   need(existsSync(path), `${file} exists`)
@@ -121,6 +122,7 @@ for (const [language, file] of [['en', 'locale/en.json'], ['zh', 'locale/zh.json
     && /([/]|^)([^/]+\.md|[^/]+\.markdown)$/.test(detail)
   need(shapeOk, `${file}: meta.detail is a package-relative markdown path (${detail})`)
   need(existsSync(join(root, detail)), `${file}: meta.detail target exists (${detail}) — a missing target is an "invalid" diagnostic, not a README fallback`)
+  if (shapeOk && existsSync(join(root, detail))) detailDocs.push({ file, detail })
 }
 
 // Files list: everything the runtime reads must be packed.
@@ -128,6 +130,44 @@ const files = pkg.files ?? []
 for (const required of ['lib/', 'cordis.patch.yml', 'locale/*.json', 'icon.svg', 'docs']) {
   need(files.includes(required), `files includes ${required}`)
 }
+
+// Detail-document images. The Host resolves each markdown destination beside its own document
+// (`posix.join(dirname(document), destination)`, normalised, never leaving the package — see
+// `detailImage()` in @deepseek-ai/dsh-plugin-detail) and then serves that file out of the
+// installed bundle. So an image must exist on disk **and** be packed: a relative path that reads
+// fine in this working tree still renders as a hole after `npm pack` if `files` omits its folder.
+const covered = (target) => files.some(entry => {
+  if (entry.endsWith('/')) return target.startsWith(entry)
+  if (entry.includes('*')) {
+    const pattern = entry.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+    return new RegExp(`^${pattern}$`).test(target)
+  }
+  return target === entry || target.startsWith(`${entry}/`)
+})
+const perDocument = []
+for (const { file, detail } of detailDocs) {
+  const markdown = readFileSync(join(root, detail), 'utf8')
+  const destinations = [...markdown.matchAll(/!\[[^\]]*\]\(\s*([^)\s]+)/g)]
+    .map(match => match[1])
+    .filter(destination => !/^[a-z][a-z\d+.-]*:/i.test(destination) && !destination.startsWith('//'))
+  perDocument.push(`${detail}=${String(destinations.length)} 图`)
+  const base = detail.includes('/') ? detail.slice(0, detail.lastIndexOf('/')) : ''
+  for (const destination of destinations) {
+    const joined = destination.startsWith('/') ? destination.slice(1) : (base === '' ? destination : `${base}/${destination}`)
+    const segments = []
+    for (const part of joined.split('/')) {
+      if (part === '' || part === '.') continue
+      if (part === '..') { segments.pop(); continue }
+      segments.push(part)
+    }
+    const resolved = segments.join('/')
+    need(segments.length > 0, `${file}: image "${destination}" resolves inside the package`)
+    need(segments[0] !== '..' && resolved !== '', `${file}: image "${destination}" does not escape the package root`)
+    need(existsSync(join(root, resolved)), `${file}: image file exists (${resolved})`)
+    need(covered(resolved), `${file}: image is covered by "files" — a packed install would lose it (${resolved})`)
+  }
+}
+notes.push(`detail 文档图片核对：${perDocument.join('，')}`)
 
 console.log(notes.map(line => `  ok   ${line}`).join('\n'))
 if (problems.length > 0) {

@@ -11,6 +11,11 @@
 用户体系、TOTP、通行密钥（WebAuthn）、按用户模型与 API Key 信封加密、策略层、审计与 i18n
 全部迁入本仓；**传输层按 DSH 0.2.3 重写**，因为上游依赖的接缝在 0.2.2-rc.2 已被移除：
 
+**有意的功能删减（0.0.3）**：自助注册与邀请码整体下线——`/auth/register`、`/auth/register/success`、
+`performRegister`、`inviteCreate` / `inviteList` / `inviteRevoke`、`webauth/invites` 读写与【邀请码管理】
+卡片全部删除，新账号只能由管理员在【用户管理】创建；旧路径统一 404（不是 302、不是静默放行），
+升级前生成的邀请码记录留在凭据库里不再被读写。
+
 | 上游做法（DSH 0.2.0-rc.2） | 本移植做法（DSH ≥ 0.2.3-alpha.3） |
 |---|---|
 | `ctx.get('webServer').server` 拿到 `node:http` 服务器，`removeAllListeners` 后挂自己的闸门 | 订阅 `webserver/request` waterfall（路由分发前），需要放行时调用 `next()` |
@@ -29,7 +34,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/index.ts` | Host 半边全部业务：用户与凭据记录、会话与 Cookie、限流与锁定、登录 / 注册 / 引导页渲染、`/auth/rpc/*`、归属表、审计、网关接线与凭据校验器 |
+| `src/index.ts` | Host 半边全部业务：用户与凭据记录、会话与 Cookie、限流与锁定、登录页渲染、`/auth/rpc/*`、归属表、审计、网关接线与凭据校验器 |
 | `src/modern-gateway.ts` | 传输适配：`webserver/request` / `webserver/upgrade` 闸门、进程内 Remote 派发与响应投影、mux 透明代理与逐帧裁决、`uiAuth` 对外接口 |
 | `src/modern-policy.ts` | 端点面策略（唯一事实来源）：`authorize` / `result` / `frame`，按角色与归属裁决 |
 | `src/webauthn.ts` | 通行密钥服务端侧：挑战存储、RP 评估、注册与认证完成、签名计数器回退检测、凭据摘要 |
@@ -37,7 +42,7 @@
 | `src/profile-kek.ts` | 口令派生 KEK 与私有配置信封（DEK 包裹） |
 | `src/profile-service.ts` | 配置生命周期：增删改、解锁、分享与授权、余额查询编排 |
 | `src/user-routes.ts` | 每条模型配置一条宿主 provider 路由的登记（R1-ii） |
-| `src/i18n.ts` / `src/i18n-phrases.ts` | 语义键词典 + 约 320 条短语表（服务端渲染页与 RPC 文案的英文兜底） |
+| `src/i18n.ts` / `src/i18n-phrases.ts` | 语义键词典 + 约 285 条短语表（服务端渲染页与 RPC 文案的英文兜底） |
 | `src/client.ts` | 浏览器半边：【用户管理】【分享管理】【按用户的模型】三个 settings.section 面板、DOM 级双语替换 |
 | `src/passkey-browser.ts` | 登录页用的 `@simplewebauthn/browser` IIFE bundle（宿主半区页面拿不到 DSH 模块表） |
 
@@ -53,6 +58,9 @@ node tests/live/webauth-live-check.mjs --port 3231   # 一次性真实 DSH 实�
 ```
 
 `lib/` 由根 `.gitignore` 忽略，安装前必须先构建（本仓不把构建产物纳入版本控制，与上游不同）。
+`assets/` 里的界面截图**已列入 `package.json` 的 `files`**，随包发布，`docs/DETAIL*.md` 用
+`../assets/…` 引用它们（宿主按文档所在目录解析相对路径，见 `dsh-plugin-detail` 的 `detailImage()`）；
+`scripts/check-manifest.mjs` 会核对每张图都存在且被 `files` 覆盖，避免打包后再漏图。
 客户端产物必须保持 DSH 客户端契约：`window.__ModuleLoader__.load({ id: '@jie2gg/dsh-plugin-webauth', factory })`，
 `scripts/bundle-client.mjs` 会在构建末尾自检该形状。
 
@@ -66,7 +74,7 @@ node tests/live/webauth-live-check.mjs --port 3231   # 一次性真实 DSH 实�
 只改了 harness 管线（`effect` 按 cordis 语义先执行 setup 并回收返回的 disposer；响应等待改为
 `settled()` 轮询，因为新管线全链路异步）。
 
-覆盖：PBKDF2 / AES-GCM / TOTP 向量、客户端 bundle 冒烟、宿主插件冒烟、登录 / 注册页渲染、
+覆盖：PBKDF2 / AES-GCM / TOTP 向量、客户端 bundle 冒烟、宿主插件冒烟、登录页渲染与注册面 404、
 安全套件 17 个分类（HTTP / SESSION / INJ / CSRF / AUTHZ / AVAIL / DEPLOY / WS-ISO / CFG / REG /
 TOTP / I18N / PROFILE / RPC / SHARE …）、策略矩阵、profile 加密与信封、user routes、响应桥契约、
 i18n 词典完整性、独立状态目录。
@@ -93,6 +101,13 @@ i18n 词典完整性、独立状态目录。
 版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
 第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
 
+- 0.0.3：移除自助注册与邀请码（`/auth/register*` 与 `invite*` 统一 404，唯一建号入口是管理员
+  `createUser`），并把 `assets/` 纳入打包。验收：`npm test` 22/22（security-suite AUTHZ 15/15、
+  REG 7/7 全部改成 404 / 文案下线断言）；`node scripts/check-manifest.mjs` **86 条断言**通过
+  （含「DETAIL 引用的每张图都存在且被 `files` 覆盖」：`docs/DETAIL.md=5 图，docs/DETAIL.zh.md=5 图`）；
+  `npm pack --dry-run` 共 37 个文件、5 张截图随包发布；`docs/SECURITY-VERIFICATION.md` §2 由
+  `node scripts/docs-matrix.mjs` 按新套件结果重建（154/154、17 个分类）；真实一次性实例端到端见
+  `tests/live/webauth-live-check.mjs`（新增注册面 404 的 5 项断言）。
 - 0.0.2：修掉客户端半边在 0.2.3 上激活失败（`Cannot read properties of undefined (reading 'dicts')`）——
   宿主 locale 服务已改成类实例，`register` / `bind` / `effect` 必须以方法调用使用；并在
   `tests/client-smoke.cjs` 里用类形状替身补了回归锁（旧替身返回 `undefined`，所以这条分支此前没被跑过）。

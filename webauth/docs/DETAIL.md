@@ -9,12 +9,12 @@
 | Where | After enabling |
 |---|---|
 | Opening the panel in a browser | Every page request redirects (302) to the login page, API calls return 401, and the live channel (WebSocket) handshake is refused until someone signs in |
-| Settings → Users | Everyone edits their own nickname, email and password and manages their TOTP and passkeys; admins also add or remove users, reset passwords, issue invite codes and clear someone else's passkeys |
+| Settings → Users | Everyone edits their own nickname, email and password and manages their TOTP and passkeys; admins also add or remove users, reset passwords and clear someone else's passkeys |
 | Settings → Models | Ordinary users manage provider / model / API key rows that belong **only to them**; admins can share their own models with named users |
 | Other settings pages | Ordinary users are mostly read-only: they see the inventory but cannot write deployment-level settings, install or toggle plugins, or create agent presets |
 | Sessions and workspaces | Ownership is recorded on creation; listings show only your own, addressing someone else's object returns 403, admins are unrestricted |
 
-Copy is bilingual (中文 / English) and follows the panel language immediately; the server-rendered login and register pages follow the browser language.
+Copy is bilingual (中文 / English) and follows the panel language immediately; the server-rendered login page follows the browser language.
 
 ## First sign-in
 
@@ -35,7 +35,11 @@ Change that password right away under Settings → Users; the bootstrap file del
 
 - **TOTP**: RFC 6238, bound by scanning the QR code with Google / Microsoft Authenticator or by typing the key. Removing the token afterwards requires a current code.
 - **Passkeys (WebAuthn)**: a fingerprint, face or device PIN instead of a password; an account can hold several. One-tap sign-in without a username is supported, and a phone can bind by scanning the QR code the browser shows. The private key never leaves the device — the server stores public keys only.
-- Registration needs **email + username + password + a valid invite code**. Admins issue codes with 1–100 uses and can revoke them; with no usable code, registration is effectively closed.
+- **New accounts come from an administrator**: Settings → Users → "Create user" takes a username and
+  an initial password, with an optional nickname and email. Since 0.0.3 **self-service registration and
+  invite codes are gone** — `/auth/register`, `/auth/register/success` and the three invite endpoints all
+  answer 404. Invite codes issued before the upgrade stay in the credential record `webauth/invites`
+  unread; delete that record by hand if you want it gone.
 - While two-factor is on and only one passkey remains, that passkey cannot be deleted (it would lock the account). A lost device is rescued by an admin clearing that user's passkeys.
 
 ## Hard address requirements for passkeys
@@ -92,19 +96,20 @@ Session tokens are stored only as SHA-256 hashes, and unexpired sessions survive
 
 ## Interface preview
 
-| Login page with the passkey entry | Register page |
+| Login page with the passkey entry | User management (with "Create user") |
 |---|---|
-| ![Login](../assets/screenshot-login.png) | ![Register](../assets/screenshot-register.png) |
+| ![Login](../assets/screenshot-login.png) | ![Users](../assets/screenshot-users.png) |
 
-| User management | Passkey card |
+| Passkey card | Per-user models |
 |---|---|
-| ![Users](../assets/screenshot-users.png) | ![Passkey](../assets/screenshot-passkey.png) |
+| ![Passkey](../assets/screenshot-passkey.png) | ![Models](../assets/screenshot-models.png) |
 
-| Per-user models | Share management (admin) |
-|---|---|
-| ![Models](../assets/screenshot-models.png) | ![Shares](../assets/screenshot-shares.png) |
+| Share management (admin) |
+|---|
+| ![Shares](../assets/screenshot-shares.png) |
 
-> The screenshots come from a throwaway demo instance of the upstream project and contain no real account data. Passkey surfaces only render fully on `localhost` or on a domain over HTTPS.
+> The screenshots come from a throwaway demo instance of the upstream project (the register and guide pages were
+> photographed before 0.0.3 removed them) and contain no real account data. Passkey surfaces only render fully on `localhost` or on a domain over HTTPS.
 
 ## Provenance
 

@@ -17,10 +17,10 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['卸载', 'Uninstall'], ['更新', 'Update'], ['升级', 'Upgrade'], ['重载', 'Reload'], ['禁用', 'Disable'],
   ['撤销', 'Revoke'], ['拒绝', 'Reject'], ['是', 'Yes'], ['否', 'No'], ['管理', 'Admin'],
   ['管理员', 'Administrator'], ['用户', 'User'], ['普通用户', 'User'], ['类型', 'Type'], ['角色', 'Role'],
-  ['操作', 'Actions'], ['创建者', 'Created by'], ['剩余', 'Remaining'],
+  ['操作', 'Actions'],
   ['加载中…', 'Loading…'], ['验证中…', 'Verifying…'],
   ['未命名', 'Untitled'], ['未命名配置', 'Untitled profile'], ['暂无用量', 'No usage yet'],
-  ['暂无邀请码', 'No invite codes yet'], ['未使用', 'Unused'], ['已备份', 'Backed up'],
+   ['未使用', 'Unused'], ['已备份', 'Backed up'],
   ['可同步', 'Synced'], ['仅此设备', 'This device only'],
 
   // ===== 登录页 =====
@@ -30,7 +30,7 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['登 录', 'Sign in'], ['或', 'or'],
   ['🔑 使用通行密钥登录', '🔑 Sign in with a passkey'],
   ['也可使用已绑定的通行密钥（指纹 / 面容 / 设备 PIN，或手机扫码）', 'Or use a bound passkey (fingerprint / face / device PIN, or scan with your phone)'],
-  ['访问受保护 · ', 'Protected access · '], ['注册账号', 'Create account'],
+  ['访问受保护', 'Protected access'],
   ['显示/隐藏密码', 'Show or hide password'],
   ['该账号已启用两步验证，请输入验证器中的 6 位动态码后再次登录', 'This account uses two-step verification — enter the 6-digit code from your authenticator and sign in again'],
   ['该账号已开启两步验证，请使用通行密钥完成第二步验证…', 'This account uses two-step verification — complete the second step with your passkey…'],
@@ -39,30 +39,17 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['当前浏览器不支持通行密钥', 'This browser does not support passkeys'],
 
   // ===== 注册页 =====
-  ['注册新账号（需要有效邀请码）', 'Create an account (a valid invite code is required)'],
-  ['邮箱', 'Email'], ['邀请码', 'Invite code'], ['确认密码', 'Confirm password'],
-  ['注 册', 'Create account'], ['已有账号？返回登录', 'Already registered? Sign in'],
-  ['密码不满足强度要求（至少 8 位且含两种字符类型）', 'The password does not meet the requirement (8+ characters, two classes)'],
-  ['两次输入的密码不一致', 'The two passwords do not match'],
-  ['至少 8 位且含两种字符类型（大小写字母/数字/符号）', 'At least 8 characters with two classes (upper, lower, digit, symbol)'],
-  ['密码强度：', 'Password strength: '], ['注册失败 (', 'Registration failed ('],
-  ['新用户注册必须输入有效邀请码；每个码可按设置的可注册次数使用。', 'Registration requires a valid invite code; each code can be used as many times as configured.'],
+  ['邮箱', 'Email'],
+  ['密码强度：', 'Password strength: '],
 
   // ===== 注册成功引导页 =====
-  ['注册成功，欢迎 ', 'Welcome, '], ['建议现在为账号添加', 'Consider adding a'],
-  ['第二个登录因子', 'second sign-in factor'],
-  ['，二选一（也可以两个都加）：', ' now — pick one, or add both:'],
   ['TOTP 动态码', 'TOTP code'], ['通行密钥', 'Passkey'],
-  ['：用 Google Authenticator / Microsoft Authenticator 等验证器 App 扫码，用下方按钮开始；', ': scan the code with an authenticator app such as Google Authenticator or Microsoft Authenticator, then use the button below.'],
-  ['：用指纹 / 面容 / 设备 PIN 直接登录。登录后到【设置】→【用户管理】→「通行密钥（Passkey）」添加本机密钥，或用手机扫码添加。', ': sign in with fingerprint, face or device PIN. After signing in, add one under Settings → User management → Passkey, or scan with your phone.'],
-  ['立即添加 TOTP 令牌', 'Add a TOTP token now'], ['稍后再说，进入首页', 'Skip for now'],
   ['启用两步验证', 'Enable two-step verification'],
-  ['绑定任一因子后，可在【用户管理】→「两步验证」开关启用两步验证；也可以跳过此步稍后再设置。', 'Once a factor is bound you can switch two-step verification on under User management; you can also skip this and set it up later.'],
   ['密钥（无法扫码时手动输入）', 'Secret (type manually if you cannot scan)'],
   ['验证器中的 6 位动态码', '6-digit code from the authenticator'],
   ['输入验证器中的 6 位动态码以启用', 'Enter the 6-digit code from your authenticator to enable'],
   ['请输入 6 位动态验证码', 'Enter the 6-digit code'], ['验证码不正确', 'Incorrect code'],
-  ['TOTP 已启用', 'TOTP enabled'], ['生成失败 (', 'Generation failed ('], ['验证失败 (', 'Verification failed ('],
+  ['TOTP 已启用', 'TOTP enabled'],
 
   // ===== 用户管理：账号与改密 =====
   ['用户管理', 'User management'], ['我的账号', 'My account'], ['当前登录：', 'Signed in as: '],
@@ -138,7 +125,7 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
 
   // ===== 用户管理：用户表格与邀请码 =====
   ['昵称', 'Display name'],
-  ['已用 / 可注册', 'Used / allowed'], ['创建用户', 'Create user'],
+   ['创建用户', 'Create user'],
   ['初始密码（至少 8 位，含两种字符类型）', 'Initial password (8+ characters, two classes)'],
   ['初始密码至少 8 位且含两种及以上字符类型', 'The initial password needs 8+ characters and at least two classes'],
   ['密码仅本次设置，之后无法查看', 'Set once, and not viewable later'],
@@ -150,11 +137,6 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['将「', 'Change "'], ['」的角色改为「', '" to "'], ['不能删除当前登录的账号', 'You cannot delete the account you are signed in with'],
   ['不能删除最后一个管理员', 'The last administrator cannot be deleted'], ['不能降级最后一个管理员', 'The last administrator cannot be demoted'],
   ['说明：管理员可以新增、删除用户并重置密码，也可以在设备丢失时清除某个用户的通行密钥（用于账号救援），但无法查看任何人的当前密码。不能删除或降级最后一个管理员。', 'Note: an administrator can add users, delete them, reset passwords and clear a user passkeys when a device is lost (account rescue), but cannot see anyone current password. The last administrator cannot be deleted or demoted.'],
-  ['邀请码管理（管理员）', 'Invite codes'], ['生成邀请码', 'Generate invite codes'],
-  ['生成数量（1-50）', 'How many (1-50)'], ['每个码可注册次数（1-100）', 'Uses per code (1-100)'],
-  ['生成数量需为 1-50', 'The count must be between 1 and 50'], ['每个邀请码可用次数需为 1-100', 'Uses per code must be between 1 and 100'],
-  ['邀请码已生成', 'Invite codes generated'], ['邀请码已撤销', 'Invite code revoked'],
-  ['撤销邀请码「', 'Revoke the invite code "'], ['」？已注册用户不受影响。', '"? Users who already registered are unaffected.'],
 
   // ===== 永久忽略提醒 =====
   ['永久忽略登录提醒', 'Ignore the sign-in reminder permanently'],
@@ -168,9 +150,8 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['未知方法', 'Unknown method'], ['需要管理员权限', 'Administrator permission required'],
   ['请求体格式错误', 'Malformed request body'],
   ['用户名或密码错误', 'Wrong username or password'],
-  ['请输入用户名和密码', 'Enter a username and password'], ['请输入邀请码', 'Enter an invite code'],
-  ['邀请码无效或已用完', 'The invite code is invalid or exhausted'],
-  ['邀请码不存在', 'Invite code not found'], ['用户不存在', 'User not found'],
+  ['请输入用户名和密码', 'Enter a username and password'],
+   ['用户不存在', 'User not found'],
   ['用户名已存在', 'That username already exists'], ['账号不存在', 'Account not found'],
   ['账号数据写入失败，请重试', 'Could not save the account, please retry'],
   ['目标用户不存在', 'The target user does not exist'],

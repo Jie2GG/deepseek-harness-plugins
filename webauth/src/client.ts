@@ -94,14 +94,6 @@
 			busy: boolean
 			error: string
 		}
-		/** 邀请码表格的一行（`inviteList`）。 */
-		interface InviteRecord {
-			code: string
-			used: number
-			total: number
-			remaining: number
-			createdBy: string
-		}
 		/** 两步验证开关状态（`totpStatus`；初始态不下发 `twoFactor`）。 */
 		interface TotpState {
 			enabled: boolean
@@ -114,7 +106,6 @@
 			error?: string
 			me?: MeInfo
 			users?: AuthUser[]
-			invites?: InviteRecord[]
 			totp?: TotpState
 			secret?: string
 			otpauth?: string
@@ -127,10 +118,6 @@
 		/** `listUsers` 应答。 */
 		interface UsersResult {
 			users?: AuthUser[]
-		}
-		/** `inviteList` 应答。 */
-		interface InvitesResult {
-			invites?: InviteRecord[]
 		}
 		/** `totpStatus` 应答（该方法的 `totp` 必定下发）。 */
 		interface TotpStatusResult {
@@ -265,7 +252,7 @@
 		/**
 		 * 调用 
 * 调用 `/auth/rpc/<method>`。应答是各方法自带的 JSON 信封，形状在调用点标注
-		 * （MeResult / UsersResult / InvitesResult / TotpStatusResult / TotpGenerateResult）；
+		 * （MeResult / UsersResult / TotpStatusResult / TotpGenerateResult）；
 		 * 信封本身是 `RpcResult`，这里按 `any` 传递以保留调用点标注。
 		 * 401 时先跳转登录页，再抛 code === 'session-expired' 的错误。
 		 */
@@ -329,10 +316,6 @@
 			var cDisplayS = _s(''), cDisplay = cDisplayS[0], setCDisplay = cDisplayS[1]
 			var cEmailS = _s(''), cEmail = cEmailS[0], setCEmail = cEmailS[1]
 			var usersVersionS = _s(0), usersVersion = usersVersionS[0], setUsersVersion = usersVersionS[1]
-			var invitesS = _s([]), invites = invitesS[0], setInvites = invitesS[1]
-			var iAmountS = _s('1'), iAmount = iAmountS[0], setIAmount = iAmountS[1]
-			var iUsesS = _s('1'), iUses = iUsesS[0], setIUses = iUsesS[1]
-			var invitesVersionS = _s(0), invitesVersion = invitesVersionS[0], setInvitesVersion = invitesVersionS[1]
 			var totpS = _s({ enabled: false, ignore: false }), totp = totpS[0], setTotp = totpS[1]
 			var tSecretS = _s(''), tSecret = tSecretS[0], setTSecret = tSecretS[1]
 			var tOtpAuthS = _s(''), tOtpAuth = tOtpAuthS[0], setTOtpAuth = tOtpAuthS[1]
@@ -378,32 +361,6 @@
 			}, [isAdmin, usersVersion])
 
 			function refreshUsers() { setUsersVersion(function (v: number) { return v + 1 }) }
-
-			_e(function () {
-				if (!isAdmin) return
-				var cancelled = false
-				rpc('inviteList', {}).then(function (j: InvitesResult) {
-					if (!cancelled) setInvites(j.invites || [])
-				}).catch(function (e: CodedError) {
-					if (e.code !== 'session-expired' && !cancelled) setErr(e.message)
-				})
-				return function () { cancelled = true }
-			}, [isAdmin, invitesVersion])
-
-			function refreshInvites() { setInvitesVersion(function (v: number) { return v + 1 }) }
-
-			function createInvites() {
-				var amount = parseInt(iAmount, 10)
-				var uses = parseInt(iUses, 10)
-				if (!(amount >= 1 && amount <= 50)) { setErr('生成数量需为 1-50'); return }
-				if (!(uses >= 1 && uses <= 100)) { setErr('每个邀请码可用次数需为 1-100'); return }
-				run(function () { return rpc('inviteCreate', { amount: amount, uses: uses }).then(refreshInvites) }, '邀请码已生成')
-			}
-
-			function revokeInvite(code: string) {
-				if (!window.confirm('撤销邀请码「' + code + '」？已注册用户不受影响。')) return
-				run(function () { return rpc('inviteRevoke', { code: code }).then(refreshInvites) }, '邀请码已撤销')
-			}
 
 			_e(function () {
 				var cancelled = false
@@ -925,52 +882,6 @@
 				))
 			}
 
-			if (isAdmin) {
-				cards.push(React.createElement('div', { className: 'card', key: 'invites' },
-					React.createElement('h2', null, '邀请码管理（管理员）'),
-					React.createElement('div', { className: 'muted', style: { marginBottom: 6 } },
-						'新用户注册必须输入有效邀请码；每个码可按设置的可注册次数使用。'),
-					React.createElement('div', { className: 'row' },
-						React.createElement('div', { className: 'grow' },
-							React.createElement('label', null, '生成数量（1-50）'),
-							React.createElement('input', { value: iAmount, onChange: function (e: ChangeEventLike) { setIAmount(e.target.value) }, placeholder: '1' }),
-						),
-						React.createElement('div', { className: 'grow' },
-							React.createElement('label', null, '每个码可注册次数（1-100）'),
-							React.createElement('input', { value: iUses, onChange: function (e: ChangeEventLike) { setIUses(e.target.value) }, placeholder: '1' }),
-						),
-						React.createElement('div', { className: 'grow', style: { alignSelf: 'flex-end' } },
-							React.createElement('button', { onClick: createInvites, disabled: busy }, '生成邀请码'),
-						),
-					),
-					React.createElement('table', null,
-						React.createElement('thead', null,
-							React.createElement('tr', null,
-								React.createElement('th', null, '邀请码'),
-								React.createElement('th', null, '已用 / 可注册'),
-								React.createElement('th', null, '剩余'),
-								React.createElement('th', null, '创建者'),
-								React.createElement('th', null, '操作'),
-							)),
-						React.createElement('tbody', null,
-							invites.length === 0
-								? React.createElement('tr', null, React.createElement('td', { colSpan: 5, className: 'muted' }, '暂无邀请码'))
-								: invites.map(function (v: InviteRecord) {
-									return React.createElement('tr', { key: v.code },
-										React.createElement('td', null, React.createElement('code', null, v.code)),
-										React.createElement('td', null, v.used + ' / ' + v.total),
-										React.createElement('td', null, React.createElement('span', { className: 'badge ' + (v.remaining > 0 ? 'user' : 'admin') }, v.remaining)),
-										React.createElement('td', null, v.createdBy),
-										React.createElement('td', null,
-											React.createElement('div', { className: 'actions' },
-												React.createElement('button', { className: 'danger', onClick: function () { revokeInvite(v.code) }, disabled: busy }, '撤销'),
-											)),
-									)
-								}),
-						),
-					),
-				))
-			}
 			cards.push(React.createElement('div', { className: 'msg', key: 'msg' }, msg))
 			cards.push(React.createElement('div', { className: 'err', key: 'err' }, err))
 
@@ -1528,18 +1439,23 @@
 		exports.apply = function apply(ctx: PluginContext) {
 			// 与 DSH 的 locale 服务联动：注册我们的词典并用它的 t（含 en 回退链与 {name} 插值）。
 			// 宿主没有该服务时保持内置词典，插件照常工作。
-			const localeService = ctx.get('locale') as LocaleService | undefined
-			localeRef = localeService
+			const service = ctx.get('locale') as LocaleService | undefined
+			localeRef = service
 			// ⚠ 必须以方法调用形式使用：宿主 locale 服务是类实例，词典表在 `this.dicts` 上，
 			// 摘出来裸调会丢 receiver（0.2.3-alpha.3 实测抛 reading 'dicts'，整个插件 activation 失败）。
 			// `ctx.effect` 同理按方法调用，少一个 receiver 就少一次可回收的生命周期。
-			if (localeService !== undefined && typeof localeService.register === 'function'
-				&& typeof localeService.bind === 'function' && typeof ctx.effect === 'function') {
+			if (service !== undefined && typeof service.register === 'function'
+				&& typeof service.bind === 'function' && typeof ctx.effect === 'function') {
 				// 接入失败不能拖垮整个客户端插件：热重载后未先 dispose 就再次 apply 时，宿主的
 				// `register` 会以「同命名空间同语言已占用」抛错；这时退回内置词典，面板其余功能照常。
 				try {
-					ctx.effect(function () { return localeService.register('webauth', dictionaries()) })
-					t = localeService.bind('webauth')
+					// 词典注册挂在 effect 上（随插件卸载一起回收）。effect 的回调是新作用域，
+					// 属性收窄不会带入，所以这里重新确认 `register` 存在；两处都必须是方法调用。
+					ctx.effect(function () {
+						if (typeof service.register !== 'function') return function () { }
+						return service.register('webauth', dictionaries())
+					})
+					t = service.bind('webauth')
 				} catch (error) {
 					console.warn('[webauth] 宿主 locale 接入失败，已回退内置词典: '
 						+ String(error instanceof Error ? error.message : error))
