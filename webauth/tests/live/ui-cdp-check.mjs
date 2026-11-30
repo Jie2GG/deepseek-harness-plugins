@@ -386,11 +386,23 @@ const chevron = await desktop.evaluate(`(() => {
   if (!b) return null
   const label = b.getAttribute('aria-label') || b.getAttribute('title') || ''
   const expanded = b.getAttribute('aria-expanded')
+  const svg = b.querySelector('svg')
+  const box = svg ? svg.getBoundingClientRect() : null
   b.click()
-  return { label, expanded }
+  return {
+    label, expanded,
+    hasSvg: !!svg,
+    glyph: (b.textContent || '').trim(),
+    svgSize: box ? [Math.round(box.width), Math.round(box.height)] : null,
+    stroke: svg ? getComputedStyle(svg).stroke : '',
+  }
 })()`)
 check('我的账号：折叠开关是带无障碍名的箭头按钮（默认未展开）',
   chevron !== null && /展开/.test(chevron.label) && chevron.expanded === 'false', JSON.stringify(chevron))
+check('我的账号：箭头是内联 SVG 图标而不是字符（16~20px 之间，跟 currentColor）',
+  chevron !== null && chevron.hasSvg === true && chevron.glyph === ''
+  && Array.isArray(chevron.svgSize) && chevron.svgSize[0] >= 14 && chevron.svgSize[1] <= 20,
+  JSON.stringify(chevron))
 const badges = await desktop.evaluate(`(() => {
   const root = document.querySelector('.dshua')
   const nodes = [...root.querySelectorAll('.badge')].map(b => ({ cls: b.className, text: (b.textContent || '').trim() }))

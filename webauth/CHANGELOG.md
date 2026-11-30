@@ -3,6 +3,33 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.9 — 修改密码的折叠箭头换成内联 SVG 图标
+
+用户反馈：右侧那颗箭头不美观。原先用的是字符 `⌄`（U+2304）——它的基线、粗细和大小都随字体变化，
+在不同机器上会忽高忽低、压不细，这正是"不美观"的来源。现在换成 **16px 的内联 SVG chevron**
+（`viewBox 0 0 16 16`，`path M3.5 6 8 10.5 12.5 6`，`stroke: currentColor`、`stroke-width 1.6`、
+圆角线帽与连接），按钮尺寸仍是 30×30，hover 时边框与图标一起提亮；展开时整个图标旋转 180°
+（`aria-expanded="true" svg{transform:rotate(180deg)}`，.18s 过渡）。
+
+**为什么用内联 SVG 而不是图片文件**：宿主自己的界面图标就是内联 SVG，跟着主题 token 换色
+（我们这条箭头用 `currentColor`，深色模式下自动变浅），任意 DPR 都清晰，也不给包里再加一个
+需要 `files` 白名单与 `check-manifest` 校验的位图资源 —— 与"不引入不必要依赖 / 不增加装饰元素"
+两条约束一致。
+
+**无障碍未削弱**：按钮仍是 `type="button"`，保留 `aria-expanded`、`aria-label` 与 `title`
+（文案走词典 `security.expand` / `security.collapse`），图标本身 `aria-hidden="true"`，
+读屏念到的是"展开 / 收起"而不是一堆路径。
+
+**验收**：`tests/live/ui-cdp-check.mjs` 新增一条断言，直接查渲染结果而不是查代码——
+按钮内必须有 `svg`、文本节点必须为空（说明不再是字符）、实测尺寸落在 14~20px 之间。
+浏览器断言 31 → **32 项全部通过**（`artifacts/0.0.9/ui-check-result.json`，含
+`ui-desktop-account.png` 与展开态 `ui-desktop-password.png`）。
+顺带在真机上确认了展开交互仍正常：点箭头 → 出现当前 / 新 / 确认三个口令框 → 再点收起。
+
+**其它**：业务逻辑与接口零改动；`assets/` 三张文档图不包含该按钮（通行密钥那张只裁对应分区），
+故无需重拍。`tsc` 两套零错误、`npm test` 22/22、`check-manifest` 78 条断言通过、
+`npm pack --dry-run` 版本 0.0.9、36 文件。
+
 ## 0.0.8 — 字号对齐宿主设置页（不再自定一档，标题 18 / 分组 13 / 正文 13）
 
 **为什么改**：用户反馈"UI 字体还是有点大"。参照物不是我拍脑袋定的数，而是宿主自己渲染

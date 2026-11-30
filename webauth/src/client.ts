@@ -225,9 +225,12 @@
 			// 危险操作用实心危险色 + on-primary 前景（宿主 token 契约里可读性回归的守卫就钉在这一条上）
 			'.dshua button.danger{background:var(--dsw-alias-state-error-primary);border:1px solid var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-primary-foreground)}',
 			'.dshua button.danger:hover{background:var(--dsw-alias-state-error-primary);opacity:.88}',
-			'.dshua button.chevron{width:30px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:14px;line-height:1;border-radius:8px}',
-			'.dshua button.chevron .caret{transition:transform .18s ease;display:inline-block}',
-			'.dshua button.chevron[aria-expanded="true"] .caret{transform:rotate(180deg)}',
+			'.dshua button.chevron{width:30px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none;background:transparent;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);border-radius:8px}',
+			'.dshua button.chevron:hover{border-color:var(--dsw-alias-button-ghost-active-border);color:var(--dsw-alias-label-primary)}',
+			// 折叠指示改成一个 16px 的内联 SVG 箭头（原来是字符 ⌄：字体不同就偏高偏低、也压不细）。
+			// 内联 SVG 而不是位图：跟随 currentColor 换色、任意 DPR 都清晰、不必往包里再塞图片文件。
+			'.dshua button.chevron svg{width:16px;height:16px;display:block;transition:transform .18s ease}',
+			'.dshua button.chevron[aria-expanded="true"] svg{transform:rotate(180deg)}',
 			'.dshua button.link{height:auto;padding:0;border:0;background:transparent;color:var(--dsw-alias-brand-primary);font-weight:500;font-size:13px;white-space:normal;text-align:left}',
 			'.dshua button.link:hover{background:transparent;text-decoration:underline}',
 			// —— 状态反馈 ——
@@ -950,7 +953,10 @@
 							'aria-expanded': pwOpen ? 'true' : 'false',
 							title: pwOpen ? t('security.collapse') : t('security.expand'),
 							'aria-label': pwOpen ? t('security.collapse') : t('security.expand'),
-						}, React.createElement('span', { className: 'caret' }, '⌄'))),
+						}, React.createElement('svg', {
+							viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': 'true',
+							fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+						}, React.createElement('path', { d: 'M3.5 6 8 10.5 12.5 6' })))),
 					passwordBody,
 				))
 

@@ -103,7 +103,9 @@ i18n 词典完整性、独立状态目录。
 版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
 第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
 
-- 0.0.8：字号对齐宿主自己的设置页（参照源码 `ui-settings-general/GeneralSection.module.css`：
+- 0.0.9：修改密码右侧的折叠指示从字符 `⌄` 换成 16px 内联 SVG 箭头（字符会随字体忽大忽小、
+  描边压不细；SVG 跟随 `currentColor`、任意 DPR 都清晰，且不必往包里加图片文件），
+  展开时旋转 180°，按钮仍是 30×30 且保留 `aria-expanded` / `aria-label` / `title`。（参照源码 `ui-settings-general/GeneralSection.module.css`：
   分区标题 18px/500、分组标题 13px/500、正文 14px）。页面标题 20/700→18/500、模块标题 17/650→13/500、
   输入框与按钮文字 14→13px（高度仍 40/36px）、Tab 14→13px 且条高 38→34px、卡片内边距 20→16/18px。
   另外给 `.dshua` 补了 13px 基准字号：原先容器自己不设字号，没被显式命中的文本会去继承浏览器
