@@ -85,6 +85,13 @@ export DSH_AUTH_MAX_FAILS=10 DSH_AUTH_LOCK_MS=60000 DSH_AUTH_TRUST_PROXY=1
 - `GET|POST /auth/register`、`GET /auth/register/success` 一律 **404**（不再是 302 / 405），
   `POST /auth/rpc/inviteCreate|inviteList|inviteRevoke` 返回 **404 未知方法** —— 还在自动注册账号的
   脚本或书签要改成由管理员建号（`/auth/rpc/createUser`）；
+- **0.0.4 → 0.0.5 的特别注意**：引导管理员的用户名从 `admin` 改为 `root`，用户记录里的**邮箱字段已删除**
+  （纯展示资料，从未参与登录、鉴权、归属或通行密钥判定）。首次启动会**一次性改名**：
+  `webauth/admin` → `webauth/root`，并同步 `profile-uids` 的「用户名 → uid」映射（**uid 保持不变**，
+  所以私有模型配置的密文与 AAD 无需重算、不会失联）、归属表属主名字与落盘会话的用户名。
+  改名不可逆：回滚到 0.0.4 时这个账号的名字就是 `root`；升级前请按 §4 备份凭据库。
+  已有 `root` 与 `admin` 并存时不做迁移，只打一行警告。日志形如 `step=rename-user:admin->root`。
+
 - **0.0.3 → 0.0.4 的特别注意**：模型分享已下线，且升级后的首次启动会**自动删除**历史分享记录
   （`profile-master`、`profile-shared-*`、`profile-grants-*`、`profile-received-*`、`profile-usage-*`）。
   这一步**不可逆**：回滚到 0.0.3 及更早版本时，分享需要重新创建、重新授予。仍把默认指向已删除分享的账号

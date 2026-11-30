@@ -128,7 +128,7 @@
 npm ci && npm test
 
 # 2) 真实 DSH 0.2.0 实例上的端到端验收（38 项：登录门/载体桥接/Remote 授权/用户隔离/R2 阻断）
-node test/live-020-check.mjs          # 需要已启动的隔离实例与 admin 口令
+node test/live-020-check.mjs          # 需要已启动的隔离实例与引导账号（root）口令
 
 # 3) 商城契约门禁（依赖声明、权限信号、打包内容）
 npm run store:check

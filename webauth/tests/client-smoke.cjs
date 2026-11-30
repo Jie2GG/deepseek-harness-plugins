@@ -152,7 +152,7 @@ check('2FA toggle is a switch (not checkbox)', /className: ['"]switch['"]/.test(
   {
     const hostText = { nodeValue: '加载中' }
     const ownText = { nodeValue: '用户名' }
-    const attrs = new Map([['placeholder', '邮箱'], ['aria-label', '用户名']])
+    const attrs = new Map([['placeholder', '昵称（显示名）'], ['aria-label', '用户名']])
     const ownField = {
       hasAttribute: (name) => attrs.has(name),
       getAttribute: (name) => attrs.get(name) ?? null,
@@ -189,18 +189,18 @@ check('2FA toggle is a switch (not checkbox)', /className: ['"]switch['"]/.test(
 
     // Simulate React mutating existing nodes after the observer's first pass.
     hostText.nodeValue = '工作区内修改'
-    ownText.nodeValue = '邮箱'
+    ownText.nodeValue = '昵称'
     attrs.set('placeholder', '用户名')
-    attrs.set('aria-label', '邮箱')
+    attrs.set('aria-label', '昵称')
     observers[0]()
     check('host dialog update survives observer', hostText.nodeValue === '工作区内修改')
-    check('plugin text update survives observer in zh', ownText.nodeValue === '邮箱')
-    check('plugin attribute updates survive observer in zh', attrs.get('placeholder') === '用户名' && attrs.get('aria-label') === '邮箱')
+    check('plugin text update survives observer in zh', ownText.nodeValue === '昵称')
+    check('plugin attribute updates survive observer in zh', attrs.get('placeholder') === '用户名' && attrs.get('aria-label') === '昵称')
 
     global.document.documentElement.lang = 'en'
     onLocaleChange()
-    check('updated plugin text translates to en', ownText.nodeValue === 'Email')
-    check('updated attributes translate to en', attrs.get('placeholder') === 'Username' && attrs.get('aria-label') === 'Email')
+    check('updated plugin text translates to en', ownText.nodeValue === 'Display name')
+    check('updated attributes translate to en', attrs.get('placeholder') === 'Username' && attrs.get('aria-label') === 'Display name')
     check('host dialog is still untouched in en', hostText.nodeValue === '工作区内修改')
 
     ownText.nodeValue = '解锁'

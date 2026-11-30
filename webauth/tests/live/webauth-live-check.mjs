@@ -132,7 +132,7 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 1000))
       try {
         // 「已就绪」必须同时满足：登录页 200 **且**引导文件已写出。
-        // 路由注册与初始化（建 admin、装载用户表）是并行的：只看登录页会在
+        // 路由注册与初始化（建 root、装载用户表）是并行的：只看登录页会在
         // `state.ready` 仍为 false 时通过，于是未登录的页面请求会先拿到 503「初始化中」。
         const probe = await request('/auth/login')
         if (probe.status === 200 && fs.existsSync(path.join(WORK, 'webauth-bootstrap.txt'))) { up = true; break }
@@ -171,9 +171,10 @@ async function main() {
       else await new Promise(resolve => setTimeout(resolve, 500))
     }
     const password = /密码:\s+(\S+)/.exec(bootstrap)?.[1]
-    check('引导文件写出 admin 随机密码', password !== undefined, bootstrap.slice(0, 200))
+    check('引导文件写出 root 随机密码（0.0.5 起引导账号名为 root）', password !== undefined, bootstrap.slice(0, 200))
+    check('引导文件里的账号名是 root', /用户名:\s*root/.test(bootstrap), bootstrap.slice(0, 120))
     if (password === undefined) return
-    const signed = await request('/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password }) })
+    const signed = await request('/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'root', password }) })
     check('管理员登录成功并签发会话 Cookie', signed.status === 200 && signed.cookie !== undefined, `status=${String(signed.status)} body=${signed.text.slice(0, 160)}`)
     if (signed.cookie === undefined) return
     const cookie = signed.cookie

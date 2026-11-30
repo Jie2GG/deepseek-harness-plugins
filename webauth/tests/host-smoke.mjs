@@ -169,8 +169,8 @@ const bootstrapFile = fsFiles.get('webauth-bootstrap.txt')
 check('bootstrap file written', bootstrapFile !== undefined)
 const pwMatch = bootstrapFile ? /密码:\s+(\S+)/.exec(bootstrapFile) : null
 const adminPassword = pwMatch ? pwMatch[1] : null
-check('admin password captured', adminPassword !== null, 'bootstrap=' + bootstrapFile)
-console.log('  bootstrap admin password: ' + adminPassword)
+check('root password captured', adminPassword !== null, 'bootstrap=' + bootstrapFile)
+console.log('  bootstrap root password: ' + adminPassword)
 
 // ---- 1) GET / without cookie -> 302 to /auth/login ----
 {
@@ -195,13 +195,13 @@ console.log('  bootstrap admin password: ' + adminPassword)
 }
 // ---- 5) wrong password -> 401 ----
 {
-  const res = await post('/auth/login', undefined, JSON.stringify({ username: 'admin', password: 'nope-nope' }))
+  const res = await post('/auth/login', undefined, JSON.stringify({ username: 'root', password: 'nope-nope' }))
   check('wrong pw 401', res.status === 401, 'status=' + res.status + ' body=' + res.body)
 }
 // ---- 6) correct password -> 200 + cookie ----
 let adminCookie
 {
-  const res = await post('/auth/login', undefined, JSON.stringify({ username: 'admin', password: adminPassword }))
+  const res = await post('/auth/login', undefined, JSON.stringify({ username: 'root', password: adminPassword }))
   adminCookie = cookieOf(res)
   check('login 200', res.status === 200 && parseJson(res).ok === true, 'status=' + res.status + ' body=' + res.body)
   check('cookie issued', adminCookie !== undefined, 'set-cookie=' + res.headers['set-cookie'])
@@ -216,7 +216,7 @@ let adminCookie
 {
   const res = await post('/auth/rpc/me', adminCookie, '{}')
   const j = parseJson(res)
-  check('rpc me', j.ok === true && j.me.username === 'admin' && j.me.role === 'admin', JSON.stringify(j))
+  check('rpc me', j.ok === true && j.me.username === 'root' && j.me.role === 'admin', JSON.stringify(j))
 }
 // ---- 9) RPC createUser + listUsers + setRole + resetPassword + deleteUser ----
 {
@@ -264,7 +264,7 @@ let bobCookie
   check('GET / after logout -> 302', res2.status === 302)
 }
 // ---- 11) persistence: user store written to mock records ----
-check('admin record persisted in store', records.has('webauth/admin'))
+check('root record persisted in store', records.has('webauth/root'))
 
 // ---- 12) disposer restores the original listener ----
 if (disposers.length > 0) {
@@ -332,7 +332,8 @@ if (disposers.length > 0) {
   let bootstrapFile2 = null
   const fsMock2 = {
     async resolve(p) { return { path: p } },
-    async writeText(t, c) { bootstrapFile2 = c },
+    // 只盯引导文件：改名迁移会往 webauth-init.log 写 trace，混在一起会让「未生成引导文件」这条断言假失败
+    async writeText(t, c) { if (String(t && t.path).includes('webauth-bootstrap.txt')) bootstrapFile2 = c },
   }
   ctx2.get = (n) => {
     if (n === 'credentials') return credsAvailable ? creds2 : undefined
@@ -350,15 +351,15 @@ if (disposers.length > 0) {
   clearTimeout(unlock)
 
   check('race: no bootstrap file minted (store had admin)', bootstrapFile2 === null, 'bootstrap=' + bootstrapFile2)
-  check('race: admin record not replaced', JSON.parse(records2.get('webauth/admin').payload).displayName === '预设管理员')
+  check('race: legacy admin 记录未被引导覆盖，而是被改名迁移到 root', JSON.parse(records2.get('webauth/root').payload).displayName === '预设管理员', Object.keys(records2).join(','))
 
   const resLogin = await new Promise(async (resolve) => {
     const r = makeRes()
-    server2.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: 'new-admin-pw-9999' })), r)
+    server2.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: 'new-admin-pw-9999' })), r)
     await settled(r)
     setTimeout(() => resolve(r), 300)
   })
-  check('race: login with pre-seeded admin password', resLogin.status === 200, 'status=' + resLogin.status + ' body=' + resLogin.body)
+  check('race: login with migrated root password', resLogin.status === 200, 'status=' + resLogin.status + ' body=' + resLogin.body)
 }
 
 // ---- 14/15) legacy 传输线的管理员守卫与数据面隔离场景已随 v0.7.0 删除 ----
@@ -388,7 +389,7 @@ if (disposers.length > 0) {
   await new Promise((r) => setTimeout(r, 400)) // 等 init
   const loginRes = await new Promise(async (resolve) => {
     const r = makeRes()
-    serverR.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: adminPassword })), r)
+    serverR.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: adminPassword })), r)
     await settled(r)
     setTimeout(() => resolve(r), 80)
   })
@@ -480,7 +481,7 @@ if (disposers.length > 0) {
   await new Promise((r) => setTimeout(r, 400))
   const loginA = await new Promise(async (resolve) => {
     const r = makeRes()
-    serverA.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: adminPassword })), r)
+    serverA.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: adminPassword })), r)
     await settled(r)
     setTimeout(() => resolve(r), 80)
   })
@@ -545,7 +546,7 @@ if (disposers.length > 0) {
     await settled(r)
     setTimeout(() => resolve(r), 80)
   })
-  const loginB = await call('POST', '/auth/login', { username: 'admin', password: adminPassword })
+  const loginB = await call('POST', '/auth/login', { username: 'root', password: adminPassword })
   const adminB = cookieOf(loginB)
   check('reg: admin 登录成功', adminB !== undefined)
   // 1) 生成邀请码（1 个码，可用 2 次）
@@ -628,7 +629,7 @@ if (disposers.length > 0) {
   check('totp: 永久忽略开关生效', ign.status === 200 && parseJson(me3).me.totpIgnore === true)
   // 管理员移除他人 TOTP（无需该用户验证码）
   await call('POST', '/auth/rpc/totpGenerate', {}, regC)
-  const adminC = cookieOf(await call('POST', '/auth/login', { username: 'admin', password: adminPassword }))
+  const adminC = cookieOf(await call('POST', '/auth/login', { username: 'root', password: adminPassword }))
   const adminRm = await call('POST', '/auth/rpc/totpRemove', { username: 'reg1' }, adminC)
   const me4 = await call('POST', '/auth/rpc/me', {}, regC)
   check('totp: 管理员可移除他人 TOTP', adminRm.status === 200 && parseJson(me4).me.totpEnabled === false)
@@ -692,7 +693,7 @@ if (disposers.length > 0) {
   const s5 = await call('POST', '/auth/login', { username: 'reg1', password: 'reg1-pw-1234', totp: '000000' })
   check('2fa: 开启后动态码错误 → 403', s5.status === 403)
   // 8) 未启用 TOTP 的账号只给动态码 → 400（不区分账号状态，避免枚举）
-  const s6 = await call('POST', '/auth/login', { username: 'admin', totp: '000000' })
+  const s6 = await call('POST', '/auth/login', { username: 'root', totp: '000000' })
   check('2fa: 未启用 TOTP 的账号只给动态码 → 400', s6.status === 400)
   // 9) 关闭两步验证 → 密码直接登录恢复
   await call('POST', '/auth/rpc/totpSet2fa', { enabled: false }, reg1c)
@@ -731,7 +732,7 @@ if (disposers.length > 0) {
     await settled(r)
     setTimeout(() => resolve(r), 120)
   })
-  const adminPk = cookieOf(await call('POST', '/auth/login', { username: 'admin', password: adminPassword }))
+  const adminPk = cookieOf(await call('POST', '/auth/login', { username: 'root', password: adminPassword }))
 
   const list = await call('POST', '/auth/rpc/passkeyList', {}, adminPk)
   const listJson = parseJson(list)
@@ -775,12 +776,12 @@ if (disposers.length > 0) {
   check('passkey: 绑定 TOTP 后可开启 2FA', enable2.status === 200 && parseJson(enable2).twoFactor === true)
   const removeTotp = await call('POST', '/auth/rpc/totpRemove', { code: totpCodeAt(secretB, Date.now() / 1000) }, adminPk)
   check('passkey: 移除唯一因子时自动关闭 2FA（避免锁死）', removeTotp.status === 200 && parseJson(removeTotp).twoFactor === false)
-  const reset = await call('POST', '/auth/rpc/passkeyReset', { username: 'admin' }, adminPk)
+  const reset = await call('POST', '/auth/rpc/passkeyReset', { username: 'root' }, adminPk)
   check('passkey: 管理员清除指定用户通行密钥（救援路径）', reset.status === 200 && parseJson(reset).removed === 0)
   // 普通用户（reg1，场景 18 创建）不得使用管理员救援接口
   const reg1Pk = cookieOf(await call('POST', '/auth/login', { username: 'reg1', password: 'reg1-pw-1234' }))
   check('passkey: 普通用户不可用管理员救援接口',
-    (await call('POST', '/auth/rpc/passkeyReset', { username: 'admin' }, reg1Pk)).status === 403)
+    (await call('POST', '/auth/rpc/passkeyReset', { username: 'root' }, reg1Pk)).status === 403)
 }
 
 // ---- 21) bootstrap 自毁（0.5.1）：改密成功后删除明文引导文件 ----
@@ -812,14 +813,14 @@ if (disposers.length > 0) {
   })
   const before = fsFiles.get('webauth-bootstrap.txt')
   check('boot: 引导文件存在（自毁前置）', before !== undefined)
-  const adminE = cookieOf(await callE('POST', '/auth/login', { username: 'admin', password: adminPassword }))
+  const adminE = cookieOf(await callE('POST', '/auth/login', { username: 'root', password: adminPassword }))
   const change = await callE('POST', '/auth/rpc/changePassword', { oldPassword: adminPassword, newPassword: 'boot-pw-1234' }, adminE)
   check('boot: 改密成功', change.status === 200)
   await new Promise((r) => setTimeout(r, 120))
   const after = fsFiles.get('webauth-bootstrap.txt')
   check('boot: 改密后引导文件自毁（auto-unlink）', after === undefined)
   // 还原 admin 密码（场景 21 为最后一个场景，仍保持状态整洁）
-  const adminE2 = cookieOf(await callE('POST', '/auth/login', { username: 'admin', password: 'boot-pw-1234' }))
+  const adminE2 = cookieOf(await callE('POST', '/auth/login', { username: 'root', password: 'boot-pw-1234' }))
   await callE('POST', '/auth/rpc/changePassword', { oldPassword: 'boot-pw-1234', newPassword: adminPassword }, adminE2)
 }
 
@@ -876,7 +877,7 @@ if (disposers.length > 0) {
     check('purge: 历史分享记录已清除 ' + gone.replace('webauth/', ''), !recordsF.has(gone), 'still present: ' + gone)
   }
   check('purge: 私有配置与 uid 映射不受影响', recordsF.has('webauth/profile-private-uid-bob') && recordsF.has('webauth/profile-uids'))
-  check('purge: 用户记录不受影响（引导 admin 仍在）', recordsF.has('webauth/admin'))
+  check('purge: 用户记录不受影响（引导 root 仍在）', recordsF.has('webauth/root'))
   const leftoverDefault = JSON.parse((recordsF.get('webauth/profile-default-uid-bob') || {}).payload || '{}')
   check('purge: 仍指向分享的默认配置退回未配置（INV-3 阻断而非悬挂引用）',
     leftoverDefault.share === undefined && leftoverDefault.profileId === undefined, JSON.stringify(leftoverDefault))
@@ -885,7 +886,7 @@ if (disposers.length > 0) {
   const adminPw = (/密码:\s+(\S+)/.exec(boot) ?? [])[1]
   const cookieF = cookieOf(await new Promise(async (resolve) => {
     const r = makeRes()
-    serverF.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: adminPw })), r)
+    serverF.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: adminPw })), r)
     await settled(r)
     resolve(r)
   }))
@@ -900,6 +901,100 @@ if (disposers.length > 0) {
   check('purge: 保留名不会覆盖 profile-uids 记录', uidsAfter.v === 1 && uidsAfter.byName !== undefined && uidsAfter.byName['profile-uids'] === undefined,
     JSON.stringify(uidsAfter))
   check('purge: 保留名落到哈希键', [...recordsF.keys()].some(key => key.startsWith('webauth/user-')), [...recordsF.keys()].join(','))
+}
+
+// ---- 23) 引导账号改名迁移：uid 映射 / 归属表 / 会话都要跟着走（0.0.5） ----
+{
+  const serverG = legacyServer({ stub: () => modernConnection })
+  serverG.on('request', () => {})
+  const recordsG = new Map()
+  const grantG = (payload) => ({ kind: 'grant', payload: typeof payload === 'string' ? payload : JSON.stringify(payload) })
+  const ADMIN_HASH = '598dee939ea92827781dfed37d8eaafdf51bed5ad91fddba6f98d34580c877fc'
+  const LEGACY_UID = 'uid-keep-me'
+  recordsG.set('webauth/admin', grantG({ v: 1, username: 'admin', role: 'admin', salt: '92a35561b3c19bd6fffa191822616141', hash: ADMIN_HASH, iterations: 60000, displayName: '旧引导管理员', email: 'stale@example.com', createdAt: 1, updatedAt: 1 }))
+  recordsG.set('webauth/profile-uids', grantG({ v: 1, byName: { admin: LEGACY_UID } }))
+  recordsG.set('webauth/profile-private-' + LEGACY_UID, grantG({ v: 1, profiles: [{ profileId: 'p1', label: '我的', provider: 'deepseek', model: 'deepseek-chat', hint: 'sk-a...1234', wrappedDek: { v: 1, alg: 'AES-256-GCM', iv: 'i', ct: 'c' }, sealed: { v: 1, alg: 'AES-256-GCM', iv: 'i', ct: 'c' }, createdAt: 'now', updatedAt: 'now' }] }))
+  recordsG.set('webauth/ownership', grantG('{"v":1,"sessions":{"s-old":"admin"},"sessionsUpdatedAt":["2020-01-01T00:00:00.000Z"],"workspaces":{"w-old":"admin"},"workspacesUpdatedAt":["2020-01-01T00:00:00.000Z"]}'))
+  const fsFilesG = new Map()
+  fsFilesG.set('webauth-sessions.json', JSON.stringify({ v: 1, sessions: { ['f'.repeat(64)]: { username: 'admin', expiresAt: Date.now() + 3_600_000 } } }))
+  const fsMockG = {
+    async resolve(p) { return { path: p } },
+    async writeText(t, c) { fsFilesG.set(t.path, c) },
+    async readText(t) { const v = fsFilesG.get(t.path); if (v === undefined) throw Object.assign(new Error('not found'), { code: 'FS_NOT_FOUND' }); return v },
+    async unlink(t) { fsFilesG.delete(t.path) },
+  }
+  const credsG = {
+    async listRecords() { return [...recordsG.keys()].map((key) => ({ key, kind: recordsG.get(key).kind })) },
+    async readRecord(key) { return recordsG.get(key) },
+    async modifyRecord(key, mutate) {
+      const next = await mutate(recordsG.get(key))
+      if (next !== undefined) recordsG.set(key, next)
+      return next
+    },
+    async deleteRecord(key) { recordsG.delete(key) },
+  }
+  const ctxG = {
+    get(n) {
+      if (n === 'credentials') return credsG
+      if (n === 'fs') return fsMockG
+      if (n === 'webServer') return serverG.host.webServer
+      if (n === 'connection') return serverG.host.connection
+      if (n === 'connection.authentication') return serverG.host.connection.authentication
+      return undefined
+    },
+    on: (event, fn) => serverG.host.on(event, fn),
+    inject: (names, cb) => serverG.host.inject(names, cb),
+    effect(cb) { cb() },
+    interval() { return () => {} },
+  }
+  apply(ctxG)
+  await new Promise((r) => setTimeout(r, 600))
+
+  check('rename: 旧 webauth/admin 记录已消失', !recordsG.has('webauth/admin'), Object.keys(recordsG).join(','))
+  const moved = JSON.parse((recordsG.get('webauth/root') || { payload: '{}' }).payload)
+  check('rename: root 沿用旧口令哈希与资料（不必重设密码）',
+    moved.username === 'root' && moved.role === 'admin' && moved.hash === ADMIN_HASH && moved.displayName === '旧引导管理员', JSON.stringify(moved).slice(0, 160))
+  const uids = JSON.parse((recordsG.get('webauth/profile-uids') || { payload: '{}' }).payload)
+  check('rename: profile-uids 改名但 uid 不变（私有配置不失联）',
+    uids.byName.admin === undefined && uids.byName.root === LEGACY_UID, JSON.stringify(uids))
+  check('rename: 私有配置记录留在原 uid 下', recordsG.has('webauth/profile-private-' + LEGACY_UID))
+  const owners = JSON.parse(String((recordsG.get('webauth/ownership') || { payload: '{}' }).payload))
+  check('rename: 归属表属主跟着改名（不再指向消失的用户）',
+    owners.sessions['s-old'] === 'root' && owners.workspaces['w-old'] === 'root', JSON.stringify(owners).slice(0, 160))
+  await new Promise((r) => setTimeout(r, 200))
+  const sessionsDoc = JSON.parse(fsFilesG.get('webauth-sessions.json') || '{"sessions":{}}')
+  const sessionOwners = Object.values(sessionsDoc.sessions || {}).map((s) => s.username)
+  check('rename: 持久化会话改写到新名字（升级不会把已登录的管理员踢下线）',
+    sessionOwners.length > 0 && sessionOwners.every((name) => name !== 'admin'), JSON.stringify(sessionsDoc).slice(0, 160))
+  // 以旧口令登录新名字，证明改名对使用方是透明的
+  const loginG = await new Promise(async (resolve) => {
+    const r = makeRes()
+    serverG.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: 'new-admin-pw-9999' })), r)
+    await settled(r)
+    resolve(r)
+  })
+  check('rename: 旧口令仍可用（root 登录 200）', loginG.status === 200, 'status=' + loginG.status)
+  // 幂等：再 apply 一次（模拟下一次重启），不得再改任何记录
+  const keysBefore = [...recordsG.keys()].sort().join('|')
+  const rootPayload = (recordsG.get('webauth/root') || {}).payload
+  const serverG2 = legacyServer({ stub: () => modernConnection })
+  serverG2.on('request', () => {})
+  apply({
+    get(n) {
+      if (n === 'credentials') return credsG
+      if (n === 'fs') return fsMockG
+      if (n === 'webServer') return serverG2.host.webServer
+      if (n === 'connection') return serverG2.host.connection
+      if (n === 'connection.authentication') return serverG2.host.connection.authentication
+      return undefined
+    },
+    on: (event, fn) => serverG2.host.on(event, fn),
+    inject: (names, cb) => serverG2.host.inject(names, cb),
+    effect(cb) { cb() },
+    interval() { return () => {} },
+  })
+  await new Promise((r) => setTimeout(r, 500))
+  check('rename: 二次启动不再改动（幂等）', [...recordsG.keys()].sort().join('|') === keysBefore && (recordsG.get('webauth/root') || {}).payload === rootPayload, [...recordsG.keys()].join('|'))
 }
 console.log(failures === 0 ? '\nALL HOST SMOKE TESTS PASSED' : `\n${failures} FAILURES`)
 process.exit(failures === 0 ? 0 : 1)

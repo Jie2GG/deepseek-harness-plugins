@@ -23,7 +23,6 @@
 			username: string
 			role: string
 			displayName?: string | null
-			email?: string | null
 			totpEnabled?: boolean
 			totpIgnore?: boolean
 			twoFactor?: boolean
@@ -34,7 +33,6 @@
 			username: string
 			role: string
 			displayName?: string | null
-			email?: string | null
 			passkeyCount?: number
 		}
 		/** 一个已绑定的通行密钥（`passkeyList`；服务端不下发公钥）。 */
@@ -288,7 +286,6 @@
 			var msgS = _s(''), msg = msgS[0], setMsg = msgS[1]
 			var busyS = _s(false), busy = busyS[0], setBusy = busyS[1]
 			var pDisplayS = _s(''), pDisplay = pDisplayS[0], setPDisplay = pDisplayS[1]
-			var pEmailS = _s(''), pEmail = pEmailS[0], setPEmail = pEmailS[1]
 			/** 密码强度：bad（不满足）/ warn（刚满足长度+两类）/ ok（≥12 位且三类以上）。 */
 		function passwordLevel(value: string): 'bad' | 'warn' | 'ok' {
 			var classes = 0
@@ -314,7 +311,6 @@
 			var cPwS = _s(''), cPw = cPwS[0], setCPw = cPwS[1]
 			var cRoleS = _s('user'), cRole = cRoleS[0], setCRole = cRoleS[1]
 			var cDisplayS = _s(''), cDisplay = cDisplayS[0], setCDisplay = cDisplayS[1]
-			var cEmailS = _s(''), cEmail = cEmailS[0], setCEmail = cEmailS[1]
 			var usersVersionS = _s(0), usersVersion = usersVersionS[0], setUsersVersion = usersVersionS[1]
 			var totpS = _s({ enabled: false, ignore: false }), totp = totpS[0], setTotp = totpS[1]
 			var tSecretS = _s(''), tSecret = tSecretS[0], setTSecret = tSecretS[1]
@@ -342,7 +338,6 @@
 					if (cancelled) return
 					setMe(j.me)
 					setPDisplay(j.me.displayName || '')
-					setPEmail(j.me.email || '')
 				}).catch(function (e: CodedError) {
 					if (e.code !== 'session-expired' && !cancelled) setErr(e.message)
 				})
@@ -570,7 +565,7 @@
 			}
 
 			function saveProfile() {
-				run(function () { return rpc('updateProfile', { displayName: pDisplay, email: pEmail }).then(function (j: MeResult) { setMe(j.me) }) }, '个人信息已保存')
+			run(function () { return rpc('updateProfile', { displayName: pDisplay }).then(function (j: MeResult) { setMe(j.me) }) }, '个人信息已保存')
 			}
 
 			/** 当前密码失焦校验：通过 → 绿框 + 解锁下面两个输入框；失败 → 红框 + 保持锁定。 */
@@ -594,8 +589,8 @@
 				if (!/^[A-Za-z0-9_.-]{2,32}$/.test(cName)) { setErr('用户名仅允许 2-32 位字母、数字、下划线、点或短横线'); return }
 				if (cPw.length < 8) { setErr('初始密码至少 8 位且含两种及以上字符类型'); return }
 				run(function () {
-					return rpc('createUser', { username: cName, password: cPw, role: cRole, displayName: cDisplay, email: cEmail }).then(function () {
-						setCName(''); setCPw(''); setCRole('user'); setCDisplay(''); setCEmail('')
+				return rpc('createUser', { username: cName, password: cPw, role: cRole, displayName: cDisplay }).then(function () {
+					setCName(''); setCPw(''); setCRole('user'); setCDisplay('')
 						refreshUsers()
 					})
 				}, '用户已创建')
@@ -645,8 +640,6 @@
 				React.createElement('div', { className: 'meta' }, '当前登录：' + me.username + '（' + roleLabel(me.role) + '）'),
 				React.createElement('label', null, '昵称（显示名）'),
 				React.createElement('input', { value: pDisplay, onChange: function (e: ChangeEventLike) { setPDisplay(e.target.value) }, maxLength: 60 }),
-				React.createElement('label', null, '邮箱'),
-				React.createElement('input', { value: pEmail, onChange: function (e: ChangeEventLike) { setPEmail(e.target.value) }, maxLength: 120 }),
 				React.createElement('div', { className: 'row', style: { marginTop: 12 } },
 					React.createElement('button', { onClick: saveProfile, disabled: busy }, '保存个人信息'),
 					React.createElement('button', { className: 'ghost', onClick: logout }, '退出登录')),
@@ -839,10 +832,6 @@
 							React.createElement('label', null, '昵称'),
 							React.createElement('input', { value: cDisplay, onChange: function (e: ChangeEventLike) { setCDisplay(e.target.value) }, maxLength: 60 }),
 						),
-						React.createElement('div', { className: 'grow' },
-							React.createElement('label', null, '邮箱'),
-							React.createElement('input', { value: cEmail, onChange: function (e: ChangeEventLike) { setCEmail(e.target.value) }, maxLength: 120 }),
-						),
 					),
 					React.createElement('div', { className: 'row', style: { marginTop: 12 } },
 						React.createElement('button', { onClick: createUser, disabled: busy }, '创建用户')),
@@ -852,7 +841,6 @@
 								React.createElement('th', null, '用户名'),
 								React.createElement('th', null, '角色'),
 								React.createElement('th', null, '昵称'),
-								React.createElement('th', null, '邮箱'),
 								React.createElement('th', null, '通行密钥'),
 								React.createElement('th', null, '操作'),
 							)),
@@ -862,7 +850,6 @@
 									React.createElement('td', null, u.username, me.username === u.username ? React.createElement('span', { className: 'meta' }, '（我）') : null),
 									React.createElement('td', null, React.createElement('span', { className: 'badge ' + u.role }, roleLabel(u.role))),
 									React.createElement('td', null, u.displayName || '—'),
-									React.createElement('td', null, u.email || '—'),
 									React.createElement('td', null, (u.passkeyCount || 0) + ' 个'),
 									React.createElement('td', null,
 										React.createElement('div', { className: 'actions' },

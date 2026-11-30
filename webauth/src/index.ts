@@ -37,7 +37,7 @@ import {
   summarizePasskey,
 } from './webauthn.js'
 import type { PasskeyRelyingParty, RelyingPartyIssue, StoredPasskey } from './webauthn.js'
-import { ProfileStore, isLegacyShareKey } from './model-profiles.js'
+import { ProfileStore, isLegacyShareKey, profileKey } from './model-profiles.js'
 import { KekRegistry } from './profile-kek.js'
 import { localeFromAcceptLanguage, translateHtml, translatePhrase, type Locale } from './i18n.js'
 import { ProfileService } from './profile-service.js'
@@ -51,6 +51,15 @@ export const inject = ['webServer', 'connection', 'connection.authentication']
 
 /** 宿主接缝缺席时的占位清理函数：`ctx.on` 缺失也不能让 effect 注册失败。 */
 const noop = (): void => {}
+
+/**
+ * 引导出来的管理员**用户名**。0.0.5 起是 `root`：用户名与角色不再同词——角色仍叫 `admin`，
+ * 所以日志与文档一律写「引导账号 `root`（角色 `admin`）」，避免把两者混成一件事。
+ * 只在用户表为空时生效；已有 `admin` 的老部署由 `renameBootstrapAdmin()` 一次性改名。
+ */
+const BOOTSTRAP_USERNAME = 'root'
+/** 0.0.5 之前引导出来的账号名；改名迁移的输入，迁移后这个名字可以重新被占用。 */
+const LEGACY_BOOTSTRAP_USERNAME = 'admin'
 
 /**
  * Minimal Cordis context facade。`get()` 故意保持 `any`：这些名字背后是
@@ -80,7 +89,6 @@ interface UserRecord {
   hash: string
   iterations: number
   displayName?: string
-  email?: string
   createdAt?: number
   updatedAt?: number
   totpSecret?: string
@@ -921,8 +929,14 @@ const COOKIE_NAME = 'webauth_' + (() => {
           if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) continue
           if (typeof s !== 'object' || s === null || typeof s.username !== 'string' || typeof s.expiresAt !== 'number') continue
           if (s.expiresAt <= now) continue // 已过期不恢复
-          if (!state.users.has(s.username)) continue // 用户已不存在则不恢复
-          state.sessions.set(key, { username: s.username, expiresAt: Math.min(s.expiresAt, now + SESSION_TTL_MS) })
+          // 0.0.5：引导账号改名后，落盘会话里的旧名字要在「用户是否存在」判断之前映射过来，
+          // 否则升级会把唯一的管理员踢下线（会话被当作孤儿丢弃，而不是被改名保留）。
+          const owner = s.username === LEGACY_BOOTSTRAP_USERNAME
+            && !state.users.has(LEGACY_BOOTSTRAP_USERNAME) && state.users.has(BOOTSTRAP_USERNAME)
+            ? BOOTSTRAP_USERNAME : s.username
+          if (!state.users.has(owner)) continue // 用户已不存在则不恢复
+          if (owner !== s.username) sessionsDirty = true // 改名后的会话要回写文件，下次启动就不再需要映射
+          state.sessions.set(key, { username: owner, expiresAt: Math.min(s.expiresAt, now + SESSION_TTL_MS) })
           loaded++
         }
         if (loaded > 0) console.log('[webauth] 已恢复 ' + loaded + ' 个持久化会话（重启不掉线）')
@@ -1072,11 +1086,11 @@ const COOKIE_NAME = 'webauth_' + (() => {
     const setWorkspaceOwner = (id: string, username: string): Promise<void> => claimOwner('workspaces', id, username)
 
     function ownerOfSession(sessionId: string): string {
-      return state.owners.sessions.get(sessionId) ?? 'admin'
+      return state.owners.sessions.get(sessionId) ?? BOOTSTRAP_USERNAME
     }
 
     function ownerOfWorkspace(workspaceId: string): string {
-      return state.owners.workspaces.get(workspaceId) ?? 'admin'
+      return state.owners.workspaces.get(workspaceId) ?? BOOTSTRAP_USERNAME
     }
 
     // ============ TOTP 密钥生成 ============
@@ -1219,12 +1233,11 @@ const COOKIE_NAME = 'webauth_' + (() => {
       } catch (err) { /* ignore */ }
     }
 
-    function publicUser(p: UserRecord): Principal & { displayName: string; email: string; createdAt: number; totpEnabled: boolean; totpIgnore: boolean; twoFactor: boolean; passkeyCount: number } {
+    function publicUser(p: UserRecord): Principal & { displayName: string; createdAt: number; totpEnabled: boolean; totpIgnore: boolean; twoFactor: boolean; passkeyCount: number } {
       return {
         username: p.username,
         role: p.role === 'admin' ? 'admin' : 'user',
         displayName: typeof p.displayName === 'string' ? p.displayName : '',
-        email: typeof p.email === 'string' ? p.email : '',
         createdAt: typeof p.createdAt === 'number' ? p.createdAt : 0,
         totpEnabled: p.totpEnabled === true,
         totpIgnore: p.totpIgnore === true,
@@ -2192,8 +2205,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
           return
         case 'updateProfile': {
           const displayName = str(args.displayName, 60)
-          const email = str(args.email, 120)
-          const updated = await storeMutate(who, (p) => ({ ...p, displayName, email, updatedAt: Date.now() }))
+          const updated = await storeMutate(who, (p) => ({ ...p, displayName, updatedAt: Date.now() }))
           sendJson(res, 200, { ok: true, me: publicUser(updated === undefined ? me : updated) })
           return
         }
@@ -2260,7 +2272,6 @@ const COOKIE_NAME = 'webauth_' + (() => {
           const password = typeof args.password === 'string' ? args.password : ''
           const role = args.role === 'admin' ? 'admin' : 'user'
           const displayName = str(args.displayName, 60)
-          const email = str(args.email, 120)
           if (!USERNAME_RE.test(username)) {
             sendJson(res, 400, { error: '用户名仅允许 2-32 位字母、数字、下划线、点或短横线' })
             return
@@ -2269,7 +2280,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
           if (pwErr !== null) { sendJson(res, 400, { error: pwErr }); return }
           const rec = newPasswordRecord(password)
           const now = Date.now()
-          const ok = await storeCreate({ v: 1, username, role, ...rec, displayName, email, createdAt: now, updatedAt: now })
+          const ok = await storeCreate({ v: 1, username, role, ...rec, displayName, createdAt: now, updatedAt: now })
           if (!ok) { sendJson(res, 409, { error: '用户名已存在' }); return }
           audit('createUser', who, username, { role })
           sendJson(res, 200, { ok: true })
@@ -2464,11 +2475,11 @@ const COOKIE_NAME = 'webauth_' + (() => {
       if (store === null) {
         console.log('[webauth] 检测到 credentials 服务缺失，用户数据仅保存在内存中，重启后将丢失')
       }
-      const username = 'admin'
+      const username = BOOTSTRAP_USERNAME
       const password = randomPassword(16)
       const rec = newPasswordRecord(password)
       const now = Date.now()
-      const ok = await storeCreate({ v: 1, username, role: 'admin', ...rec, displayName: '管理员', email: '', createdAt: now, updatedAt: now })
+      const ok = await storeCreate({ v: 1, username, role: 'admin', ...rec, displayName: '管理员', createdAt: now, updatedAt: now })
       if (!ok) {
         console.error('[webauth] 引导创建管理员失败（用户名已存在？）')
         return
@@ -2499,6 +2510,63 @@ const COOKIE_NAME = 'webauth_' + (() => {
       }
     }
 
+    /**
+     * 0.0.5：把引导管理员的用户名从 `admin` 迁到 `root`。
+     *
+     * 改名必须**成套**，否则比不改更糟：
+     * - 用户记录 `webauth/admin` → `webauth/root`（uid 不变，所以私有配置的密文与 AAD 无需重算）；
+     * - `profile-uids` 里的 byName 映射跟着改名（**漏这一步 `uidOf('root')` 就是 undefined**，
+     *   该用户的模型配置与 provider 路由集体失联，模型调用按 INV-3 被阻断）；
+     * - 归属表里的属主名字，以及重启后恢复的活动会话用户名（否则旧登录态会凭空失效）；
+     * - 幂等：只在「有 admin 且没有 root」时执行；两种都在时只警告，不覆盖任何一边。
+     */
+    let bootstrapRenamed = false
+
+    async function renameBootstrapAdmin(): Promise<void> {
+      if (store === null) return
+      if (!state.users.has(LEGACY_BOOTSTRAP_USERNAME)) return
+      if (state.users.has(BOOTSTRAP_USERNAME)) {
+        console.warn(`[webauth] 已同时存在 ${BOOTSTRAP_USERNAME} 与 ${LEGACY_BOOTSTRAP_USERNAME}：不做改名迁移，两个账号都保留`)
+        return
+      }
+      const legacy = state.users.get(LEGACY_BOOTSTRAP_USERNAME)
+      if (legacy === undefined) return
+      const moved: UserRecord = { ...legacy, username: BOOTSTRAP_USERNAME }
+      if (!await storeCreate(moved)) {
+        console.warn(`[webauth] 写入 ${BOOTSTRAP_USERNAME} 账号失败：跳过改名迁移（admin 保持不变）`)
+        return
+      }
+      await storeRemove(LEGACY_BOOTSTRAP_USERNAME)
+      state.users.delete(LEGACY_BOOTSTRAP_USERNAME)
+      try {
+        const uidsKey = profileKey('profile-uids')
+        const raw = await store.readRaw(uidsKey)
+        if (raw !== undefined) {
+          const doc = JSON.parse(raw) as { v?: number; byName?: Record<string, string> }
+          const byName = doc.byName
+          if (byName !== undefined && typeof byName === 'object' && byName[LEGACY_BOOTSTRAP_USERNAME] !== undefined) {
+            const uid = byName[LEGACY_BOOTSTRAP_USERNAME]
+            delete byName[LEGACY_BOOTSTRAP_USERNAME]
+            byName[BOOTSTRAP_USERNAME] = uid
+            await store.writeRaw(uidsKey, JSON.stringify(doc))
+          }
+        }
+      } catch (err) {
+        console.warn(`[webauth] profile-uids 改名失败（${BOOTSTRAP_USERNAME} 可能解析不到自己的模型配置）: ` + String(err))
+      }
+      for (const table of [state.owners.sessions, state.owners.workspaces]) {
+        for (const [id, owner] of [...table.entries()]) {
+          if (owner === LEGACY_BOOTSTRAP_USERNAME) table.set(id, BOOTSTRAP_USERNAME)
+        }
+      }
+      try { await persistOwnership() } catch (err) {
+        console.warn('[webauth] 归属表改名回写失败: ' + String(err))
+      }
+      bootstrapRenamed = true
+      trace(`step=rename-user:${LEGACY_BOOTSTRAP_USERNAME}->${BOOTSTRAP_USERNAME}`)
+      console.log(`[webauth] 引导管理员已改名：${LEGACY_BOOTSTRAP_USERNAME} → ${BOOTSTRAP_USERNAME}（口令、TOTP、通行密钥与模型配置的 uid 均保持不变）`)
+    }
+
     async function init(): Promise<void> {
       try {
         if (dataDir !== undefined) await mkdir(dataDir, { recursive: true, mode: 0o700 })
@@ -2509,12 +2577,16 @@ const COOKIE_NAME = 'webauth_' + (() => {
           const retired = await store.readRaw(SCOPE + '/retired-users')
           if (retired !== undefined) state.retiredUsers = new Set(JSON.parse(retired))
           await loadOwnership()
+          // 0.0.5：引导管理员改名 admin → root（必须在 bootstrap 之前，保证「用户表为空」的判断看到迁移后的状态）
+          await renameBootstrapAdmin()
           // 0.0.4：分享能力下线。首次启动时清掉历史分享记录（主密钥 / 已分享配置 / 授权表 /
           // 接收表 / 用量表），并把仍把默认指向分享的账号退回「未配置」。删除不可逆。
           await purgeShareRecords()
         }
         await bootstrap()
         await loadSessions()
+        // 改名迁移若在恢复会话时做过映射，就把新表回写一次（loadSessions 只置脏，不写文件）
+        if (bootstrapRenamed) persistSessions()
         state.ready = true
       } catch (err: any) {
         trace('step=error: ' + String(err) + (err && err.stack ? '\n' + err.stack : ''))

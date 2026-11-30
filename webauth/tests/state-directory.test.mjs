@@ -63,7 +63,7 @@ async function scenario(dir, label, invalid = false) {
     const res={headers:{}, status:0, writeHead(status,headers){this.status=status;Object.assign(this.headers,headers)},setHeader(k,v){this.headers[k]=v},end(v){this.body=v;this.ended=true},write(){return true}}
     server.emit('request',req,res); process.nextTick(()=>{req.emit('data',Buffer.from(text));req.emit('end')}); await until(()=>res.ended,label+' '+url); return res
   }
-  const login=await post('/auth/login',{username:'admin',password}); assert.equal(login.status,200,label+' login')
+  const login=await post('/auth/login',{username:'root',password}); assert.equal(login.status,200,label+' login')
   const cookie=String(login.headers['set-cookie']).split(';')[0]
   await until(async()=>{try {await fs.readText(file('webauth-sessions.json'));return true}catch{return false}},label+' sessions')
   const change=await post('/auth/rpc/changePassword',{oldPassword:password,newPassword:'DataDir-Test-123!'},cookie)

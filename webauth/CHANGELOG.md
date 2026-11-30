@@ -3,6 +3,70 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.5 — 删除邮箱资料字段，引导管理员改名为 `root`（含一次性改名迁移）
+
+**邮箱字段的调研结论：可以删。** 它只是可选的展示资料：
+
+- 写入只有两条 RPC（`updateProfile` / `createUser`），且只做 `str(args.email, 120)` 长度截断，
+  **从来没有格式校验**；引导账号写死空串。
+- 读取只有 `publicUser()` 把它回显给 `me` / `listUsers`；界面在个人信息表单、创建用户表单和
+  用户表格「邮箱」列显示它。
+- **没有任何判定用途**：登录认用户名 + 口令；通行密钥用 uuid `userHandle`；TOTP、归属表、
+  策略层、审计、模型配置都不读 email。语义词典里也没有 email 键（只有一条短语 `['邮箱','Email']`）。
+- 上游唯一要求填邮箱的入口是自助注册，而注册已在 0.0.3 下线 —— 此后这个字段再没有必填来源。
+- 现场核对：本机凭据库只有 `webauth/admin` / `webauth/ownership` / `webauth/profile-uids`，
+  `/auth/rpc/me` 实测返回 `"email":""` → **删除不丢数据**。
+
+**改动**：`UserRecord.email`、`publicUser()` 的字段与类型、两条 RPC 里的 email 读写、bootstrap
+种子值、`client.ts` 的两处表单输入 + 表格列（用户表从 6 列变 5 列）+ 两个 state + 回填逻辑、
+短语表里的 `['邮箱', 'Email']` 全部删除。存量记录里残留的 `email` 被解码忽略（不迁移、不报错）；
+`normalizeUserRecord` 本就是 `...raw`，缺字段完全合法。
+
+**引导管理员改名 `admin` → `root`**：新增模块级 `BOOTSTRAP_USERNAME = 'root'`
+（`LEGACY_BOOTSTRAP_USERNAME = 'admin'` 只作迁移输入）。**角色名不变仍叫 `admin`** ——
+用户名与角色不再是同一个词，日志与文档统一写「引导账号 `root`（角色 `admin`）」；
+`ownerOfSession` / `ownerOfWorkspace` 的 `?? 'admin'` 回退改为引用常量，避免回退到一个
+既不存在又与角色同名的用户。
+
+**一次性改名迁移 `renameBootstrapAdmin()`**（在 init 里、`bootstrap()` 之前；四个动作必须成套）：
+
+1. 用户记录 `webauth/admin` → `webauth/root`，**salt/hash/displayName 原样带走**（用户不需要重设口令）；
+2. `profile-uids` 的「用户名 → uid」映射改名但 **uid 不变** —— 私有配置的密文 AAD 是
+   `<uid>/<profileId>`，漏掉这一步 `uidOf('root')` 会变成 undefined，该用户的模型配置与
+   provider 路由集体失联、模型调用按 INV-3 被阻断（这才是「改名必须成套」的真正原因）；
+3. 归属表里值为 `admin` 的会话 / 工作区条目改成 `root` 并回写；
+4. 落盘会话：映射放进 `loadSessions()` 的**「用户是否存在」判断之前**（先映射再校验），
+   否则升级会把唯一的管理员当成孤儿会话丢掉，表现为「升级后被踢回登录页」。
+
+幂等与边界：只在「有 admin 且没有 root」时执行；两者并存只警告不覆盖；写 root 失败则整体跳过；
+`store === null`（credentials 缺失的内存态）时跳过——那时引导名本来就是 root；迁移失败只警告不
+阻断启动；日志与 init trace 各留一条（`step=rename-user:admin->root`）。**改名不可逆**：回滚到
+0.0.4 时这个账号就叫 `root`。`admin` 这个名字之后可以被重新占用（不进墓碑、不进保留名），
+因为归属与 uid 映射都已迁走。
+
+**顺带补的洞**：`userRecordKey` 过去只保留 `ownership` / `invites` / `retired-users`，而
+`profile-uids`（在用）与 `profile-master`（历史）都是合法用户名能撞上的记录键 —— 保留名单补入
+这两项并禁用 `profile-` 前缀（撞名账号落 `user-<sha256>` 哈希键，不再覆盖记录）。
+
+**测试**：host-smoke 新增 **23 号场景**（改名迁移的完整断言：旧键消失、root 沿用旧哈希与资料、
+`profile-uids` 改名但 uid 不变、私有记录原位、归属表跟改、落盘会话不再写 admin、旧口令登录
+`root` 仍 200、二次启动幂等）；场景 13 的 legacy 播种保持叫 `admin`（那正是它的输入），断言改为
+「未被引导覆盖而是被迁到 root」；所有依赖引导账号的用例（host-smoke 8 处、security-suite 播种与
+登录、state-directory、live 脚本）用户名改 `root`，security-suite 的归属夹具同步改名——
+否则水平隔离用例会拿一个不存在的属主做比较；`client-smoke` 的翻译样例从 `邮箱` 改指仍在用的
+`昵称`。`role: 'admin'` 与「最后一个管理员」等角色措辞一律未改。
+
+**文档**：DETAIL 中英（用户管理一行、创建用户一行、引导账号名、忘记管理员密码的 `webauth/root`、
+「`root`（角色 `admin`）」写法）、`docs/ARCHITECTURE.md`（记录表举例与「不再存邮箱」标注）、
+`docs/SECURITY.md`（验证实操一行）、`docs/OPERATIONS.md`（§5 新增 0.0.4 → 0.0.5 特别注意：
+改名迁移范围、uid 不变的含义、不可逆、备份要求、并存时不迁移的告警）、`README.md`（验收条目）。
+`docs/SECURITY-VERIFICATION.md` §2 由 `node scripts/docs-matrix.mjs` 重建。
+
+**验收**：`tsc` 两套零错误；`npm test` **22/22 步骤全绿**（含新增迁移场景与安全矩阵重建）；
+`node scripts/check-manifest.mjs` 全绿；`npm pack --dry-run` 版本 0.0.5、文件数不变；
+一次性真实 DSH 0.2.3-alpha.3 实例端到端 **29/29 项 PASS**（新增「引导文件写出的账号名是 root」，
+并以 `root` 完成登录与全部管理员用例）。
+
 ## 0.0.4 — 下线模型分享能力与【分享管理】页，并一次性清理历史分享记录
 
 **决定**（用户确认）：分享**整个能力**下线（不只是设置页），且旧分享记录在**首次启动时自动清理**。

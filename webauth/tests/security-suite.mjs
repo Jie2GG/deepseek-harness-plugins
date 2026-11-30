@@ -140,11 +140,11 @@ function buildStore() {
   const records = new Map()
   records.set('webauth/ownership', {
     kind: 'grant',
-    payload: JSON.stringify({ v: 1, sessions: { 's-admin': 'admin', 's-test1': 'test1' }, workspaces: { 'w-admin': 'admin', 'w-test1': 'test1' } }),
+    payload: JSON.stringify({ v: 1, sessions: { 's-admin': 'root', 's-test1': 'test1' }, workspaces: { 'w-admin': 'root', 'w-test1': 'test1' } }),
   })
-  records.set('webauth/admin', {
+  records.set('webauth/root', {
     kind: 'grant',
-    payload: JSON.stringify({ v: 1, username: 'admin', role: 'admin', salt: '92a35561b3c19bd6fffa191822616141', hash: '598dee939ea92827781dfed37d8eaafdf51bed5ad91fddba6f98d34580c877fc', iterations: 60000, displayName: '管理员', email: '', createdAt: 1, updatedAt: 1 }),
+    payload: JSON.stringify({ v: 1, username: 'root', role: 'admin', salt: '92a35561b3c19bd6fffa191822616141', hash: '598dee939ea92827781dfed37d8eaafdf51bed5ad91fddba6f98d34580c877fc', iterations: 60000, displayName: '管理员', email: '', createdAt: 1, updatedAt: 1 }),
   })
   records.set('webauth/test1', {
     kind: 'grant',
@@ -214,7 +214,7 @@ const login = async (u, p, ip = '127.0.0.1') => {
   await settled(r)
   return r
 }
-let adminCookie = cookieOf(await login('admin', 'new-admin-pw-9999'))
+let adminCookie = cookieOf(await login('root', 'new-admin-pw-9999'))
 let test1Cookie = cookieOf(await login('test1', '12345678'))
 check('AUTH', 'admin 登录成功', adminCookie !== undefined)
 check('AUTH', 'test1 登录成功', test1Cookie !== undefined)
@@ -302,8 +302,8 @@ check('AUTH', '密码比较使用常量时间实现', HOST_SRC.includes('constan
   const r = makeRes()
   server.emit('request', makeReq('POST', '/auth/rpc/changePassword', adminCookie, JSON.stringify({ oldPassword: 'new-admin-pw-9999', newPassword: 'brand-new-pw-8888' })), r)
   await settled(r)
-  const oldLogin = await login('admin', 'new-admin-pw-9999', '10.0.0.5')
-  const newLogin = await login('admin', 'brand-new-pw-8888', '10.0.0.6')
+  const oldLogin = await login('root', 'new-admin-pw-9999', '10.0.0.5')
+  const newLogin = await login('root', 'brand-new-pw-8888', '10.0.0.6')
   check('SESSION', '改密后旧密码失效', r.status === 200 && oldLogin.status === 401)
   check('SESSION', '改密后新密码可用', newLogin.status === 200)
   // 改回原密码，保持后续用例一致（changePassword 会使该用户其它会话失效，
@@ -312,7 +312,7 @@ check('AUTH', '密码比较使用常量时间实现', HOST_SRC.includes('constan
   server.emit('request', makeReq('POST', '/auth/rpc/changePassword', cookieOf(newLogin), JSON.stringify({ oldPassword: 'brand-new-pw-8888', newPassword: 'new-admin-pw-9999' })), r2)
   await settled(r2)
   check('SESSION', '改回原密码成功', parseJson(r2).ok === true)
-  adminCookie = cookieOf(await login('admin', 'new-admin-pw-9999'))
+  adminCookie = cookieOf(await login('root', 'new-admin-pw-9999'))
   check('SESSION', '改密后重新登录成功（admin 后续用例使用新会话）', adminCookie !== undefined)
 }
 check('SESSION', '会话 TTL 常量存在（12h 滑动续期）', HOST_SRC.includes('SESSION_TTL_MS = 12 * 60 * 60 * 1000'))
@@ -494,7 +494,7 @@ check('CSRF', 'SameSite=Strict 已启用（见 SESSION 组）', true)
   check('HTTP', 'fail-closed：存储故障时页面请求 503（不开放）', r.status === 503)
   // init 未完成/失败时，登录与 RPC 也返回明确的 503（而非误导性 401/500）
   const rl = makeRes()
-  serverBad.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: 'x' })), rl)
+  serverBad.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: 'x' })), rl)
   await settled(rl)
   check('HTTP', '初始化未完成时登录 503（提示稍后重试，非 401）', rl.status === 503 && parseJson(rl).error === '服务初始化中，请稍后重试')
   const rr = makeRes()
@@ -525,16 +525,16 @@ check('CSRF', 'SameSite=Strict 已启用（见 SESSION 组）', true)
     clientIp({ socket: { remoteAddress: '192.0.2.7' }, headers: {} }, true) === '192.0.2.7')
   // Secure Cookie：TLS 直连追加；HTTP 不加；未信任反代时 X-Forwarded-Proto 不生效
   const secLogin = makeRes()
-  const secReq = makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: 'new-admin-pw-9999' }), '10.5.0.1')
+  const secReq = makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: 'new-admin-pw-9999' }), '10.5.0.1')
   secReq.socket = { remoteAddress: '10.5.0.1', encrypted: true }
   server.emit('request', secReq, secLogin)
   await settled(secLogin)
   check('CFG', 'TLS 直连登录 Cookie 含 Secure', new RegExp(COOKIE_NAME + '=').test(secLogin.headers['set-cookie'] || '') && (secLogin.headers['set-cookie'] || '').includes('Secure'))
   const plainLogin = makeRes()
-  server.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: 'new-admin-pw-9999' }), '10.5.0.2'), plainLogin)
+  server.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: 'new-admin-pw-9999' }), '10.5.0.2'), plainLogin)
   await settled(plainLogin)
   check('CFG', 'HTTP 登录 Cookie 不含 Secure（内网调试兼容）', new RegExp(COOKIE_NAME + '=').test(plainLogin.headers['set-cookie'] || '') && !(plainLogin.headers['set-cookie'] || '').includes('Secure'))
-  const xfpReq = makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: 'new-admin-pw-9999' }), '10.5.0.3')
+  const xfpReq = makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', password: 'new-admin-pw-9999' }), '10.5.0.3')
   xfpReq.headers = { ...xfpReq.headers, 'x-forwarded-proto': 'https' }
   const xfpLogin = makeRes()
   server.emit('request', xfpReq, xfpLogin)
@@ -630,11 +630,11 @@ check('CSRF', 'SameSite=Strict 已启用（见 SESSION 组）', true)
   check('TOTP', '2FA 开启：只给动态码 → 400（免密 TOTP 已移除）', loginFreeReject.status === 400)
   // 未启用 TOTP 的账号只给动态码 → 同样 400（不再区分账号状态，避免枚举）
   const loginFreeNoTotp = makeRes()
-  server.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', totp: '000000' }), '10.3.0.7'), loginFreeNoTotp)
+  server.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'root', totp: '000000' }), '10.3.0.7'), loginFreeNoTotp)
   await settled(loginFreeNoTotp)
   check('TOTP', '未启用 TOTP 的账号只给动态码 → 400', loginFreeNoTotp.status === 400)
   // 普通用户不能移除他人 TOTP（test1 尝试移除 admin 的）
-  const rmOther = await rpcCall('totpRemove', { username: 'admin', code: goodCode }, test1Cookie)
+  const rmOther = await rpcCall('totpRemove', { username: 'root', code: goodCode }, test1Cookie)
   check('TOTP', '普通用户移除他人 TOTP → 403', rmOther.status === 403)
   // 管理员移除不存在的用户 → 404
   const rmMissing = await rpcCall('totpRemove', { username: 'nobody-xyz' }, adminCookie)
@@ -794,7 +794,7 @@ check('DEPLOY', '登录失败锁定按源 IP（反向代理下聚合，README �
   const adminKeys = [...recordsB.keys()].filter((k) => k.startsWith('webauth/') && k !== 'webauth/ownership')
   const adminRec = adminKeys.length === 1 ? JSON.parse(recordsB.get(adminKeys[0]).payload) : null
   check('DEPLOY', '空环境引导创建单一随机管理员（无硬编码默认密码）', adminRec !== null && adminRec.role === 'admin' && 'salt' in adminRec && 'hash' in adminRec)
-  check('DEPLOY', '引导文件含随机管理员账号与密码（部署者取用）', bootFiles.length > 0 && /admin/.test(bootFiles[0]) && /\S{8,}/.test(bootFiles[0].split('密码:')[1] || ''), bootFiles[0] ? bootFiles[0].slice(0, 80) : '(empty)')
+  check('DEPLOY', '引导文件含随机管理员账号（root）与密码（部署者取用）', bootFiles.length > 0 && /root/.test(bootFiles[0]) && /\S{8,}/.test(bootFiles[0].split('密码:')[1] || ''), bootFiles[0] ? bootFiles[0].slice(0, 80) : '(empty)')
 }
 
 // ==================== 汇总 ====================
@@ -845,7 +845,7 @@ check('DEPLOY', '登录失败锁定按源 IP（反向代理下聚合，README �
 
   const userCreate = await rpcCall('createUser', { username: 'probe-u', password: 'Str0ng-pass-1234' }, test1Cookie)
   check('RPC', '普通用户 createUser → 403', userCreate.status === 403)
-  const userDelete = await rpcCall('deleteUser', { username: 'admin' }, test1Cookie)
+  const userDelete = await rpcCall('deleteUser', { username: 'root' }, test1Cookie)
   check('RPC', '普通用户 deleteUser → 403', userDelete.status === 403)
 
   const wrongPw = await rpcCall('verifyPassword', { password: 'definitely-wrong' }, test1Cookie)

@@ -39,7 +39,6 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['当前浏览器不支持通行密钥', 'This browser does not support passkeys'],
 
   // ===== 注册页 =====
-  ['邮箱', 'Email'],
   ['密码强度：', 'Password strength: '],
 
   // ===== 注册成功引导页 =====

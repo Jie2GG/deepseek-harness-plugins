@@ -9,7 +9,7 @@
 | Where | After enabling |
 |---|---|
 | Opening the panel in a browser | Every page request redirects (302) to the login page, API calls return 401, and the live channel (WebSocket) handshake is refused until someone signs in |
-| Settings → Users | Everyone edits their own nickname, email and password and manages their TOTP and passkeys; admins also add or remove users, reset passwords and clear someone else's passkeys |
+| Settings → Users | Everyone edits their own nickname and password and manages their TOTP and passkeys; admins also add or remove users, reset passwords and clear someone else's passkeys |
 | Settings → Models | Everyone manages the provider / model / API key rows that belong **only to them**; a key is usable only after its owner unlocks the session, and neither the server nor an administrator can read it in plaintext |
 | Other settings pages | Ordinary users are mostly read-only: they see the inventory but cannot write deployment-level settings, install or toggle plugins, or create agent presets |
 | Sessions and workspaces | Ownership is recorded on creation; listings show only your own, addressing someone else's object returns 403, admins are unrestricted |
@@ -18,7 +18,7 @@ Copy is bilingual (中文 / English) and follows the panel language immediately;
 
 ## First sign-in
 
-When the user table is empty the plugin creates the administrator `admin` and writes its random password to two places:
+When the user table is empty the plugin creates the administrator account **`root` (role `admin`)** and writes its random password to two places:
 
 1. the panel console log (lines starting with `[webauth]`);
 2. `webauth-bootstrap.txt` in the panel process's working directory (or in the directory set by `DSH_AUTH_DATA_DIR`).
@@ -36,7 +36,7 @@ Change that password right away under Settings → Users; the bootstrap file del
 - **TOTP**: RFC 6238, bound by scanning the QR code with Google / Microsoft Authenticator or by typing the key. Removing the token afterwards requires a current code.
 - **Passkeys (WebAuthn)**: a fingerprint, face or device PIN instead of a password; an account can hold several. One-tap sign-in without a username is supported, and a phone can bind by scanning the QR code the browser shows. The private key never leaves the device — the server stores public keys only.
 - **New accounts come from an administrator**: Settings → Users → "Create user" takes a username and
-  an initial password, with an optional nickname and email. Since 0.0.3 **self-service registration and
+  an initial password, with an optional nickname. Since 0.0.3 **self-service registration and
   invite codes are gone** — `/auth/register`, `/auth/register/success` and the three invite endpoints all
   answer 404. Invite codes issued before the upgrade stay in the credential record `webauth/invites`
   unread; delete that record by hand if you want it gone.
@@ -89,7 +89,7 @@ Session tokens are stored only as SHA-256 hashes, and unexpired sessions survive
 
 ## Questions
 
-- **Forgot the admin password**: delete the `webauth/admin` record from the host's `~/.dsh/.credentials.yaml` and restart; a new `admin` is bootstrapped (that account's TOTP, passkeys and profile are lost). Any other user's password can be reset by an admin.
+- **Forgot the admin password**: delete the `webauth/root` record from the host's `~/.dsh/.credentials.yaml` and restart; a new `root` is bootstrapped (that account's TOTP, passkeys and profile are lost). Any other user's password can be reset by an admin.
 - **A deleted username cannot be reused**: deleted names get a permanent tombstone so a new account cannot inherit the old ownership records. Choose another name.
 - **An ordinary user taps Approve and the panel keeps reconnecting**: the live channel must stay proxied; remove `DSH_AUTH_MUX_PROXY=0`.
 - **Authentication only, no isolation**: always enabled in this version. To widen a specific endpoint, a host plugin registers a rule through `uiAuth.registerPolicy()` (see `docs/ARCHITECTURE.md`).

@@ -63,7 +63,7 @@
 
 | 键 | 内容 |
 |---|---|
-| `webauth/admin` 等用户记录 | 用户名、角色、口令哈希与盐、TOTP、通行密钥公钥 |
+| `webauth/root` 等用户记录 | 用户名、角色、口令哈希与盐、TOTP、通行密钥公钥（0.0.5 起不再存邮箱） |
 | `webauth/profile-uids` | 用户名 → 稳定 uid 映射 |
 | `webauth/profile-kdf-<uid>` | 每用户 KDF 参数（盐、迭代数、版本） |
 | `webauth/profile-private-<uid>` | 私有配置（DEK 包裹体 + AES-GCM 密文 + 掩码） |
