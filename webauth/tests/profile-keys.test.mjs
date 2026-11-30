@@ -14,9 +14,11 @@ test('credential keys are exactly <scope>/<id> -- a third segment bricks the hos
     profileId: 'p1', label: 'a', provider: 'deepseek', model: 'deepseek-chat', hint: '…1234',
     sealed: { v: 1, alg: 'AES-256-GCM', iv: 'x', ct: 'y' }, createdAt: 'now', updatedAt: 'now',
   })
-  await store.writeReceived('uid-alice', [])
-  await store.writeGrants('uid-alice', { v: 1, grants: {} })
-  assert.ok(written.length >= 3, '至少写了 uid/私有/接收 三类记录')
+  await store.writePrivate('uid-alice', {
+    profileId: 'p2', label: 'b', provider: 'deepseek', model: 'deepseek-chat', hint: '…5678',
+    sealed: { v: 1, alg: 'AES-256-GCM', iv: 'x', ct: 'z' }, createdAt: 'now', updatedAt: 'now',
+  })
+  assert.ok(written.length >= 3, '至少写了 uid 与两条私有配置记录')
   for (const key of written) {
     assert.equal(key.split('/').length, 2, `键必须是两段：${key}`)
     assert.match(key, HOST_KEY, `键不符合宿主语法：${key}`)

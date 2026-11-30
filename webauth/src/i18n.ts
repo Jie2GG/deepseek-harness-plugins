@@ -44,20 +44,18 @@ export const DICTIONARY = {
     // —— 模型页 ——
     'models.title': { zh: '模型', en: 'Models' },
     'models.intro': {
-      zh: '这里的配置只属于你自己：其他用户（包括管理员）都无法查看你的 API Key。管理员分享给你的配置可以直接选用，能看到余额，但看不到 Key。',
-      en: 'These profiles belong to you alone: no other user (not even an administrator) can see your API keys. Profiles an administrator shares with you can be selected directly — you can see their balance, never their key.',
+      zh: '这里的配置只属于你自己：其他用户（包括管理员）都无法查看你的 API Key；未解锁时连服务端也解不开。',
+      en: 'These profiles belong to you alone: no other user, not even an administrator, can see your API keys — and while a session is locked the server cannot open them either.',
     },
     'models.passwordLabel': { zh: '当前登录口令', en: 'Current password' },
     'models.passwordPlaceholder': { zh: '用于解锁私人密钥（不保存）', en: 'Unlocks your private keys (never stored)' },
     'models.balanceAll': { zh: '查余额（全部配置）', en: 'Check balance (all profiles)' },
     'models.setDefault': { zh: '设为默认', en: 'Set as default' },
-    'models.useShare': { zh: '选用分享', en: 'Use shared' },
     'models.colName': { zh: '名称', en: 'Name' },
     'models.colModel': { zh: '模型', en: 'Model' },
     'models.colKey': { zh: 'API Key', en: 'API key' },
     'models.colDefault': { zh: '默认', en: 'Default' },
     'models.colBalance': { zh: '余额', en: 'Balance' },
-    'models.sharedByAdmin': { zh: '管理员分享', en: 'Shared by admin' },
     'models.empty': {
       zh: '还没有配置。未配置时模型调用会被拒绝——不会回退到部署级配置。',
       en: 'No profiles yet. Model calls are refused without one — there is no fallback to the deployment configuration.',
@@ -70,27 +68,6 @@ export const DICTIONARY = {
     'models.namePlaceholder': { zh: '例如：我的 DeepSeek', en: 'e.g. My DeepSeek' },
     'models.keyOk': { zh: '✔ 连通可用，余额 {amount}', en: '✔ Reachable, balance {amount}' },
     'models.keyFail': { zh: '✘ {reason}', en: '✘ {reason}' },
-
-    // —— 分享管理 ——
-    'shares.title': { zh: '分享管理', en: 'Sharing' },
-    'shares.intro': {
-      zh: '把你的模型分享给指定用户：对方可以选用并查看余额，但看不到你的 API Key；撤销后立即失效。',
-      en: 'Share your model with specific users: they can select it and see its balance, but never your API key. Revoking takes effect immediately.',
-    },
-    'shares.fieldLabel': { zh: '分享名称', en: 'Share name' },
-    'shares.fieldModel': { zh: '模型', en: 'Model' },
-    'shares.fieldBaseUrl': { zh: 'baseURL（留空用官方地址）', en: 'baseURL (empty = official endpoint)' },
-    'shares.fieldApiKey': { zh: 'API Key', en: 'API key' },
-    'shares.create': { zh: '创建分享配置', en: 'Create shared profile' },
-    'shares.picker': { zh: '分享的 API Key：', en: 'Shared API keys:' },
-    'shares.usage': { zh: '用量：{value}', en: 'Usage: {value}' },
-    'shares.usageEmpty': { zh: '暂无用量', en: 'No usage yet' },
-    'shares.grantees': { zh: '已授权用户', en: 'Authorized users' },
-    'shares.noGrantees': { zh: '尚未授权给任何用户', en: 'Not shared with anyone yet' },
-    'shares.revoke': { zh: '取消授权', en: 'Revoke' },
-    'shares.grantPlaceholder': { zh: '授予用户名', en: 'Username to grant' },
-    'shares.grant': { zh: '授予', en: 'Grant' },
-    'shares.empty': { zh: '还没有分享配置。', en: 'No shared profiles yet.' },
 
     // —— 修改密码（引导式） ——
     'password.title': { zh: '修改密码', en: 'Change password' },

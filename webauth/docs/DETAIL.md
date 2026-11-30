@@ -10,7 +10,7 @@
 |---|---|
 | Opening the panel in a browser | Every page request redirects (302) to the login page, API calls return 401, and the live channel (WebSocket) handshake is refused until someone signs in |
 | Settings → Users | Everyone edits their own nickname, email and password and manages their TOTP and passkeys; admins also add or remove users, reset passwords and clear someone else's passkeys |
-| Settings → Models | Ordinary users manage provider / model / API key rows that belong **only to them**; admins can share their own models with named users |
+| Settings → Models | Everyone manages the provider / model / API key rows that belong **only to them**; a key is usable only after its owner unlocks the session, and neither the server nor an administrator can read it in plaintext |
 | Other settings pages | Ordinary users are mostly read-only: they see the inventory but cannot write deployment-level settings, install or toggle plugins, or create agent presets |
 | Sessions and workspaces | Ownership is recorded on creation; listings show only your own, addressing someone else's object returns 403, admins are unrestricted |
 
@@ -104,13 +104,10 @@ Session tokens are stored only as SHA-256 hashes, and unexpired sessions survive
 |---|---|
 | ![Passkey](../assets/screenshot-passkey.png) | ![Models](../assets/screenshot-models.png) |
 
-| Share management (admin) |
-|---|
-| ![Shares](../assets/screenshot-shares.png) |
 
 > The screenshots come from a throwaway demo instance of the upstream project (the register and guide pages were
 > photographed before 0.0.3 removed them) and contain no real account data. Passkey surfaces only render fully on `localhost` or on a domain over HTTPS.
 
 ## Provenance
 
-This plugin is a functional port of [`dsh-ui-auth`](https://github.com/0QwQ0/dsh-ui-auth) v0.7.2: the whole user store, TOTP, WebAuthn, per-user model profiles, policy and audit logic came across unchanged, while the transport layer was rewritten against the host seams introduced in DSH 0.2.2-rc.2 — no more wrapping the `node:http` listener, instead the `webServer` route table, the `webserver/request` and `webserver/upgrade` waterfalls, a `connection.authentication` credential verifier, and in-process dispatch with a Peer the plugin mints itself. The upstream release history is kept in `docs/UPSTREAM-CHANGELOG.md`.
+This plugin is a functional port of [`dsh-ui-auth`](https://github.com/0QwQ0/dsh-ui-auth) v0.7.2: the whole user store, TOTP, WebAuthn, per-user encrypted model storage, policy and audit logic came across unchanged — the "administrator shares a model with named users" capability was removed here in 0.0.4 (see the changelog), while the transport layer was rewritten against the host seams introduced in DSH 0.2.2-rc.2 — no more wrapping the `node:http` listener, instead the `webServer` route table, the `webserver/request` and `webserver/upgrade` waterfalls, a `connection.authentication` credential verifier, and in-process dispatch with a Peer the plugin mints itself. The upstream release history is kept in `docs/UPSTREAM-CHANGELOG.md`.

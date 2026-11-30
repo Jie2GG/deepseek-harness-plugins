@@ -43,7 +43,7 @@ test('password change re-wraps existing private profiles, and is a no-op without
   assert.equal(await h.service.changePassword(h.aliceUid, 't-alice', 'alice-pw', 'alice-pw2'), 1, '一条配置被重包裹')
   // 新口令下原 Key 仍可解出（重包裹只换了包裹层）
   assert.deepEqual(await h.service.resolveKeyForSession('s-alice'), {
-    ok: true, apiKey: ALICE_KEY, provider: 'deepseek', model: 'deepseek-chat', source: 'own',
+    ok: true, apiKey: ALICE_KEY, provider: 'deepseek', model: 'deepseek-chat',
   })
   // 旧口令已无法解开重包裹后的 DEK
   await assert.rejects(() => h.service.changePassword(h.aliceUid, 't-alice', 'alice-pw', 'alice-pw3'))
@@ -84,7 +84,7 @@ test('R1 resolution: own profile, blocked without one (Q2), locked without a ses
   await service.createProfile(aliceUid, { label: 'alice', provider: 'deepseek', model: 'deepseek-chat', apiKey: ALICE_KEY })
 
   const own = await service.resolveKeyForSession('s-alice')
-  assert.deepEqual(own, { ok: true, apiKey: ALICE_KEY, provider: 'deepseek', model: 'deepseek-chat', source: 'own' })
+  assert.deepEqual(own, { ok: true, apiKey: ALICE_KEY, provider: 'deepseek', model: 'deepseek-chat' })
 
   // Q2：bob 没有任何配置也不继承部署级配置 → 明确阻断
   assert.deepEqual(await service.resolveKeyForSession('s-bob'), { ok: false, reason: 'no-profile' })
@@ -105,47 +105,7 @@ test('R1 resolution: own profile, blocked without one (Q2), locked without a ses
   assert.equal(service.isUnlocked(bobUid), false, '登出后 KEK 立即丢弃')
 })
 
-test('admin sharing: grantee can use the key without seeing it, and revocation is fail-closed (Q6)', async () => {
-  const { service, aliceUid, bobUid } = await harness()
-  const { profileId } = await service.createShared(aliceUid, { label: '管理员分享', provider: 'deepseek', model: 'deepseek-reasoner', apiKey: SHARED_KEY })
-  assert.equal(await service.grantShare(aliceUid, 'alice', bobUid, profileId), true)
 
-  const shares = await service.listShares(bobUid)
-  assert.equal(shares.length, 1)
-  assert.equal(shares[0].selected, false, '分享不自动成为默认（Q3）')
-  assert.equal(JSON.stringify(shares).includes(SHARED_KEY), false, '分享清单不含 Key')
-
-  // 未选用时仍走自己的配置 → 没有配置即阻断
-  assert.deepEqual(await service.resolveKeyForSession('s-bob'), { ok: false, reason: 'no-profile' })
-  assert.equal(await service.selectShare(bobUid, aliceUid, profileId), true)
-  const viaShare = await service.resolveKeyForSession('s-bob')
-  assert.deepEqual(viaShare, { ok: true, apiKey: SHARED_KEY, provider: 'deepseek', model: 'deepseek-reasoner', source: 'shared' })
-  assert.equal((await service.listShares(bobUid))[0].selected, true)
-
-  // 选一个不存在的分享被拒
-  assert.equal(await service.selectShare(bobUid, aliceUid, 'nope'), false)
-
-  // 撤销 → 立即 fail-closed，不再持有该分享
-  await service.revokeShare(aliceUid, bobUid, profileId)
-  assert.deepEqual(await service.resolveKeyForSession('s-bob'), { ok: false, reason: 'no-profile' })
-  assert.equal((await service.listShares(bobUid)).length, 0)
-})
-
-test('share usage is aggregated for the owner only, and carries no key material', async () => {
-  const h = await harness()
-  const { profileId } = await h.service.createShared(h.aliceUid, { label: '分享', provider: 'deepseek', model: 'deepseek-chat', apiKey: SHARED_KEY })
-  await h.service.grantShare(h.aliceUid, 'alice', h.bobUid, profileId)
-  await h.service.recordUsage(h.aliceUid, h.bobUid, profileId, 120)
-  await h.service.recordUsage(h.aliceUid, h.bobUid, profileId, 80)
-  const usage = await h.service.usageFor(h.aliceUid)
-  assert.equal(usage.length, 1)
-  assert.equal(usage[0].targetUid, h.bobUid)
-  assert.equal(usage[0].profileId, profileId)
-  assert.deepEqual({ calls: usage[0].calls, tokens: usage[0].tokens }, { calls: 2, tokens: 200 })
-  assert.equal(JSON.stringify(usage).includes(SHARED_KEY), false, '用量视图不含 Key')
-  // 用量按所有者分区：被授权者看不到所有者的统计
-  assert.deepEqual(await h.service.usageFor(h.bobUid), [])
-})
 
 test('balance: numbers only, cached for 60s and rate-limited per user', async () => {
   const h = await harness({ withBalance: true })
@@ -183,6 +143,7 @@ test('unauthorized identities cannot reach another user profile or key', async (
   // bob 建**自己**的配置是合法的，且不影响 alice 的清单
   const bobOwn = await service.createProfile(bobUid, { label: 'bob 自己', provider: 'deepseek', model: 'deepseek-chat', apiKey: BOB_KEY })
   assert.equal(bobOwn.isDefault, true)
-  assert.equal(bobOwn.source, 'own')
+  // 分享下线后元数据里不再有 source 判别式：行行都是自己的配置
+  assert.equal('source' in bobOwn, false)
   assert.equal((await service.listProfiles(aliceUid)).length, 1)
 })

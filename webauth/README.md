@@ -1,7 +1,7 @@
 # webauth — WebAuth 登录门（`@jie2gg/dsh-plugin-webauth`）
 
 给 DSH Web 面板加前置认证层：**未登录时页面 / 接口 / 直播通道全部拦住**，登录后按登录用户隔离
-会话与工作区，并在【设置】里增加【用户管理】【分享管理】与按用户的【模型】页。
+会话与工作区，并在【设置】里增加【用户管理】与按用户的【模型】页。
 面向使用者的说明见 [docs/DETAIL.md](docs/DETAIL.md) / [docs/DETAIL.zh.md](docs/DETAIL.zh.md)；
 本文件是**开发者文档**（模块职责、宿主接缝、构建与验收）。
 
@@ -40,10 +40,10 @@
 | `src/webauthn.ts` | 通行密钥服务端侧：挑战存储、RP 评估、注册与认证完成、签名计数器回退检测、凭据摘要 |
 | `src/model-profiles.ts` | 按用户模型配置存储 + 密钥托管（AES-256-GCM、AAD 绑定 `<uid>/<profileId>`） |
 | `src/profile-kek.ts` | 口令派生 KEK 与私有配置信封（DEK 包裹） |
-| `src/profile-service.ts` | 配置生命周期：增删改、解锁、分享与授权、余额查询编排 |
+| `src/profile-service.ts` | 配置生命周期：增删改、解锁、余额查询编排（分享已在 0.0.4 移除） |
 | `src/user-routes.ts` | 每条模型配置一条宿主 provider 路由的登记（R1-ii） |
 | `src/i18n.ts` / `src/i18n-phrases.ts` | 语义键词典 + 约 285 条短语表（服务端渲染页与 RPC 文案的英文兜底） |
-| `src/client.ts` | 浏览器半边：【用户管理】【分享管理】【按用户的模型】三个 settings.section 面板、DOM 级双语替换 |
+| `src/client.ts` | 浏览器半边：【用户管理】与【按用户的模型】两个 settings.section 面板、DOM 级双语替换 |
 | `src/passkey-browser.ts` | 登录页用的 `@simplewebauthn/browser` IIFE bundle（宿主半区页面拿不到 DSH 模块表） |
 
 ## 构建
@@ -93,6 +93,8 @@ i18n 词典完整性、独立状态目录。
   `DSH_AUTH_MUX_PROXY=0` 退避期间它们会被跳过（与上游一致，退避只为排障）。
 - **通行密钥需要安全上下文**：IP 字面量或明文 HTTP 下浏览器不允许注册 / 使用 passkey，
   面板会给出应改用的地址提示，其余登录方式不受影响。
+- **模型分享已下线（0.0.4）**：不再有「管理员分享 Key 给别人」的能力，每个用户必须自己配置；
+  首次启动会**不可逆地**清理历史分享记录（见 CHANGELOG 与运维手册 §5）。
 - **`dsh.client.inject` 只声明了 settings 与 locale 两个宿主包**：面板注册依赖 `settings.section`
   slot 与 `ctx.locale`；若将来需要别的 slot，需在同一 commit 更新 `package.json` 的注入清单。
 
@@ -101,6 +103,11 @@ i18n 词典完整性、独立状态目录。
 版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
 第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
 
+- 0.0.4：下线模型分享与【分享管理】页，并在首次启动清理历史分享记录（不可逆）。验收：两套 `tsc`
+  零错误、`npm test` 22/22（security-suite SHARE 改为 8 个方法 × 用户/管理员共 10 项 404 断言，
+  host-smoke 新增 22 号场景验证清理与保留名）、`check-manifest` 全绿（截图减至 4 张）、
+  `npm pack --dry-run` 共 36 文件、截图减至 4 张；一次性真实 DSH 实例端到端 **28/28 项 PASS**
+  （新增：管理员 `shareOwn` → 404、404 不泄露密钥材料）。
 - 0.0.3：移除自助注册与邀请码（`/auth/register*` 与 `invite*` 统一 404，唯一建号入口是管理员
   `createUser`），并把 `assets/` 纳入打包。验收：`npm test` 22/22（security-suite AUTHZ 15/15、
   REG 7/7 全部改成 404 / 文案下线断言）；`node scripts/check-manifest.mjs` **86 条断言**通过

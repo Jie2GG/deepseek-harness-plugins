@@ -5,8 +5,8 @@
  * - **按稳定 `uid`（uuid）分区**，不用用户名做键（用户名可改、可回收）。
  * - **私有配置**：`KDF(用户登录口令) → KEK → AES-256-GCM(API Key)`，KEK 只在**该用户会话内存**
  *   中存在；落盘的是密文，因此即使拿到存储或声称管理员身份也读不出（INV-1/INV-4）。
- * - **分享配置**：由服务端主密钥（宿主凭据记录 `webauth/profile-master`）托管——分享语义本身
- *   要求"所有者离线时被授权者也能调用"，所以它必须可被服务端解密；这不影响私有配置的不可读性。
+ * - **分享已下线（0.0.4）**：曾经由服务端主密钥托管的分享配置不再写入；主密钥与
+ *   `profile-shared-* / -grants-* / -received-* / -usage-*` 记录在首次启动时被清理器删除。
  * - **AAD 绑定**：`<uid>/<profileId>`，密文不能在另一个用户或另一个配置下重放。
  * - 所有读取入口都带 `ownerUid`，并用 `assertSameUser` 显式挡住跨用户读取（INV-2 的代码级守卫）。
  */
@@ -39,9 +39,20 @@ export function profileKey(id: string): string {
 const KEY_MASTER = profileKey('profile-master')
 const KEY_UIDS = profileKey('profile-uids')
 const keyPrivate = (uid: string): string => profileKey(`profile-private-${uid}`)
-const keyShared = (uid: string): string => profileKey(`profile-shared-${uid}`)
-const keyGrants = (uid: string): string => profileKey(`profile-grants-${uid}`)
-const keyReceived = (uid: string): string => profileKey(`profile-received-${uid}`)
+
+/**
+ * 0.0.4 起分享能力已下线：`profile-shared-*` / `profile-grants-*` / `profile-received-*` /
+ * `profile-usage-*` 与主密钥 `profile-master` 都不再由本插件读写，首次启动会由
+ * `purgeShareRecords()` 精确清理这些历史键。谓词留在这里（而不是 index.ts）是因为**键名形状**
+ * 归本模块所有——清理器必须与写入者使用同一套前缀，否则就会误删私有配置。
+ */
+const LEGACY_SHARE_PREFIXES = ['profile-shared-', 'profile-grants-', 'profile-received-', 'profile-usage-']
+export function isLegacyShareKey(key: string): boolean {
+  if (key === KEY_MASTER) return true
+  if (!key.startsWith('webauth/')) return false
+  const id = key.slice('webauth/'.length)
+  return LEGACY_SHARE_PREFIXES.some(prefix => id.startsWith(prefix))
+}
 
 /** 私有配置的密文（含 KDF 参数；版本化以便将来换算法）。 */
 export interface SealedKey {
@@ -69,35 +80,6 @@ export interface PrivateProfile {
   readonly sealed: SealedKey
   readonly createdAt: string
   readonly updatedAt: string
-}
-
-export interface SharedProfile {
-  readonly profileId: string
-  readonly label: string
-  readonly provider: string
-  readonly model: string
-  readonly baseUrl?: string
-  readonly hint: string
-  readonly sealed: SealedKey
-  readonly createdAt: string
-  readonly updatedAt: string
-}
-
-export interface GrantTable {
-  v: 1
-  /** targetUid → 被授予的 profileId 列表。 */
-  grants: Record<string, { profileIds: string[]; updatedAt: string }>
-}
-
-export interface ReceivedShare {
-  readonly ownerUid: string
-  readonly ownerName: string
-  readonly profileId: string
-  readonly label: string
-  readonly provider: string
-  readonly model: string
-  /** 用户是否已选用（分享不自动成为默认）。 */
-  selected: boolean
 }
 
 /** 默认迭代次数（OWASP 对 PBKDF2-SHA256 的建议量级）；测试可显式传小值。 */
@@ -196,28 +178,6 @@ export async function openPrivate(password: string, uid: string, profileId: stri
   return await decrypt(kek, aadOf(uid, profileId), sealed.iv, sealed.ct)
 }
 
-/** 用服务端主密钥封存分享配置的 API Key（服务端托管，供被授权者无人值守调用）。 */
-export async function sealShared(master: Uint8Array<ArrayBuffer>, ownerUid: string, profileId: string, apiKey: string): Promise<SealedKey> {
-  const { iv, ct } = await encrypt(master, aadOf(ownerUid, profileId), apiKey)
-  return { v: 1, alg: 'AES-256-GCM', iv, ct }
-}
-
-export async function openShared(master: Uint8Array<ArrayBuffer>, ownerUid: string, profileId: string, sealed: SealedKey): Promise<string> {
-  return await decrypt(master, aadOf(ownerUid, profileId), sealed.iv, sealed.ct)
-}
-
-/** 读取（必要时创建）服务端主密钥。 */
-export async function loadMasterKey(seam: ProfileSeam): Promise<Uint8Array<ArrayBuffer>> {
-  const existing = await seam.readRaw(KEY_MASTER)
-  if (existing !== undefined) {
-    const parsed = JSON.parse(existing) as { v?: number; key?: string }
-    if (parsed.v === 1 && typeof parsed.key === 'string' && parsed.key.length > 0) return fromBase64(parsed.key)
-  }
-  const created = randomBytes(KEY_BYTES)
-  await seam.writeRaw(KEY_MASTER, JSON.stringify({ v: 1, key: toBase64(created) }))
-  return created
-}
-
 /** 按 uid 分区的模型配置存储。 */
 export class ProfileStore {
   constructor(private readonly seam: ProfileSeam) {}
@@ -276,45 +236,6 @@ export class ProfileStore {
     await this.write(keyPrivate(ownerUid), { v: 1, profiles: doc.profiles.filter(item => item.profileId !== profileId) })
   }
 
-  async listShared(ownerUid: string): Promise<SharedProfile[]> {
-    return (await this.readSharedDoc(ownerUid)).profiles
-  }
-
-  async writeShared(ownerUid: string, profile: SharedProfile): Promise<void> {
-    const doc = await this.readSharedDoc(ownerUid)
-    const profiles = doc.profiles.filter(item => item.profileId !== profile.profileId)
-    profiles.push(profile)
-    await this.write(keyShared(ownerUid), { v: 1, profiles })
-  }
-
-  async removeShared(ownerUid: string, profileId: string): Promise<void> {
-    const doc = await this.readSharedDoc(ownerUid)
-    await this.write(keyShared(ownerUid), { v: 1, profiles: doc.profiles.filter(item => item.profileId !== profileId) })
-  }
-
-  async readGrants(ownerUid: string): Promise<GrantTable> {
-    const raw = await this.seam.readRaw(keyGrants(ownerUid))
-    if (raw === undefined) return { v: 1, grants: {} }
-    const parsed = JSON.parse(raw) as GrantTable
-    return parsed.v === 1 && typeof parsed.grants === 'object' && parsed.grants !== null ? parsed : { v: 1, grants: {} }
-  }
-
-  async writeGrants(ownerUid: string, table: GrantTable): Promise<void> {
-    await this.write(keyGrants(ownerUid), table)
-  }
-
-  /** 被授权者侧收到的分享清单（不含 Key 材料）。 */
-  async readReceived(targetUid: string): Promise<ReceivedShare[]> {
-    const raw = await this.seam.readRaw(keyReceived(targetUid))
-    if (raw === undefined) return []
-    const parsed = JSON.parse(raw) as { v?: number; shares?: ReceivedShare[] }
-    return parsed.v === 1 && Array.isArray(parsed.shares) ? parsed.shares : []
-  }
-
-  async writeReceived(targetUid: string, shares: ReceivedShare[]): Promise<void> {
-    await this.write(keyReceived(targetUid), { v: 1, shares })
-  }
-
   private async readUids(): Promise<{ v: 1; byName: Record<string, string> }> {
     const raw = await this.seam.readRaw(KEY_UIDS)
     if (raw === undefined) return { v: 1, byName: {} }
@@ -326,13 +247,6 @@ export class ProfileStore {
     const raw = await this.seam.readRaw(keyPrivate(uid))
     if (raw === undefined) return { v: 1, profiles: [] }
     const parsed = JSON.parse(raw) as { v?: number; profiles?: PrivateProfile[] }
-    return parsed.v === 1 && Array.isArray(parsed.profiles) ? { v: 1, profiles: parsed.profiles } : { v: 1, profiles: [] }
-  }
-
-  private async readSharedDoc(uid: string): Promise<{ v: 1; profiles: SharedProfile[] }> {
-    const raw = await this.seam.readRaw(keyShared(uid))
-    if (raw === undefined) return { v: 1, profiles: [] }
-    const parsed = JSON.parse(raw) as { v?: number; profiles?: SharedProfile[] }
     return parsed.v === 1 && Array.isArray(parsed.profiles) ? { v: 1, profiles: parsed.profiles } : { v: 1, profiles: [] }
   }
 

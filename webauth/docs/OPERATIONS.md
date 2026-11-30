@@ -58,7 +58,7 @@ export DSH_AUTH_MAX_FAILS=10 DSH_AUTH_LOCK_MS=60000 DSH_AUTH_TRUST_PROXY=1
 |---|---|---|
 | 用户、会话、审计记录 | 宿主 `DSH_HOME` 的**凭据文档**（`<scope>/<id>` 键） | 高（密文与掩码，无明文口令） |
 | 私有模型配置（密文 + 掩码） | 同上，键 `webauth/profile-private-<uid>` 等 | 高（**无口令无法解密**） |
-| 分享配置（服务端主密钥托管） | 同上，键 `webauth/profile-shared-<uid>` | 高 |
+| 历史分享记录（0.0.4 起不再写入） | 同上，键 `webauth/profile-shared-*` / `-grants-*` / `-received-*` / `-usage-*` 与 `profile-master` | 低（首次启动自动清理） |
 | 初始管理员口令 | 进程工作目录 `webauth-bootstrap.txt` | **极高，用后即删** |
 | 会话恢复 | 会话文件（登出即失效） | 高 |
 
@@ -85,6 +85,12 @@ export DSH_AUTH_MAX_FAILS=10 DSH_AUTH_LOCK_MS=60000 DSH_AUTH_TRUST_PROXY=1
 - `GET|POST /auth/register`、`GET /auth/register/success` 一律 **404**（不再是 302 / 405），
   `POST /auth/rpc/inviteCreate|inviteList|inviteRevoke` 返回 **404 未知方法** —— 还在自动注册账号的
   脚本或书签要改成由管理员建号（`/auth/rpc/createUser`）；
+- **0.0.3 → 0.0.4 的特别注意**：模型分享已下线，且升级后的首次启动会**自动删除**历史分享记录
+  （`profile-master`、`profile-shared-*`、`profile-grants-*`、`profile-received-*`、`profile-usage-*`）。
+  这一步**不可逆**：回滚到 0.0.3 及更早版本时，分享需要重新创建、重新授予。仍把默认指向已删除分享的账号
+  会被重置为「未配置」，于是模型调用按 INV-3 被阻断，直到本人配好自己的 Key。
+  因此**升级前必须先按 §4 备份 `DSH_HOME`**；清理条数会打进面板日志（`step=purge-shares:...`）。
+
 - 升级前生成的邀请码存在凭据记录 `webauth/invites` 里，新代码不再读写：留着无害，需要清理就手工删除该记录
   （用户名保留字 `invites` 仍被占用，防止新账号与该键冲突）。
 

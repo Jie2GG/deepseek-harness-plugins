@@ -3,6 +3,82 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.4 — 下线模型分享能力与【分享管理】页，并一次性清理历史分享记录
+
+**决定**（用户确认）：分享**整个能力**下线（不只是设置页），且旧分享记录在**首次启动时自动清理**。
+此后每个用户只能使用自己在【设置】→【模型】里配置的 Key；管理员也不能再把自己的 Key 借给别人用。
+
+**删除的功能面**：
+
+- 浏览器：`SharesPage` 整块（约 137 行）、`settings.section` 的 `auth-shares` 注册、普通用户模型页里
+  「管理员分享」行与「选用分享」按钮，按钮的 `source === 'shared'` 禁用判断；模型页说明文案改从语义
+  词典 `t('models.intro')` 取（此前是硬编码句子，与词典各写一份，容易中英文漂移）。
+- RPC：八个方法 `shareList` / `shareSelect` / `shareOwn` / `shareCreate` / `shareGrant` /
+  `shareRevoke` / `shareGrants` / `shareUsage`。它们现在一律落到 `未知方法` **404**。
+- 服务层（`profile-service.ts`）：`createShared` / `grantShare` / `revokeShare` / `grantsOf` /
+  `listShares` / `selectShare` / `listGrantedProfiles` / `resolveSharedKeyUnattended`，
+  以及 `DefaultDoc.share` 分支（默认选中的解析、余额查询、缓存键、`apiKeyFor` 都只剩自有路径）。
+  `ProfileMeta.source` / `ownerName` 判别式一并去掉——它存在的唯一理由就是区分 own 与 shared。
+- 存储层（`model-profiles.ts`）：服务端主密钥 `profile-master` + `loadMasterKey`、
+  `sealShared` / `openShared`、`profile-shared-*` / `profile-grants-*` / `profile-received-*` 记录与
+  `ProfileStore` 对应的 7 个方法、`SharedProfile` / `GrantTable` / `ReceivedShare` 类型。
+  私有信封（口令派生 KEK + DEK 包裹）、`assertSameUser` 跨用户守卫、`profileKey` 两段键语法守卫**不变**。
+- R1-ii provider 路由：不再为「分享出去的配置」注册路由（`syncRoutesFor` 少一条循环），
+  自有配置那一路径与「未解锁即抛错」的 fail-closed 语义不变。
+- R2 模型目录裁剪：`entitlement()` 只看自己的配置，顺手去掉原本只为 `ownerUid/profileId`
+  形状存在的 `split('/').pop()` 补丁。
+- i18n：`shares.*` 18 个语义词 + `models.useShare` + `models.sharedByAdmin` 从词典删除（剩 47 键，
+  仍满足 `i18n.test` 的 `keys >= 30`）；短语表删 28 条（26 条随功能下线 + 2 条通用词
+  `分享配置` / `分享`）。**那两条通用词必须删**：短语替换是子串改写，留着会把没删干净的中文
+  句子里塞进英文片段（实测 `还没有分享配置。` → `还没有Shared profile。`，i18n 回归当场抓到）。
+- 资源：删除 `assets/screenshot-shares.png`，`tests/live/shot-features.mjs` 去掉对应捕获。
+
+**新增行为：首次启动清理历史分享记录（不可逆）**
+`purgeShareRecords()` 在 init 里、`state.ready = true` **之前**执行：用凭据服务的 `listRecords()`
+挑出 `profile-master` 与 `profile-shared-* / -grants-* / -received-* / -usage-*` 逐条 `deleteRecord`，
+再把仍把默认指向已删分享的 `profile-default-*` 规范化为 `{v:1}`（于是该账号回到 INV-3 的「未配置即
+阻断」，而不是留一个解析不到的悬挂引用）。键名匹配走 `model-profiles.ts` 导出的
+`isLegacyShareKey()`——**键形状归存储层所有**，清理器与写入者必须共用同一套前缀，否则会误删私有配置。
+私有配置、KDF 参数、uid 映射、归属表、邀请码、用户记录都不在删除范围内；清理失败只警告不阻断启动；
+清理条数写进 init 日志（`step=purge-shares:removed=N normalized-default=M`）便于审计。
+
+**顺带补的洞（保留名）**：`userRecordKey` 过去只把 `ownership` / `invites` / `retired-users` 列为保留名，
+而 `profile-uids`（在用）与 `profile-master`（历史）都是**合法用户名**能撞上的记录键。现在保留名单加上
+这两项并把 `profile-` 前缀整体禁用（撞名的账号自动落到 `user-<sha256>` 哈希键，行为不变、只是不再覆盖
+记录），host-smoke 的新增场景对此有断言。
+
+**测试改写**：security-suite 的 SHARE 分类由「403/清单不泄露密钥材料」改为**八个方法对普通用户与
+管理员一律 404 `未知方法`** + 404 响应不含密钥材料（共 10 项，404 而不是 403 也要断言，否则将来误加回
+半个接口无人发现）；AUTHZ 的方法清单去掉三个 `invite*`/`share*` 类误列；`profile-crypto` 删掉
+主密钥与分享托管、授权表三类用例；`profile-envelope` 的「服务端没有一把密钥能解开私有配置」改用
+陌生 KEK 断言（主密钥已不存在）；`profile-keys` 改写成两条私有记录写入；`profile-service` 删掉
+「管理员分享」「分享用量」两个用例并把 `source: 'own'` 期望改为「不再有 source 判别式」；
+`client-smoke` 的 `auth-shares` 断言反转为「面板不再注册」；`i18n.test` 的两处分享夹具改为
+`models.setDefault` 与「分享短语已从表里消失且保持原文」。
+**host-smoke 新增 22 号场景**：播种五种历史分享记录 + 一个指向分享的默认配置 → `apply()` →
+断言残留被清、私有与 uid 与用户记录完好、默认配置退回未配置、用户名 `profile-uids` 建号成功且不覆盖
+保留记录（落哈希键）。
+
+**文档**：`docs/DETAIL.md` / `DETAIL.zh.md`（模型页一行、预览区去掉分享图、移植来源注明分享能力在
+0.0.4 下线）、`docs/SECURITY.md`（摘要、角色威胁表删「被授权使用分享的用户」、密钥托管表删「管理员分享
+的配置」、INV-3 去掉「也未被分享」、INV-4 改为删除/替换配置立即失效、权限表三行合并为两行）、
+`docs/ARCHITECTURE.md`（三块 UI 改两块、存储与服务职责、两个记录键行标为历史键）、
+`docs/OPERATIONS.md`（落盘表改历史键 + §5 新增「不可逆清理、升级前必须备份、回滚需重新分享」条目）、
+`README.md`（简介、模块表、已知限制加一条、验收加 0.0.4）、根 README 索引行无需改（简介不含分享）。
+`docs/RBAC-MODEL-PROFILES.md`、`docs/ROADMAP.md`、`docs/STORE-EVIDENCE.md`、两份兼容性文档与
+`docs/UPSTREAM-CHANGELOG.md` 是上游设计/证据记录，正文保持原样。
+`docs/SECURITY-VERIFICATION.md` §2 由 `node scripts/docs-matrix.mjs` 依新套件结果重建
+（**160/160 通过、17 个分类**），`scripts/docs-matrix.mjs` 的 SHARE 分类标题同步改为
+「分享已下线（八个方法一律 404）」。
+
+**验收**：`tsc` 两套零错误；`npm test` **22/22 步骤全绿**（security-suite 17 分类全通过，SHARE 10/10）；
+`node scripts/check-manifest.mjs` **78 条断言**通过（DETAIL 两篇各 4 图，全部存在且被 `files` 覆盖）；
+`npm pack --dry-run` 36 文件、`assets/` 仅剩 4 张截图；一次性真实 DSH 0.2.3-alpha.3 实例端到端
+**28/28 项 PASS**（新增两条：管理员 `shareOwn` → 404、404 响应不含密钥材料）。
+真实宿主还暴露了一处本地化事实：`/auth/rpc/*` 的错误文案按**请求语言**渲染（用户偏好 →
+`Accept-Language` → 缺省 en），所以实机上是 `Unknown method`，而离线替身钉住 `zh-CN` 时是
+`未知方法`；端到端断言因此只锁状态码与「不泄露密钥材料」，不锁某一种语言的措辞。
+
 ## 0.0.3 — 移除自助注册与邀请码；界面截图纳入打包
 
 **决定**（用户确认）：自助注册**彻底删除**代码，不留开关；邀请码体系**一并下线**（注册没了它就没有意义）。

@@ -37,7 +37,7 @@ import {
   summarizePasskey,
 } from './webauthn.js'
 import type { PasskeyRelyingParty, RelyingPartyIssue, StoredPasskey } from './webauthn.js'
-import { ProfileStore } from './model-profiles.js'
+import { ProfileStore, isLegacyShareKey } from './model-profiles.js'
 import { KekRegistry } from './profile-kek.js'
 import { localeFromAcceptLanguage, translateHtml, translatePhrase, type Locale } from './i18n.js'
 import { ProfileService } from './profile-service.js'
@@ -443,7 +443,9 @@ const COOKIE_NAME = 'webauth_' + (() => {
     const RP_NAME = envText(PASSKEY_ENV.DSH_AUTH_RP_NAME)?.slice(0, 64) ?? 'DeepSeek Harness'
     const RP_ID_OVERRIDE = envText(PASSKEY_ENV.DSH_AUTH_RP_ID)
     const ORIGIN_OVERRIDE = envText(PASSKEY_ENV.DSH_AUTH_ORIGIN)
-    const userRecordKey = (username: string): string => SCOPE + '/' + (/^[a-z][a-z0-9-]*$/.test(username) && !['ownership', 'invites', 'retired-users'].includes(username)
+    const RESERVED_RECORDS = ['ownership', 'invites', 'retired-users', 'profile-uids', 'profile-master']
+    const userRecordKey = (username: string): string => SCOPE + '/' + (/^[a-z][a-z0-9-]*$/.test(username)
+      && !RESERVED_RECORDS.includes(username) && !username.startsWith('profile-')
       ? username : 'user-' + createHash('sha256').update(username).digest('hex'))
 
     // ============ 纯 JS 密码学（沙箱无 crypto/Buffer） ============
@@ -624,7 +626,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
     // 每次 RPC 新建实例会把绑定丢掉，解锁后立刻又变成 locked。store 就绪后（或换了实例）重建一次。
     /**
      * 服务端代查 DeepSeek 兼容接口的余额：只回数字，Key 永不外传。
-     * baseURL 由配置提供（第 1 项要求创建分享时填写），缺省用官方地址。
+     * baseURL 由配置提供，缺省用官方地址。
      */
     const deepseekBalanceFetcher = async (apiKey: string, baseUrl?: string): Promise<{ currency: string; total: number; granted?: number; toppedUp?: number } | null> => {
       const origin = (baseUrl === undefined || baseUrl.trim() === '' ? 'https://api.deepseek.com' : baseUrl.trim()).replace(/\/+$/, '')
@@ -680,9 +682,9 @@ const COOKIE_NAME = 'webauth_' + (() => {
     }
 
     // ============ R1-ii：按用户配置的 provider 路由 ============
-    // 每条"自有配置"与"对外分享的配置"对应宿主里的一条 provider 路由；路由的 resolveAuth 在调用瞬间
-    // 从我们自己的加密存储解密 Key（私有→会话 KEK；分享→服务端主密钥）。宿主缺包时明确报错并停用该路径，
-    // 不影响其余功能（Q2 阻断仍然生效）。
+    // 每条"自有配置"对应宿主里的一条 provider 路由；路由的 resolveAuth 在调用瞬间
+    // 从我们自己的加密存储解密 Key（口令派生 KEK，未解锁即 fail-closed）。宿主缺包时明确报错并停用
+    // 该路径，不影响其余功能（Q2 阻断仍然生效）。
     let routeRegistry: UserRouteRegistry | null = null
     /** profileId → 归属 uid，用于同步时释放已失效的路由。 */
     const routeOwner = new Map<string, string>()
@@ -694,7 +696,6 @@ const COOKIE_NAME = 'webauth_' + (() => {
       const desired = new Set<string>()
       try {
         for (const meta of await service.listProfiles(uid)) {
-          if (meta.source !== 'own') continue
           desired.add(meta.profileId)
           registry.ensure({
             profileId: meta.profileId,
@@ -706,19 +707,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
           })
           routeOwner.set(meta.profileId, uid)
         }
-        for (const shared of await service.listGrantedProfiles(uid)) {
-          desired.add(shared.profileId)
-          registry.ensure({
-            profileId: shared.profileId,
-            routeId: routeIdOf(shared.profileId),
-            label: shared.label,
-            model: shared.model,
-            // 分享配置由服务端主密钥托管：所有者离线时被授权者仍可调用。
-            resolveKey: () => service.resolveSharedKeyUnattended(uid, shared.profileId),
-          })
-          routeOwner.set(shared.profileId, uid)
-        }
-        // 释放该用户名下已不存在的配置（删除配置、取消分享）
+        // 释放该用户名下已不存在的配置（删除配置）
         for (const [profileId, owner] of [...routeOwner.entries()]) {
           if (owner !== uid || desired.has(profileId)) continue
           registry.dispose(profileId)
@@ -1001,6 +990,46 @@ const COOKIE_NAME = 'webauth_' + (() => {
     // 事件流（events.mux/host WebSocket）无法在网关层逐帧过滤，属已知边界。
     const OWNERSHIP_KEY = SCOPE + '/ownership'
     state.owners = { sessions: new Map(), workspaces: new Map() }
+
+    /**
+     * 0.0.4：分享能力已下线的历史残留清理。
+     *
+     * 只按精确键名 / 前缀删我们自己写过的分享记录（主密钥、已分享配置、授权表、接收表、用量表），
+     * 绝不碰私有配置、KDF 参数、uid 映射、默认配置、归属表、邀请码与用户记录。清理是不可逆的：
+     * 回滚到 0.0.3 及更早版本时分享需要重新创建，因此运维手册 §5 要求先备份 DSH_HOME。
+     * 任何一步失败都只警告并继续——登录、私有配置与网关都不依赖这些记录存在过。
+     */
+    async function purgeShareRecords(): Promise<void> {
+      if (store === null) return
+      const c = ctx.get('credentials') as CredentialsService | undefined
+      if (typeof c?.listRecords !== 'function' || typeof c.deleteRecord !== 'function') return
+      try {
+        const entries = await c.listRecords()
+        const doomed = entries.map(entry => entry.key).filter(key => isLegacyShareKey(key))
+        for (const key of doomed) await c.deleteRecord(key)
+        // 仍把默认指向已删除分享的账号退回「未配置」：留着会让调用解析不到（Q2 的阻断语义）
+        let normalized = 0
+        for (const entry of entries) {
+          const key = entry.key
+          if (!key.startsWith(`${SCOPE}/profile-default-`) || isLegacyShareKey(key)) continue
+          const raw = await store.readRaw(key)
+          if (raw === undefined) continue
+          let doc: { profileId?: string; share?: unknown }
+          try { doc = JSON.parse(raw) as { profileId?: string; share?: unknown } } catch { continue }
+          if (doc.share === undefined) continue
+          await store.writeRaw(key, JSON.stringify({ v: 1, ...(doc.profileId === undefined ? {} : { profileId: doc.profileId }) }))
+          normalized += 1
+        }
+        if (doomed.length > 0 || normalized > 0) {
+          const summary = `removed=${String(doomed.length)} normalized-default=${String(normalized)}`
+          trace(`step=purge-shares:${summary}`)
+          console.log(`[webauth] 分享能力已下线，历史分享记录已清理（${summary}）`)
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        console.warn(`[webauth] 历史分享记录清理未完成（不影响登录与私有配置）: ${message}`)
+      }
+    }
 
     async function loadOwnership(): Promise<void> {
       if (store === null) return
@@ -2141,92 +2170,10 @@ const COOKIE_NAME = 'webauth_' + (() => {
             sendJson(res, done ? 200 : 404, done ? { ok: true } : { error: '配置不存在' })
           })
           return
-        case 'shareList':
-          await runProfile(async (service, uid) => {
-            sendJson(res, 200, { ok: true, shares: await service.listShares(uid) })
-          })
-          return
-        case 'shareSelect':
-          await runProfile(async (service, uid) => {
-            const done = await service.selectShare(uid, str(args.ownerUid, 80), str(args.profileId, 80))
-            sendJson(res, done ? 200 : 404, done ? { ok: true } : { error: '分享不存在或未授予' })
-          })
-          return
-        case 'shareOwn':
-          if (!requireAdmin()) return
-          await runProfile(async (service, uid) => {
-            sendJson(res, 200, { ok: true, shared: await service.listGrantedProfiles(uid) })
-          })
-          return
         case 'profileTestKey':
           await runProfile(async (service) => {
             const result = await service.testKey(typeof args.apiKey === 'string' ? args.apiKey : '', str(args.baseUrl, 200) === '' ? undefined : str(args.baseUrl, 200))
             sendJson(res, result.ok ? 200 : 400, result.ok ? { ok: true, balance: result.balance } : { ok: false, error: result.error })
-          })
-          return
-        case 'shareCreate':
-          if (!requireAdmin()) return
-          await runProfile(async (service, uid) => {
-            const created = await service.createShared(uid, {
-              label: str(args.label, 60) || '分享配置',
-              provider: str(args.provider, 40) || 'deepseek',
-              model: str(args.model, 80),
-              ...(str(args.baseUrl, 200) === '' ? {} : { baseUrl: str(args.baseUrl, 200) }),
-              apiKey: typeof args.apiKey === 'string' ? args.apiKey : '',
-            })
-            await syncRoutesFor(uid)
-            audit('shareCreate', who, who)
-            sendJson(res, 200, { ok: true, profileId: created.profileId })
-          })
-          return
-        case 'shareGrant': {
-          if (!requireAdmin()) return
-          const target = str(args.username, 60)
-          const targetUid = target === '' || store === null ? undefined : await new ProfileStore(store).uidOf(target)
-          if (targetUid === undefined) { sendJson(res, 404, { error: '目标用户不存在或尚未分配配置标识' }); return }
-          await runProfile(async (service, uid) => {
-            const done = await service.grantShare(uid, who, targetUid, str(args.profileId, 80))
-            if (done) await syncRoutesFor(uid)
-            if (done) audit('shareGrant', who, target)
-            sendJson(res, done ? 200 : 404, done ? { ok: true } : { error: '分享配置不存在' })
-          })
-          return
-        }
-        case 'shareRevoke': {
-          if (!requireAdmin()) return
-          const target = str(args.username, 60)
-          const targetUid = target === '' || store === null ? undefined : await new ProfileStore(store).uidOf(target)
-          if (targetUid === undefined) { sendJson(res, 404, { error: '目标用户不存在' }); return }
-          await runProfile(async (service, uid) => {
-            await service.revokeShare(uid, targetUid, str(args.profileId, 80))
-            audit('shareRevoke', who, target)
-            sendJson(res, 200, { ok: true })
-          })
-          return
-        }
-        case 'shareGrants': {
-          if (!requireAdmin()) return
-          await runProfile(async (service, uid) => {
-            // 授权表里只有 uid：映射回用户名，界面才能直接显示"授权给了谁"并给出撤销按钮。
-            const byUid = new Map<string, string>()
-            for (const username of state.users.keys()) {
-              const targetUid = await service.uidOfName(username)
-              if (targetUid !== undefined) byUid.set(targetUid, username)
-            }
-            const grants = (await service.grantsOf(uid)).map(entry => ({
-              username: byUid.get(entry.targetUid) ?? entry.targetUid.slice(0, 8),
-              targetUid: entry.targetUid,
-              profileIds: entry.profileIds,
-              updatedAt: entry.updatedAt,
-            }))
-            sendJson(res, 200, { ok: true, grants })
-          })
-          return
-        }
-        case 'shareUsage':
-          if (!requireAdmin()) return
-          await runProfile(async (service, uid) => {
-            sendJson(res, 200, { ok: true, usage: await service.usageFor(uid) })
           })
           return
         case 'balanceQueryAll':
@@ -2562,6 +2509,9 @@ const COOKIE_NAME = 'webauth_' + (() => {
           const retired = await store.readRaw(SCOPE + '/retired-users')
           if (retired !== undefined) state.retiredUsers = new Set(JSON.parse(retired))
           await loadOwnership()
+          // 0.0.4：分享能力下线。首次启动时清掉历史分享记录（主密钥 / 已分享配置 / 授权表 /
+          // 接收表 / 用量表），并把仍把默认指向分享的账号退回「未配置」。删除不可逆。
+          await purgeShareRecords()
         }
         await bootstrap()
         await loadSessions()
@@ -2673,7 +2623,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
           },
           claimSession: setSessionOwner,
           claimWorkspace: setWorkspaceOwner,
-          // R2：普通用户可见的模型 = 自有配置 + 收到的分享。管理员由策略层直接绕过。
+          // R2：普通用户可见的模型 = 自己的配置（分享能力已在 0.0.4 下线）。管理员由策略层直接绕过。
           // 从未配置任何模型的用户得到空授权（目录为空、切换模型被拒）——这就是 Q2 的"阻断使用"。
           // 这里只读元数据（provider/model），不需要解锁，也不接触任何 Key。
           async entitlement(principal: Principal) {
@@ -2682,8 +2632,8 @@ const COOKIE_NAME = 'webauth_' + (() => {
             const uid = await new ProfileStore(store).uidOf(principal.username)
             if (uid === undefined) return { providers: [], models: [] }
             const profiles = await service.listProfiles(uid)
-            // provider 必须是**宿主里的路由 id**（R1-ii：每条配置一条路由）；收到的分享形如 ownerUid/profileId。
-            const routeOf = (meta: { profileId: string }) => routeIdOf(String(meta.profileId).split('/').pop() ?? meta.profileId)
+            // provider 必须是**宿主里的路由 id**（R1-ii：每条配置一条路由）
+            const routeOf = (meta: { profileId: string }) => routeIdOf(meta.profileId)
             return {
               providers: [...new Set(profiles.map(routeOf))],
               models: profiles.map(meta => ({ provider: routeOf(meta), model: meta.model })),

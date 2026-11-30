@@ -1,7 +1,7 @@
 // WP4 单测：信封加密、会话 KEK 注册表、改密重包裹，以及"无单一服务端密钥可解私有配置"。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadMasterKey, openShared } from '../lib/model-profiles.js'
+import { openUnder } from '../lib/model-profiles.js'
 import {
   KekRegistry, deriveUserKek, ensureUserKdf, openPrivateWithKek, rewrapWithKek, sealPrivateWithKek,
 } from '../lib/profile-kek.js'
@@ -52,16 +52,17 @@ test('envelope round-trips, and every deviation is refused', async () => {
   await assert.rejects(() => openPrivateWithKek(kek, ALICE, 'p1', { ...wrappedDek, ct: flippedDek.toString('base64') }, sealed))
 })
 
-test('no single server-side key opens a private profile, and nothing plaintext is stored', async () => {
+// 分享下线后服务端不再有主密钥：私有配置只能由本人口令派生的 KEK 解开。
+test('no server-side key opens a private profile, and nothing plaintext is stored', async () => {
   const seam = memorySeam()
-  const master = await loadMasterKey(seam)
+  const stranger = new Uint8Array(32)
   const { salt, iterations } = await ensureUserKdf(seam, ALICE, ITER)
   const kek = await deriveUserKek('alice-pw', salt, iterations)
   const { wrappedDek, sealed } = await sealPrivateWithKek(kek, ALICE, 'p1', SECRET)
 
-  // 服务端主密钥解不开 wrappedDek，也解不开 API Key 密文
-  await assert.rejects(() => openShared(master, ALICE, 'p1', wrappedDek))
-  await assert.rejects(() => openShared(master, ALICE, 'p1', sealed))
+  // 任何非本人 KEK 都解不开 wrappedDek 与 API Key 密文（GCM 认证失败）
+  await assert.rejects(() => openUnder(stranger, `${ALICE}/p1`, wrappedDek))
+  await assert.rejects(() => openUnder(stranger, `${ALICE}/p1`, sealed))
 
   // 落盘内容既无明文 Key，也无明文 DEK
   await seam.writeRaw(`webauth/profile-private/${ALICE}`, JSON.stringify({ v: 1, profiles: [{ profileId: 'p1', wrappedDek, sealed }] }))

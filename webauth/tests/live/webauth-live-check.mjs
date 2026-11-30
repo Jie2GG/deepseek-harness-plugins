@@ -182,6 +182,19 @@ async function main() {
     const home = await request('/', { headers: { cookie } })
     check('登录后 GET / 由宿主返回 index.html（200）', home.status === 200 && /<html/i.test(home.text), `status=${String(home.status)} len=${String(home.text.length)}`)
     check('index 里注入了本插件的客户端模块', home.text.includes('@jie2gg/dsh-plugin-webauth'), '缺少模块 id')
+    // 0.0.4：分享能力下线——已登录管理员调用旧的分享接口必须得到「未知方法」404。
+    const shareGone = await request('/auth/rpc/shareOwn', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' })
+    // 错误文案按请求语言渲染（离线替身钉住 zh-CN，真实宿主缺省 en），
+    // 因此断言状态码 + 下线信号 + 不泄露密钥材料，而不是某一种语言的措辞。
+    const shareGoneBody = shareGone.text.slice(0, 120)
+    let shareGoneJson = {}
+    try { shareGoneJson = JSON.parse(shareGone.text) } catch { /* 非 JSON 时保留空对象 */ }
+    check('管理员 shareOwn → 404（分享已下线）',
+      shareGone.status === 404 && ['未知方法', 'Unknown method'].includes(shareGoneJson.error),
+      `status=${String(shareGone.status)} body=${shareGoneBody}`)
+    check('404 响应不含密钥材料与内部实现细节',
+      !shareGoneBody.includes('sk-') && !shareGoneBody.includes('sealed') && !shareGoneBody.includes('wrappedDek'),
+      shareGoneBody)
     const me = await request('/auth/rpc/me', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' })
     check('本插件自有 RPC 可用（me → admin）', me.status === 200 && JSON.parse(me.text).me?.role === 'admin', `status=${String(me.status)} body=${me.text.slice(0, 160)}`)
 

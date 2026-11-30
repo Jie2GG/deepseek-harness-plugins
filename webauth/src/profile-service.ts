@@ -4,13 +4,13 @@
  * 不变量（见 docs/RBAC-MODEL-PROFILES.md）：
  * - **Key 永不回传**：读接口只返回元数据（`hasKey` / `hint`），密文字段一律剥离（INV-1/INV-3）。
  * - **跨用户读取拒绝**：私有读取经 `assertSameUser`；R1 解析只认"会话属主 == 配置所有者"。
- * - **无配置即阻断**（Q2）：既无自有配置也无选中的分享时返回明确阻断原因，**不**回退部署级配置。
+ * - **无配置即阻断**（Q2）：没有任何自有配置时返回明确阻断原因，**不**回退部署级配置。
  * - **无主体会话**（Q11(c)）：解析器接受父会话 id 回退（子代理继承父会话所属用户）。
  * - **余额只返回数字**：服务端代查 + 60s 缓存 + 每用户最小间隔限流。
  */
 import {
-  ProfileStore, keyHint, loadMasterKey, openShared, profileKey, sealShared,
-  type PrivateProfile, type ProfileSeam, type ReceivedShare, type SharedProfile,
+  ProfileStore, keyHint, profileKey,
+  type PrivateProfile, type ProfileSeam,
 } from './model-profiles.js'
 import {
   deriveUserKek, ensureUserKdf, newUserKdf, openPrivateWithKek, readUserKdf, rewrapWithKek,
@@ -18,14 +18,7 @@ import {
 } from './profile-kek.js'
 
 const keyDefault = (uid: string): string => profileKey(`profile-default-${uid}`)
-const keyUsage = (uid: string): string => profileKey(`profile-usage-${uid}`)
-const MAX_COUNTER = Number.MAX_SAFE_INTEGER
 
-/** 分享用量：所有者 uid → { 被授权者 uid → { 配置 id → 计数 } }。 */
-interface UsageDoc {
-  readonly v: 1
-  usage: Record<string, Record<string, { calls: number; tokens: number; updatedAt: string }>>
-}
 const BALANCE_TTL_MS = 60_000
 const BALANCE_MIN_INTERVAL_MS = 5_000
 
@@ -38,8 +31,6 @@ export interface ProfileMeta {
   readonly hint: string
   readonly hasKey: boolean
   readonly isDefault: boolean
-  readonly source: 'own' | 'shared'
-  readonly ownerName?: string
 }
 
 export interface BalanceResult {
@@ -51,7 +42,7 @@ export interface BalanceResult {
 }
 
 export type KeyResolution =
-  | { readonly ok: true; readonly apiKey: string; readonly provider: string; readonly model: string; readonly source: 'own' | 'shared' }
+  | { readonly ok: true; readonly apiKey: string; readonly provider: string; readonly model: string }
   | { readonly ok: false; readonly reason: 'no-session' | 'no-profile' | 'locked' }
 
 export interface ProfileServiceDeps {
@@ -71,7 +62,6 @@ export interface ProfileServiceDeps {
 interface DefaultDoc {
   readonly v: 1
   readonly profileId?: string
-  readonly share?: { readonly ownerUid: string; readonly profileId: string }
 }
 
 const ownMeta = (profile: PrivateProfile | Omit<PrivateProfile, 'sealed' | 'wrappedDek'>, isDefault: boolean): ProfileMeta => ({
@@ -83,7 +73,6 @@ const ownMeta = (profile: PrivateProfile | Omit<PrivateProfile, 'sealed' | 'wrap
   hint: profile.hint,
   hasKey: true,
   isDefault,
-  source: 'own',
 })
 
 export class ProfileService {
@@ -96,17 +85,11 @@ export class ProfileService {
   /** "当前密码"失焦校验的失败节流（每用户）。 */
   private readonly verifyState = new Map<string, { fails: number; until: number }>()
   private readonly tokenByUid = new Map<string, string>()
-  private master?: Uint8Array<ArrayBuffer>
 
   constructor(private readonly deps: ProfileServiceDeps) {}
 
   private now(): number {
     return this.deps.now?.() ?? Date.now()
-  }
-
-  private async masterKey(): Promise<Uint8Array<ArrayBuffer>> {
-    if (this.master === undefined) this.master = await loadMasterKey(this.deps.seam)
-    return this.master
   }
 
   private tokenOf(uid: string): string {
@@ -207,7 +190,7 @@ export class ProfileService {
     }
     await this.deps.store.writePrivate(uid, record)
     const doc = await this.readDefault(uid)
-    const isDefault = doc.profileId === undefined && doc.share === undefined
+    const isDefault = doc.profileId === undefined
     if (isDefault) await this.writeDefault(uid, { v: 1, profileId })
     return ownMeta(record, isDefault)
   }
@@ -236,14 +219,14 @@ export class ProfileService {
     }
     await this.deps.store.writePrivate(uid, next)
     const doc = await this.readDefault(uid)
-    return ownMeta(next, doc.share === undefined && doc.profileId === profileId)
+    return ownMeta(next, doc.profileId === profileId)
   }
 
   async removeProfile(uid: string, profileId: string): Promise<boolean> {
     if (await this.deps.store.readPrivate(uid, uid, profileId) === undefined) return false
     await this.deps.store.removePrivate(uid, profileId)
     const doc = await this.readDefault(uid)
-    if (doc.profileId === profileId) await this.writeDefault(uid, doc.share === undefined ? { v: 1 } : { v: 1, share: doc.share })
+    if (doc.profileId === profileId) await this.writeDefault(uid, { v: 1 })
     return true
   }
 
@@ -253,39 +236,13 @@ export class ProfileService {
     return true
   }
 
-  /** 自有配置 + 收到的分享（全部为元数据，无任何密文字段）。 */
+  /** 自有配置（全部为元数据，无任何密文字段）。 */
   async listProfiles(uid: string): Promise<ProfileMeta[]> {
     const doc = await this.readDefault(uid)
     const own = await this.deps.store.listPrivate(uid, uid)
-    const metas = own.map(profile => ownMeta(profile, doc.share === undefined && doc.profileId === profile.profileId))
-    for (const share of await this.deps.store.readReceived(uid)) {
-      metas.push({
-        profileId: `${share.ownerUid}/${share.profileId}`,
-        label: share.label, provider: share.provider, model: share.model,
-        hint: '—', hasKey: true,
-        isDefault: doc.share !== undefined && doc.share.ownerUid === share.ownerUid && doc.share.profileId === share.profileId,
-        source: 'shared', ownerName: share.ownerName,
-      })
-    }
+    const metas = own.map(profile => ownMeta(profile, doc.profileId === profile.profileId))
     return metas
   }
-
-  // ---- 收到的分享 ----
-
-  async listShares(uid: string): Promise<ReceivedShare[]> {
-    return await this.deps.store.readReceived(uid)
-  }
-
-  async selectShare(uid: string, ownerUid: string, profileId: string): Promise<boolean> {
-    const shares = await this.deps.store.readReceived(uid)
-    if (!shares.some(share => share.ownerUid === ownerUid && share.profileId === profileId)) return false
-    await this.writeDefault(uid, { v: 1, share: { ownerUid, profileId } })
-    await this.deps.store.writeReceived(uid, shares.map(share => ({
-      ...share, selected: share.ownerUid === ownerUid && share.profileId === profileId,
-    })))
-    return true
-  }
-
   // ---- R1：按会话解析 Key ----
 
   async resolveKeyForSession(sessionId: string | undefined, parentSessionId?: string): Promise<KeyResolution> {
@@ -296,16 +253,6 @@ export class ProfileService {
     if (uid === undefined) return { ok: false, reason: 'no-profile' }
     const doc = await this.readDefault(uid)
 
-    if (doc.share !== undefined) {
-      const shared = (await this.deps.store.listShared(doc.share.ownerUid))
-        .find(profile => profile.profileId === doc.share?.profileId)
-      if (shared === undefined) return { ok: false, reason: 'no-profile' }
-      return {
-        ok: true,
-        apiKey: await openShared(await this.masterKey(), doc.share.ownerUid, shared.profileId, shared.sealed),
-        provider: shared.provider, model: shared.model, source: 'shared',
-      }
-    }
     if (doc.profileId === undefined) return { ok: false, reason: 'no-profile' }
     const profile = await this.deps.store.readPrivate(uid, uid, doc.profileId)
     if (profile?.wrappedDek === undefined) return { ok: false, reason: 'no-profile' }
@@ -314,86 +261,8 @@ export class ProfileService {
     return {
       ok: true,
       apiKey: await openPrivateWithKek(kek, uid, profile.profileId, profile.wrappedDek, profile.sealed),
-      provider: profile.provider, model: profile.model, source: 'own',
+      provider: profile.provider, model: profile.model,
     }
-  }
-
-  // ---- 分享管理（所有者侧；WP5 扩展用量） ----
-
-  async createShared(
-    ownerUid: string,
-    input: { label: string; provider: string; model: string; baseUrl?: string; apiKey: string },
-  ): Promise<{ profileId: string }> {
-    const profileId = crypto.randomUUID()
-    const sealed = await sealShared(await this.masterKey(), ownerUid, profileId, input.apiKey)
-    const now = new Date(this.now()).toISOString()
-    await this.deps.store.writeShared(ownerUid, {
-      profileId, label: input.label, provider: input.provider, model: input.model,
-      ...(input.baseUrl === undefined ? {} : { baseUrl: input.baseUrl }),
-      hint: keyHint(input.apiKey), sealed, createdAt: now, updatedAt: now,
-    } satisfies SharedProfile)
-    return { profileId }
-  }
-
-  /** 授予：写授权表并在被授权者侧投放一条分享（不含 Key）。 */
-  async grantShare(ownerUid: string, ownerName: string, targetUid: string, profileId: string): Promise<boolean> {
-    const profile = (await this.deps.store.listShared(ownerUid)).find(item => item.profileId === profileId)
-    if (profile === undefined) return false
-    const table = await this.deps.store.readGrants(ownerUid)
-    const entry = table.grants[targetUid]?.profileIds ?? []
-    table.grants[targetUid] = {
-      profileIds: [...new Set([...entry, profileId])],
-      updatedAt: new Date(this.now()).toISOString(),
-    }
-    await this.deps.store.writeGrants(ownerUid, table)
-    const received = await this.deps.store.readReceived(targetUid)
-    if (!received.some(share => share.ownerUid === ownerUid && share.profileId === profileId)) {
-      received.push({ ownerUid, ownerName, profileId, label: profile.label, provider: profile.provider, model: profile.model, selected: false })
-      await this.deps.store.writeReceived(targetUid, received)
-    }
-    return true
-  }
-
-  /** 撤销：立即生效（清授权、清被授权者侧分享、解除默认选择 → 下次调用 fail-closed）。 */
-  async revokeShare(ownerUid: string, targetUid: string, profileId: string): Promise<void> {
-    const table = await this.deps.store.readGrants(ownerUid)
-    const entry = table.grants[targetUid]
-    if (entry !== undefined) {
-      table.grants[targetUid] = {
-        profileIds: entry.profileIds.filter(id => id !== profileId),
-        updatedAt: new Date(this.now()).toISOString(),
-      }
-      await this.deps.store.writeGrants(ownerUid, table)
-    }
-    await this.deps.store.writeReceived(targetUid,
-      (await this.deps.store.readReceived(targetUid)).filter(share => !(share.ownerUid === ownerUid && share.profileId === profileId)))
-    const doc = await this.readDefault(targetUid)
-    if (doc.share !== undefined && doc.share.ownerUid === ownerUid && doc.share.profileId === profileId) {
-      await this.writeDefault(targetUid, doc.profileId === undefined ? { v: 1 } : { v: 1, profileId: doc.profileId })
-    }
-  }
-
-  async listGrantedProfiles(ownerUid: string): Promise<Array<{ profileId: string; label: string; provider: string; model: string }>> {
-    return (await this.deps.store.listShared(ownerUid)).map(profile => ({
-      profileId: profile.profileId, label: profile.label, provider: profile.provider, model: profile.model,
-    }))
-  }
-
-  // ---- WP5：分享用量（所有者可见；不含任何 Key 材料） ----
-
-  /** 记录一次由分享配置完成的调用。计数器饱和累加，避免溢出。 */
-  async recordUsage(ownerUid: string, targetUid: string, profileId: string, tokens?: number): Promise<void> {
-    const doc = await this.readUsage(ownerUid)
-    const byTarget = doc.usage[targetUid] ?? {}
-    const current = byTarget[profileId] ?? { calls: 0, tokens: 0 }
-    const addTokens = Number.isFinite(tokens) && (tokens as number) > 0 ? Math.floor(tokens as number) : 0
-    byTarget[profileId] = {
-      calls: Math.min(current.calls + 1, MAX_COUNTER),
-      tokens: Math.min(current.tokens + addTokens, MAX_COUNTER),
-      updatedAt: new Date(this.now()).toISOString(),
-    }
-    doc.usage[targetUid] = byTarget
-    await this.deps.seam.writeRaw(keyUsage(ownerUid), JSON.stringify(doc))
   }
 
   /**
@@ -416,36 +285,6 @@ export class ProfileService {
     this.verifyState.delete(uid)
     return { ok: true }
   }
-
-  /** 所有者视角的授权表：每条分享被授予给了哪些用户（未使用过也在此列出）。 */
-  async grantsOf(ownerUid: string): Promise<Array<{ targetUid: string; profileIds: string[]; updatedAt: string }>> {
-    const table = await this.deps.store.readGrants(ownerUid)
-    return Object.entries(table.grants).map(([targetUid, entry]) => ({
-      targetUid,
-      profileIds: entry.profileIds,
-      updatedAt: entry.updatedAt,
-    }))
-  }
-
-  /** 所有者视角的用量汇总：谁用了哪条分享、多少次、多少 token。 */
-  async usageFor(ownerUid: string): Promise<Array<{ targetUid: string; profileId: string; calls: number; tokens: number; updatedAt: string }>> {
-    const doc = await this.readUsage(ownerUid)
-    const rows: Array<{ targetUid: string; profileId: string; calls: number; tokens: number; updatedAt: string }> = []
-    for (const [targetUid, byProfile] of Object.entries(doc.usage)) {
-      for (const [profileId, counters] of Object.entries(byProfile)) {
-        rows.push({ targetUid, profileId, calls: counters.calls, tokens: counters.tokens, updatedAt: counters.updatedAt })
-      }
-    }
-    return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  }
-
-  private async readUsage(ownerUid: string): Promise<UsageDoc> {
-    const raw = await this.deps.seam.readRaw(keyUsage(ownerUid))
-    if (raw === undefined) return { v: 1, usage: {} }
-    const parsed = JSON.parse(raw) as UsageDoc
-    return parsed.v === 1 && typeof parsed.usage === 'object' && parsed.usage !== null ? parsed : { v: 1, usage: {} }
-  }
-
   // ---- 余额 ----
 
   async balanceOf(
@@ -455,13 +294,13 @@ export class ProfileService {
     if (fetcher === undefined) return { error: 'unavailable' }
     const doc = await this.readDefault(uid)
     const now = this.now()
-    const cacheKey = doc.share !== undefined ? `${doc.share.ownerUid}/${doc.share.profileId}` : `${uid}/${profileId ?? doc.profileId ?? ''}`
+    const cacheKey = `${uid}/${profileId ?? doc.profileId ?? ''}`
     const cached = this.balanceCache.get(cacheKey)
     if (cached !== undefined && now - cached.fetchedAt < BALANCE_TTL_MS) return cached
     if (options?.bulk !== true && now - (this.lastBalanceAt.get(uid) ?? 0) < BALANCE_MIN_INTERVAL_MS) return { error: 'rate-limited' }
 
     // 私有配置的口令派生密钥只在本人会话内存中：未解锁时明确告知"需先解锁"（而不是误报"未选择配置"）
-    if (doc.share === undefined && this.kekOf(uid) === undefined) {
+    if (this.kekOf(uid) === undefined) {
       const target = profileId ?? doc.profileId
       if (target !== undefined) return { error: 'locked' }
     }
@@ -488,7 +327,7 @@ export class ProfileService {
     for (const meta of profiles) {
       const id = String(meta.profileId)
       // 逐条提示"需先解锁"
-      const one = await this.balanceOf(uid, meta.source === 'shared' ? undefined : id, { bulk: true })
+      const one = await this.balanceOf(uid, id, { bulk: true })
       results[id] = one
       // 依次请求，给上游留出间隔（同时避免被上游限流）
       await new Promise(resolve => setTimeout(resolve, 150))
@@ -500,12 +339,6 @@ export class ProfileService {
   private async apiKeyFor(
     uid: string, doc: DefaultDoc, profileId?: string,
   ): Promise<{ apiKey: string; baseUrl?: string } | undefined> {
-    if (doc.share !== undefined) {
-      const shared = (await this.deps.store.listShared(doc.share.ownerUid)).find(profile => profile.profileId === doc.share?.profileId)
-      if (shared === undefined) return undefined
-      const apiKey = await openShared(await this.masterKey(), doc.share.ownerUid, shared.profileId, shared.sealed)
-      return { apiKey, ...(shared.baseUrl === undefined ? {} : { baseUrl: shared.baseUrl }) }
-    }
     const target = profileId ?? doc.profileId
     if (target === undefined) return undefined
     const profile = await this.deps.store.readPrivate(uid, uid, target)
@@ -516,7 +349,7 @@ export class ProfileService {
   }
 
   /**
-   * 校验一条 Key（+可选 baseURL）是否可用——创建分享/保存配置前由界面调用。
+   * 校验一条 Key（+可选 baseURL）是否可用——保存配置前由界面调用。
    * 只返回结论与余额数字，**不回传 Key**。
    */
   async testKey(
@@ -551,10 +384,4 @@ export class ProfileService {
     return await openPrivateWithKek(kek, uid, profileId, profile.wrappedDek, profile.sealed)
   }
 
-  /** 解开**分享**配置的 Key：服务端主密钥托管，所有者离线时被授权者也可用（Q1 的分享侧）。 */
-  async resolveSharedKeyUnattended(ownerUid: string, profileId: string): Promise<string> {
-    const shared = (await this.deps.store.listShared(ownerUid)).find(profile => profile.profileId === profileId)
-    if (shared === undefined) throw new Error('分享配置不存在或已撤销')
-    return await openShared(await this.masterKey(), ownerUid, profileId, shared.sealed)
-  }
 }

@@ -823,5 +823,83 @@ if (disposers.length > 0) {
   await callE('POST', '/auth/rpc/changePassword', { oldPassword: 'boot-pw-1234', newPassword: adminPassword }, adminE2)
 }
 
+// ---- 22) 分享下线的历史残留清理（0.0.4） ----
+{
+  const serverF = legacyServer({ stub: () => modernConnection })
+  serverF.on('request', () => {})
+  const recordsF = new Map()
+  const credsF = {
+    async listRecords() { return [...recordsF.keys()].map((key) => ({ key, kind: (recordsF.get(key) || {}).kind })) },
+    async readRecord(key) { return recordsF.get(key) }
+    ,
+    async modifyRecord(key, mutate) {
+      const next = await mutate(recordsF.get(key))
+      if (next !== undefined) recordsF.set(key, next)
+      return next
+    },
+    async deleteRecord(key) { recordsF.delete(key) },
+  }
+  const fsFilesF = new Map()
+  const fsMockF = {
+    async resolve(p) { return { path: p } },
+    async writeText(target, content) { fsFilesF.set(target.path, content) },
+    async readText(target) { const v = fsFilesF.get(target.path); if (v === undefined) throw Object.assign(new Error('not found'), { code: 'FS_NOT_FOUND' }); return v },
+    async unlink(target) { fsFilesF.delete(target.path) },
+  }
+  const grant = (payload) => ({ kind: 'grant', payload: typeof payload === 'string' ? payload : JSON.stringify(payload) })
+  // 分享时代留下的五种记录 + 一个仍指向分享的默认配置 + 必须留下的私有配置与 uid 映射
+  recordsF.set('webauth/profile-master', grant({ v: 1, key: 'bW9ja2ttYXN0ZXJrZXl0aGF0aXNub3R1c2VkYW55bW9yZQ==' }))
+  recordsF.set('webauth/profile-shared-uid-admin', grant({ v: 1, profiles: [{ profileId: 'sh1', label: 'old share', provider: 'deepseek', model: 'deepseek-chat', hint: 'sk-a...1234', sealed: { v: 1, alg: 'AES-256-GCM', iv: 'x', ct: 'y' }, createdAt: 'now', updatedAt: 'now' }] }))
+  recordsF.set('webauth/profile-grants-uid-admin', grant({ v: 1, grants: { 'uid-bob': { profileIds: ['sh1'], updatedAt: 'now' } } }))
+  recordsF.set('webauth/profile-received-uid-bob', grant({ v: 1, shares: [{ ownerUid: 'uid-admin', ownerName: 'admin', profileId: 'sh1', label: 'old share', provider: 'deepseek', model: 'deepseek-chat', selected: true }] }))
+  recordsF.set('webauth/profile-usage-uid-admin', grant({ v: 1, usage: { 'uid-bob': { sh1: { calls: 3, tokens: 120, updatedAt: 'now' } } } }))
+  recordsF.set('webauth/profile-uids', grant({ v: 1, byName: { admin: 'uid-admin', bob: 'uid-bob' } }))
+  recordsF.set('webauth/profile-private-uid-bob', grant({ v: 1, profiles: [{ profileId: 'pb1', label: 'mine', provider: 'deepseek', model: 'deepseek-chat', hint: 'sk-a...1234', wrappedDek: { v: 1, alg: 'AES-256-GCM', iv: 'i', ct: 'c' }, sealed: { v: 1, alg: 'AES-256-GCM', iv: 'i', ct: 'c' }, createdAt: 'now', updatedAt: 'now' }] }))
+  recordsF.set('webauth/profile-default-uid-bob', grant({ v: 1, share: { ownerUid: 'uid-admin', profileId: 'sh1' } }))
+  const ctxF = {
+    get(n) {
+      if (n === 'credentials') return credsF
+      if (n === 'fs') return fsMockF
+      if (n === 'webServer') return serverF.host.webServer
+      if (n === 'connection') return serverF.host.connection
+      if (n === 'connection.authentication') return serverF.host.connection.authentication
+      return undefined
+    },
+    on: (event, fn) => serverF.host.on(event, fn),
+    inject: (names, cb) => serverF.host.inject(names, cb),
+    effect(cb) { cb() },
+    interval() { return () => {} },
+  }
+  apply(ctxF)
+  await new Promise((r) => setTimeout(r, 500))
+  for (const gone of ['webauth/profile-master', 'webauth/profile-shared-uid-admin', 'webauth/profile-grants-uid-admin', 'webauth/profile-received-uid-bob', 'webauth/profile-usage-uid-admin']) {
+    check('purge: 历史分享记录已清除 ' + gone.replace('webauth/', ''), !recordsF.has(gone), 'still present: ' + gone)
+  }
+  check('purge: 私有配置与 uid 映射不受影响', recordsF.has('webauth/profile-private-uid-bob') && recordsF.has('webauth/profile-uids'))
+  check('purge: 用户记录不受影响（引导 admin 仍在）', recordsF.has('webauth/admin'))
+  const leftoverDefault = JSON.parse((recordsF.get('webauth/profile-default-uid-bob') || {}).payload || '{}')
+  check('purge: 仍指向分享的默认配置退回未配置（INV-3 阻断而非悬挂引用）',
+    leftoverDefault.share === undefined && leftoverDefault.profileId === undefined, JSON.stringify(leftoverDefault))
+  // 保留名：用户名撞上仍在用的记录键时必须走哈希键，绝不覆盖记录本身
+  const boot = fsFilesF.get('webauth-bootstrap.txt') || ''
+  const adminPw = (/密码:\s+(\S+)/.exec(boot) ?? [])[1]
+  const cookieF = cookieOf(await new Promise(async (resolve) => {
+    const r = makeRes()
+    serverF.emit('request', makeReq('POST', '/auth/login', undefined, JSON.stringify({ username: 'admin', password: adminPw })), r)
+    await settled(r)
+    resolve(r)
+  }))
+  const madeReserved = await new Promise(async (resolve) => {
+    const r = makeRes()
+    serverF.emit('request', makeReq('POST', '/auth/rpc/createUser', cookieF, JSON.stringify({ username: 'profile-uids', password: 'reserved-pw-1234', role: 'user' })), r)
+    await settled(r)
+    resolve(r)
+  })
+  check('purge: 用户名 profile-uids 建号成功', madeReserved.status === 200, 'status=' + madeReserved.status)
+  const uidsAfter = JSON.parse((recordsF.get('webauth/profile-uids') || {}).payload || '{}')
+  check('purge: 保留名不会覆盖 profile-uids 记录', uidsAfter.v === 1 && uidsAfter.byName !== undefined && uidsAfter.byName['profile-uids'] === undefined,
+    JSON.stringify(uidsAfter))
+  check('purge: 保留名落到哈希键', [...recordsF.keys()].some(key => key.startsWith('webauth/user-')), [...recordsF.keys()].join(','))
+}
 console.log(failures === 0 ? '\nALL HOST SMOKE TESTS PASSED' : `\n${failures} FAILURES`)
 process.exit(failures === 0 ? 0 : 1)

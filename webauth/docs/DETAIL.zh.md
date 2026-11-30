@@ -10,7 +10,7 @@
 |---|---|
 | 浏览器打开面板 | 未登录时任何页面都会 302 跳到登录页；接口返回 401；直播通道（WebSocket）握手被拒 |
 | 【设置】→【用户管理】 | 所有用户改自己的昵称 / 邮箱 / 密码，绑定 TOTP 与通行密钥；管理员还能新增 / 删除用户、重置密码、清除他人的通行密钥 |
-| 【设置】→【模型】 | 普通用户管理**只属于自己的** provider / 模型 / API Key；管理员可把自己的模型分享给指定用户 |
+| 【设置】→【模型】 | 每个用户管理**只属于自己的** provider / 模型 / API Key；Key 只有本人解锁后才能使用，服务端与管理员都读不出明文 |
 | 【设置】→ 其它页 | 普通用户只读为主：能看清单，不能写部署级设置、不能安装 / 启停插件、不能创建 Agent 预设 |
 | 会话与工作区 | 创建时记录归属；列表只看自己的，直连他人的返回 403，管理员不受限 |
 
@@ -102,12 +102,10 @@ dsh plugin --profile web remove @jie2gg/dsh-plugin-webauth
 |---|---|
 | ![通行密钥](../assets/screenshot-passkey.png) | ![模型页](../assets/screenshot-models.png) |
 
-| 分享管理（管理员） |
-|---|
-| ![分享管理](../assets/screenshot-shares.png) |
 
 > 截图来自上游项目的一次性演示实例（0.0.3 前含注册页与引导页两张，已随功能下线移除），不含真实账号数据；通行密钥相关界面必须在 `localhost` 或域名 + HTTPS 下才会完整渲染。
 
 ## 移植来源
 
-本插件是 [`dsh-ui-auth`](https://github.com/0QwQ0/dsh-ui-auth) v0.7.2 的功能移植：全部用户体系、TOTP、通行密钥、按用户模型与分享、策略与审计逻辑都随之迁入，并按 DSH 0.2.2-rc.2 起的宿主接缝重写了传输层（不再包装 `node:http` 监听器，改用 `webServer` 路由表 + `webserver/request` / `webserver/upgrade` waterfall + `connection.authentication` 凭据校验器 + 进程内 Peer 派发）。上游版本历史见 `docs/UPSTREAM-CHANGELOG.md`。
+本插件是 [`dsh-ui-auth`](https://github.com/0QwQ0/dsh-ui-auth) v0.7.2 的功能移植：全部用户体系、TOTP、通行密钥、按用户模型加密存储、策略与审计逻辑都随之迁入；
+其中「管理员把模型分享给指定用户」的能力已按本仓需求在 0.0.4 整体下线（见 CHANGELOG），并按 DSH 0.2.2-rc.2 起的宿主接缝重写了传输层（不再包装 `node:http` 监听器，改用 `webServer` 路由表 + `webserver/request` / `webserver/upgrade` waterfall + `connection.authentication` 凭据校验器 + 进程内 Peer 派发）。上游版本历史见 `docs/UPSTREAM-CHANGELOG.md`。

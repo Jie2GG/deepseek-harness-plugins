@@ -963,7 +963,7 @@
 			var children: any[] = []
 			children.push(React.createElement('h2', null, t('models.title')))
 			children.push(React.createElement('div', { className: 'muted', style: { marginBottom: 10 } },
-				'这里的配置只属于你自己：其他用户（包括管理员）都无法查看你的 API Key。管理员分享给你的配置可以直接选用，能看到余额，但看不到 Key。'))
+			t('models.intro')))
 			if (state.error !== '') {
 				children.push(React.createElement('div', { style: { color: 'var(--dsw-alias-label-error, #ff6b6b)', marginBottom: 8 } }, state.error))
 			}
@@ -991,18 +991,11 @@
 				onClick: queryAllBalances,
 			}, state.busy === 'balance' ? t('common.querying') : t('models.balanceAll')))
 			toolbar.push(React.createElement('button', {
-				key: 'default', disabled: selectedProfile() === undefined || selectedProfile().source === 'shared',
+				key: 'default', disabled: selectedProfile() === undefined,
 				onClick: function () { act('profileSetDefault', { profileId: state.selected }) },
 			}, t('models.setDefault')))
 			toolbar.push(React.createElement('button', {
-				key: 'use', disabled: selectedProfile() === undefined || selectedProfile().source !== 'shared',
-				onClick: function () {
-					var parts = String(state.selected).split('/')
-					act('shareSelect', { ownerUid: parts[0], profileId: parts[1] })
-				},
-			}, t('models.useShare')))
-			toolbar.push(React.createElement('button', {
-				key: 'remove', disabled: selectedProfile() === undefined || selectedProfile().source === 'shared',
+				key: 'remove', disabled: selectedProfile() === undefined,
 				onClick: function () { act('profileRemove', { profileId: state.selected }) },
 			}, t('common.remove')))
 			children.push(React.createElement('div', { key: 'toolbar', className: 'toolbar' }, toolbar))
@@ -1010,7 +1003,6 @@
 			// —— 配置表格（不是一条条列 + 重复按钮）——
 			var rows = state.profiles.map(function (p: any) {
 				var id = String(p.profileId)
-				var isShared = p.source === 'shared'
 				return React.createElement('tr', {
 					key: id, onClick: function () { setState(function (prev: any) { return { ...prev, selected: id } }) },
 					style: { cursor: 'pointer', background: state.selected === id ? 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,.12))' : undefined },
@@ -1018,7 +1010,7 @@
 					React.createElement('td', null, state.selected === id ? '●' : '○'),
 					React.createElement('td', null, p.label || '未命名'),
 					React.createElement('td', null, String(p.model || '—')),
-					React.createElement('td', null, isShared ? t('models.sharedByAdmin') : (p.hint || '—')),
+					React.createElement('td', null, p.hint || '—'),
 					React.createElement('td', null, p.isDefault ? '是' : ''),
 					React.createElement('td', null, balances[id] !== undefined ? balances[id] : '—'))
 			})
@@ -1123,142 +1115,6 @@
 			mark()
 			// 出厂插件管理器是异步渲染的，观察增量节点；有界（同一节点只处理一次）。
 			new MutationObserver(mark).observe(document.body, { childList: true, subtree: true })
-		}
-
-		// ============ 分享管理（管理员；v0.7.0） ============
-		// 管理员把自己的模型分享给指定用户：被授权者可用、可看余额，但看不到 Key。
-		// 界面结构（按所有者反馈调整）：所有分享 Key 收进**下拉菜单**避免挤占空间；
-		// 选中某条后，下方显示它的**授权用户列表**，可逐个撤销；创建时提供 baseURL 与「检查 Key」。
-		function SharesPage() {
-			var st = React.useState({ loaded: false, shared: [] as any[], usage: [] as any[], grants: [] as any[], error: '', selected: '' })
-			var state = st[0], setState = st[1]
-			var fm = React.useState({ label: '', model: 'deepseek-chat', baseUrl: '', apiKey: '' })
-			var form = fm[0], setForm = fm[1]
-			var tk = React.useState({ busy: false, result: '' })
-			var keyTest = tk[0], setKeyTest = tk[1]
-			var gr = React.useState({ username: '' })
-			var grant = gr[0], setGrant = gr[1]
-
-			function refresh(pick?: string) {
-				Promise.all([rpc('shareOwn', {}), rpc('shareUsage', {}), rpc('shareGrants', {})]).then(function (r) {
-					var shared = r[0].shared || []
-					setState(function (prev: any) {
-						var selected = pick !== undefined ? pick : prev.selected
-						if (selected === '' && shared.length > 0) selected = shared[0].profileId
-						return { loaded: true, shared: shared, usage: r[1].usage || [], grants: r[2].grants || [], error: '', selected: selected }
-					})
-				}).catch(function (e) {
-					setState(function (prev: any) { return { ...prev, loaded: true, error: errText(e) } })
-				})
-			}
-			React.useEffect(function () { refresh() }, [])
-			function act(method: string, body: Record<string, unknown>, pick?: string): void {
-				rpc(method, body).then(function () { refresh(pick) }).catch(function (e) {
-					setState(function (prev: any) { return { ...prev, error: errText(e) } })
-				})
-			}
-			function checkKey(): void {
-				setKeyTest({ busy: true, result: '' })
-				rpc('profileTestKey', { apiKey: form.apiKey, baseUrl: form.baseUrl }).then(function (j) {
-					var b = j.balance || {}
-					setKeyTest({ busy: false, result: '✔ Key 可用，余额 ' + (b.currency || 'CNY') + ' ' + String(b.total) })
-				}).catch(function (e) {
-					setKeyTest({ busy: false, result: '✘ ' + errText(e) })
-				})
-			}
-			function granteesOf(profileId: string): any[] {
-				var rows: any[] = []
-				state.grants.forEach(function (entry: any) {
-					if ((entry.profileIds || []).indexOf(profileId) !== -1) rows.push(entry)
-				})
-				return rows
-			}
-			function usageOf(profileId: string): string {
-				var rows = state.usage.filter(function (u: any) { return u.profileId === profileId })
-				if (rows.length === 0) return '暂无用量'
-				return rows.map(function (u: any) { return String(u.targetUid).slice(0, 8) + ': ' + u.calls + ' 次 / ' + u.tokens + ' tokens' }).join('；')
-			}
-
-			var children: any[] = []
-			children.push(React.createElement('h2', null, t('shares.title')))
-			children.push(React.createElement('div', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 13, lineHeight: '20px', marginBottom: 12 } },
-				'把你的模型分享给指定用户：对方可以选用并查看余额，但看不到你的 API Key；撤销后立即失效。'))
-			if (state.error !== '') {
-				children.push(React.createElement('div', { style: { color: 'var(--dsw-alias-label-error, #ff6b6b)', marginBottom: 10 } }, state.error))
-			}
-
-			// 创建表单：与【模型】页同一套约定（label + 输入框一列一行，按钮单独一排）
-			children.push(React.createElement('div', { key: 'new', className: 'fields' },
-				React.createElement('div', { className: 'field' },
-					React.createElement('label', null, '分享名称'),
-					React.createElement('input', { placeholder: '例如：共享 DeepSeek', value: form.label, onChange: function (e: any) { setForm({ ...form, label: e.target.value }) } })),
-				React.createElement('div', { className: 'field' },
-					React.createElement('label', null, t('shares.fieldModel')),
-					React.createElement('input', { placeholder: 'deepseek-chat', value: form.model, onChange: function (e: any) { setForm({ ...form, model: e.target.value }) } })),
-				React.createElement('div', { className: 'field' },
-					React.createElement('label', null, 'baseURL（留空用官方地址）'),
-					React.createElement('input', { placeholder: 'https://api.deepseek.com', value: form.baseUrl, onChange: function (e: any) { setForm({ ...form, baseUrl: e.target.value }) } })),
-				React.createElement('div', { className: 'field' },
-					React.createElement('label', null, 'API Key'),
-					React.createElement('input', { type: 'password', placeholder: 'sk-…', value: form.apiKey, onChange: function (e: any) { setForm({ ...form, apiKey: e.target.value }) } }))))
-			children.push(React.createElement('div', { key: 'new-actions', className: 'actions', style: { margin: '0 0 10px' } },
-				React.createElement('button', { onClick: checkKey, disabled: form.apiKey === '' || keyTest.busy }, keyTest.busy ? '检查中…' : '检查 Key'),
-				React.createElement('button', {
-					disabled: form.model === '' || form.apiKey === '',
-					onClick: function () {
-						act('shareCreate', { label: form.label, provider: 'deepseek', model: form.model, baseUrl: form.baseUrl, apiKey: form.apiKey })
-						setForm({ label: '', model: 'deepseek-chat', baseUrl: '', apiKey: '' })
-						setKeyTest({ busy: false, result: '' })
-					},
-				}, t('shares.create'))))
-			if (keyTest.result !== '') {
-				children.push(React.createElement('div', { key: 'keytest', style: { fontSize: 12, marginBottom: 10, color: 'var(--dsw-alias-label-secondary)' } }, keyTest.result))
-			}
-
-			// 下拉菜单：所有分享 Key 收进一个 select，避免大量条目挤占空间
-			if (state.shared.length > 0) {
-				children.push(React.createElement('div', { key: 'picker', style: { display: 'flex', gap: 8, alignItems: 'center', margin: '6px 0 12px' } },
-					React.createElement('span', { style: { whiteSpace: 'nowrap' } }, '分享的 API Key：'),
-					React.createElement('select', {
-						value: state.selected,
-						'aria-label': '选择分享的 API Key',
-						onChange: function (e: any) { setState(function (prev: any) { return { ...prev, selected: e.target.value } }) },
-					}, state.shared.map(function (p: any) {
-						return React.createElement('option', { key: p.profileId, value: p.profileId }, (p.label || '分享') + ' · ' + p.model)
-					}))))
-			}
-
-			// 选中项：授权列表（可撤销）+ 新增授权 + 用量
-			state.shared.forEach(function (p: any) {
-				if (p.profileId !== state.selected) return
-				var rows = granteesOf(p.profileId)
-				children.push(React.createElement('div', { key: p.profileId, style: { borderTop: '1px solid var(--dsw-alias-border-l2)', paddingTop: 10 } },
-					React.createElement('div', { style: { fontWeight: 600 } }, (p.label || '分享') + ' · ' + p.model),
-					React.createElement('div', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, margin: '4px 0 8px' } }, '用量：' + usageOf(p.profileId)),
-					React.createElement('div', { style: { fontWeight: 600, marginBottom: 4 } }, t('shares.grantees')),
-					rows.length === 0
-						? React.createElement('div', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, t('shares.noGrantees'))
-						: React.createElement('div', null, rows.map(function (entry: any) {
-							return React.createElement('div', { key: entry.targetUid, style: { display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0' } },
-								React.createElement('span', null, entry.username),
-								React.createElement('button', {
-									onClick: function () { act('shareRevoke', { profileId: p.profileId, username: entry.username }) },
-								}, t('shares.revoke')))
-						})),
-					React.createElement('div', { style: { display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 } },
-						React.createElement('input', {
-							placeholder: t('shares.grantPlaceholder'), value: grant.username,
-							onChange: function (e: any) { setGrant({ username: e.target.value }) },
-						}),
-						React.createElement('button', {
-							disabled: grant.username === '',
-							onClick: function () { act('shareGrant', { profileId: p.profileId, username: grant.username }, p.profileId); setGrant({ username: '' }) },
-						}, t('shares.grant')))))
-			})
-			if (state.loaded && state.shared.length === 0) {
-				children.push(React.createElement('div', { key: 'empty', style: { color: 'var(--dsw-alias-label-secondary)' } }, t('shares.empty')))
-			}
-			return React.createElement('div', { className: 'dshua' }, React.createElement('div', { className: 'card' }, children))
 		}
 
 		// ============ 登录后 TOTP 提醒弹窗（未绑定且未永久忽略时；同一会话只弹一次） ============
@@ -1495,15 +1351,6 @@
 						)
 					})
 					dedupeSettingsNav('models.title')
-				}
-				// 管理员：分享管理（把自己的模型分享给指定用户，并看待用量）
-				if (j.me !== undefined && j.me.role === 'admin') {
-					slots!.inject('settings.section', function () {
-						return slots!.register(
-							{ name: 'settings.section', id: 'auth-shares', order: 31, label: function () { return t('shares.title') } },
-							function () { return React.createElement(SharesPage) },
-						)
-					})
 				}
 				// 普通用户：插件管理器只读呈现（服务端同样拒绝安装/卸载/启停）
 				if (j.me !== undefined && j.me.role !== 'admin') {

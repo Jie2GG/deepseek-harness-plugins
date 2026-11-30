@@ -857,22 +857,17 @@ check('DEPLOY', '登录失败锁定按源 IP（反向代理下聚合，README �
   check('RPC', 'balanceQueryAll 只回数字（无密钥材料、无密文）',
     balance.status === 200 || balance.status === 429 ? !bodyOf(balance).includes('sk-') && !bodyOf(balance).includes('sealed') : false)
 
-  // —— SHARE：分享与授权的边界 ——
-  const userShare = await rpcCall('shareCreate', { label: 'probe', model: 'deepseek-chat', apiKey: 'sk-probe' }, test1Cookie)
-  check('SHARE', '普通用户创建分享 → 403（分享能力仅限管理员）', userShare.status === 403)
-  const userGrant = await rpcCall('shareGrant', { profileId: 'not-mine', username: 'admin' }, test1Cookie)
-  check('SHARE', '普通用户授予他人分享 → 403/404（不能操作他人配置）',
-    userGrant.status === 403 || userGrant.status === 404)
-  const userGrants = await rpcCall('shareGrants', {}, test1Cookie)
-  const grantsOk = userGrants.status === 200
-    ? (parseJson(userGrants).grants || []).length === 0
-    : userGrants.status === 403
-  check('SHARE', '普通用户读取授权表只回自己的（不泄露他人授权）', grantsOk)
-  const userOwn = await rpcCall('shareOwn', {}, test1Cookie)
-  const ownOk = userOwn.status === 200
-    ? (parseJson(userOwn).shared || []).every(entry => entry.sealed === undefined && entry.wrappedDek === undefined && entry.apiKey === undefined)
-    : userOwn.status === 403
-  check('SHARE', '分享清单不含密钥材料（只有掩码/元数据）', ownOk)
+  // —— SHARE：分享能力已在 0.0.4 整体下线，八个方法必须一律 404「未知方法」 ——
+  // 断言 404 而不是简单删掉检查：方法名拼错或将来误加回半个接口，都会让 RPC 面与界面不一致。
+  for (const m of ['shareList', 'shareSelect', 'shareOwn', 'shareCreate', 'shareGrant', 'shareRevoke', 'shareGrants', 'shareUsage']) {
+    const asUser = await rpcCall(m, {}, test1Cookie)
+    check('SHARE', `普通用户 ${m} → 404 未知方法`, asUser.status === 404 && (parseJson(asUser) || {}).error === '未知方法', `status=${asUser.status}`)
+  }
+  const adminShareCall = await rpcCall('shareOwn', {}, adminCookie)
+  check('SHARE', '管理员调用已下线的分享接口同样是 404（不留半个管理员面）',
+    adminShareCall.status === 404, `status=${adminShareCall.status}`)
+  check('SHARE', '404 响应不含密钥材料与内部实现细节',
+    !bodyOf(adminShareCall).includes('sk-') && !bodyOf(adminShareCall).includes('sealed') && !bodyOf(adminShareCall).includes('wrappedDek'))
 
   // —— I18N：本地化不得改变安全行为 ——
   {

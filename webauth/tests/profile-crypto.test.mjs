@@ -2,8 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ProfileStore, assertSameUser, deriveKek, keyHint, loadMasterKey, openPrivate, openShared,
-  sealPrivate, sealShared, DEFAULT_KDF_ITERATIONS,
+  ProfileStore, assertSameUser, deriveKek, keyHint, openPrivate, sealPrivate, DEFAULT_KDF_ITERATIONS,
 } from '../lib/model-profiles.js'
 
 // 测试用低迭代（生产默认是 600k）：只验证流程与认证失败语义
@@ -39,35 +38,7 @@ test('tampering and AAD swaps are rejected (GCM authentication)', async () => {
   await assert.rejects(() => openPrivate('alice-pw', ALICE, 'p2', sealed))
 })
 
-test('INV-4: the server master key cannot open a private profile, and nothing plaintext lands on disk', async () => {
-  const seam = memorySeam()
-  const master = await loadMasterKey(seam)
-  const store = new ProfileStore(seam)
-  const sealed = await sealPrivate('alice-pw', ALICE, 'p1', SECRET, ITER)
-  await store.writePrivate(ALICE, {
-    profileId: 'p1', label: '我的 Key', provider: 'deepseek', model: 'deepseek-chat',
-    hint: keyHint(SECRET), sealed, createdAt: 'now', updatedAt: 'now',
-  })
-  // 主密钥（服务端可解分享配置）解不开私有配置
-  await assert.rejects(() => openShared(master, ALICE, 'p1', sealed))
-  // 落盘内容中不得出现明文 Key
-  const dump = [...seam.map.values()].join('\n')
-  assert.equal(dump.includes(SECRET), false, 'private key must never appear in storage')
-  assert.equal(dump.includes('sk-alice'), false)
-  // 主密钥本身只落盘为独立记录，且不在私有记录里
-  const masterRaw = seam.map.get('webauth/profile-master')
-  assert.ok(typeof masterRaw === 'string' && masterRaw.includes('"v":1'))
-})
 
-test('shared profiles are server-custodied: master opens them, private does not open them', async () => {
-  const master = await loadMasterKey(memorySeam())
-  const sealed = await sealShared(master, ALICE, 'shared-1', 'sk-shared-9999')
-  assert.equal(await openShared(master, ALICE, 'shared-1', sealed), 'sk-shared-9999')
-  await assert.rejects(() => openShared(master, ALICE, 'other', sealed))
-  // 另一把主密钥解不开
-  const another = await loadMasterKey(memorySeam())
-  await assert.rejects(() => openShared(another, ALICE, 'shared-1', sealed))
-})
 
 test('storage is partitioned by uid and cross-user reads are refused (INV-2)', async () => {
   const seam = memorySeam()
@@ -95,23 +66,6 @@ test('storage is partitioned by uid and cross-user reads are refused (INV-2)', a
   assert.equal(JSON.stringify(meta).includes('ct'), false)
 })
 
-test('grants and received shares stay key-free and per-user', async () => {
-  const seam = memorySeam()
-  const store = new ProfileStore(seam)
-  await store.writeGrants(ALICE, { v: 1, grants: { [BOB]: { profileIds: ['shared-1'], updatedAt: 'now' } } })
-  const table = await store.readGrants(ALICE)
-  assert.deepEqual(table.grants[BOB].profileIds, ['shared-1'])
-  assert.deepEqual(await store.readGrants(BOB), { v: 1, grants: {} })
-
-  await store.writeReceived(BOB, [{
-    ownerUid: ALICE, ownerName: 'alice', profileId: 'shared-1', label: '管理员分享',
-    provider: 'deepseek', model: 'deepseek-chat', selected: false,
-  }])
-  const received = await store.readReceived(BOB)
-  assert.equal(received.length, 1)
-  assert.equal(received[0].selected, false, '分享不自动成为默认')
-  assert.equal(JSON.stringify(received).includes('sk-'), false)
-})
 
 test('key hints are irreversible and KDF parameters are versioned', async () => {
   assert.equal(keyHint('sk-abcdef1234567890'), 'sk-a...7890')

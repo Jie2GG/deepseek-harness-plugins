@@ -6,7 +6,7 @@
  * 差别只在**认证来源**：
  *   - 官方：`connection.apiKeyEnv`（凭据引用）→ `credentials.resolve(ref)` → `x-api-key` 头；
  *   - 本插件：`resolveAuth()` 在调用瞬间从**我们自己的加密存储**解密该用户的 Key
- *     （分享配置用服务端主密钥；私有配置需该用户会话 KEK，未解锁即抛错 → fail-closed）。
+ *     （私有配置需该用户会话 KEK，未解锁即抛错 → fail-closed。）
  *
  * 因此：用户私有 Key **不写入**宿主明文凭据存储（INV-4 保持成立），也不必重写协议实现。
  * 每个"用户配置"对应一条路由（如 `ui-auth-a1b2c3d4`），路由生命周期跟随配置的增删。
@@ -70,7 +70,7 @@ export class UserRouteRegistry {
     }
   }
 
-  /** 释放某条配置的路由（删除配置、撤销分享时调用）。 */
+  /** 释放某条配置的路由（删除配置时调用）。 */
   dispose(profileId: string): boolean {
     const current = this.routes.get(profileId)
     if (current === undefined) return false

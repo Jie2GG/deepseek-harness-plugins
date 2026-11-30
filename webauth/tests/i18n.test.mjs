@@ -16,7 +16,10 @@ test('the semantic dictionary has both languages for every key', () => {
   assert.equal(message('en', 'models.title'), 'Models')
   assert.equal(message('zh', 'models.title'), '模型')
   assert.equal(message('en', 'models.keyOk', { amount: 'CNY 5.78' }), '✔ Reachable, balance CNY 5.78', '支持 {name} 插值')
-  assert.equal(message('zh', 'shares.grant'), '授予')
+  assert.equal(message('zh', 'models.setDefault'), '设为默认')
+  // 分享语汇已随功能下线：词典里不再有 shares.*，缺失的键按原样回显（不会变成空白）
+  assert.equal(message('zh', 'shares.title'), 'shares.title')
+  assert.equal(Object.keys(zh).some(key => key.startsWith('shares.')), false, '词典里不应再残留 shares.* 键')
 })
 
 test('the phrase table is well formed and long keys win', () => {
@@ -35,7 +38,8 @@ test('phrase translation handles composed text and reverts for zh', () => {
   assert.equal(translatePhrase('zh', '当前登录：admin'), '当前登录：admin', 'zh 必须原样返回')
   assert.equal(translatePhrase('en', '当前登录：admin'), 'Signed in as: admin', '拼装式文案也要替换')
   assert.equal(translatePhrase('en', '解锁'), 'Unlock')
-  assert.equal(translatePhrase('en', '还没有分享配置。'), 'No shared profiles yet.')
+  assert.ok(!PHRASES.some(([zh]) => zh === '还没有分享配置。'), '分享短语应已下线')
+  assert.equal(translatePhrase('en', '还没有分享配置。'), '还没有分享配置。', '未收录的文案保持原文')
   // 未收录的文案保持原文（可增量补充），不会变成空白
   assert.equal(translatePhrase('en', '这个词还没有译文'), '这个词还没有译文')
   // 长键优先：'模型' 不会破坏更长的短语

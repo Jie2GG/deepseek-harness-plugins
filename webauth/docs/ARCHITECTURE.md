@@ -10,7 +10,7 @@
 | 半边 | 运行位置 | 入口 | 职责 |
 |---|---|---|---|
 | **Host** | DSH Node 进程 | `src/index.ts` | 认证闸门、`/auth/*` 页面与 RPC、用户/会话/审计、TOTP 与通行密钥校验、按用户模型的 provider 路由、服务端渲染页与错误消息的本地化 |
-| **Client** | 浏览器页面 | `src/client.ts` | 设置面板三块 UI（用户管理 / 模型 / 分享管理）、通行密钥浏览器流程、i18n DOM 替换、导航去重、插件管理器只读 |
+| **Client** | 浏览器页面 | `src/client.ts` | 设置面板两块 UI（用户管理 / 按用户的模型）、通行密钥浏览器流程、i18n DOM 替换、导航去重、插件管理器只读 |
 
 两者通过宿主的 `slots`（UI）与 `remote`（RPC）机制协作；本插件自己的 RPC 走 `/auth/rpc/<method>`（Cookie 认证）。
 
@@ -21,9 +21,9 @@
 | `index.ts` | 宿主主模块（最大） | 闸门与路由分发、`/auth/rpc/*` 全部方法、存储读写（宿主凭据文档）、会话文件、TOTP/通行密钥、审计、页面 HTML、i18n 出口 |
 | `modern-gateway.ts` | 现代传输网关 | 订阅 `webserver/request` / `webserver/upgrade` waterfall；`prepare()` 取本插件铸造的 **owner Peer**；用 `createSharedFetchHandler` 进程内分发 Remote 并投影结果；扩展规则 |
 | `modern-policy.ts` | 授权策略 | 每端点 allow/deny、`result()` 投影（R2 按用户裁剪模型目录）、`officeToPdf` 三重归属、会话/工作区属主校验 |
-| `model-profiles.ts` | 配置存储 | 私有/分享记录的封装与解封、掩码 `keyHint`、`profileKey` **键语法守卫**、主密钥加载 |
+| `model-profiles.ts` | 配置存储 | 私有记录的封装与解封（口令派生 KEK + DEK 信封）、掩码 `keyHint`、`profileKey` **键语法守卫**、历史分享键识别（供清理器精确匹配） |
 | `profile-kek.ts` | 口令派生密钥 | `PBKDF2 → userKek`、`KekRegistry`（token → uid）、信封加解密与改密重包裹 |
-| `profile-service.ts` | 配置领域服务 | 配置 CRUD、分享/授权表、按会话解析 Key（R1）、用量、**批量余额**与节流、`verifyPassword` 节流 |
+| `profile-service.ts` | 配置领域服务 | 配置 CRUD、按会话解析 Key（R1）、**批量余额**与节流、`verifyPassword` 节流（分享与授权表已在 0.0.4 移除） |
 | `user-routes.ts` | 按用户 provider 路由（R1-ii） | 每条配置注册一条宿主路由；`resolveAuth` 调用瞬间解密；**宿主管包以宿主进程入口为锚点解析** |
 | `i18n.ts` | i18n 核心 | 语义键词典、`translatePhrase/translateHtml`（长键优先）、`normalizeLocale`、`localeFromAcceptLanguage` |
 | `i18n-phrases.ts` | 短语表 | 「中文原文 → 英文」约 320 条，驱动客户端 DOM 与宿主页面/消息替换 |
@@ -67,9 +67,9 @@
 | `webauth/profile-uids` | 用户名 → 稳定 uid 映射 |
 | `webauth/profile-kdf-<uid>` | 每用户 KDF 参数（盐、迭代数、版本） |
 | `webauth/profile-private-<uid>` | 私有配置（DEK 包裹体 + AES-GCM 密文 + 掩码） |
-| `webauth/profile-shared-<uid>` / `-grants-<uid>` / `-received-<uid>` | 分享配置、授权表、收到的分享 |
+| `webauth/profile-shared-<uid>` / `-grants-<uid>` / `-received-<uid>` / `-usage-<uid>` | **历史键**：0.0.4 起不再写入，首次启动由清理器删除 |
 | `webauth/profile-default-<uid>` / `-usage-<uid>` | 默认选择、用量 |
-| `webauth/profile-master` | 服务端主密钥（托管分享用） |
+| `webauth/profile-master` | **历史键**：服务端主密钥，随分享下线被清理 |
 
 ## 5. 扩展点
 

@@ -43,4 +43,5 @@ const capture = async (user, pass, section, file) => {
 }
 
 await capture(process.env.SHOT_USER_MODELS ?? 'checkuser', process.env.SHOT_PASS_MODELS ?? 'Check-0.7.0-pass!', '模型', 'screenshot-models.png')
-await capture(process.env.SHOT_USER_SHARES ?? 'admin', process.env.SHOT_PASS_SHARES ?? 'QkMP4wzk&n#R@hbi', '分享管理', 'screenshot-shares.png')
+// 分享管理页已随分享能力下线（0.0.4）：只剩普通用户的模型页可拍
+// （原来的第二次 capture 调用连同 assets/screenshot-shares.png 一起删除）
