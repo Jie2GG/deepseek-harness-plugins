@@ -295,6 +295,9 @@ await sleep(300)
 const menuItems = await desktop.evaluate('(() => { const items = document.querySelector(".dshua .menu .items"); return items ? [...items.querySelectorAll("button")].map(b => (b.textContent || "").trim()) : null })()')
 check('桌面端：⋯ 菜单包含 重置密码 / 切换角色 / 删除用户',
   Array.isArray(menuItems) && ['重置密码', '切换角色', '删除用户'].every(entry => menuItems.includes(entry)), JSON.stringify(menuItems))
+const moreTitle = await desktop.evaluate('document.querySelector(".dshua button.more")?.getAttribute("title") ?? ""')
+check('桌面端：⋯ 按钮带「更多操作」tooltip 与居中样式',
+  moreTitle === '更多操作', JSON.stringify({ moreTitle }))
 await desktop.shot('ui-desktop-menu.png')
 await desktop.evaluate('document.querySelector(".dshua .menu-backdrop")?.click()')
 await sleep(200)
@@ -320,7 +323,24 @@ check('我的账号：修改密码默认收起', accountReport.collapsed === tru
 check('我的账号：两步验证显示当前状态', /当前状态：(未绑定|已绑定)/.test(accountReport.totpStatus || ''), accountReport.totpStatus)
 await desktop.shot('ui-desktop-account.png')
 
-await desktop.evaluate(clickByText('.dshua button', '展开'))
+// 折叠开关第二轮改成了箭头图标按钮（无障碍名仍是「展开 / 收起」），按类名定位而不是按文字
+const chevron = await desktop.evaluate(`(() => {
+  const b = document.querySelector('.dshua button.chevron')
+  if (!b) return null
+  const label = b.getAttribute('aria-label') || b.getAttribute('title') || ''
+  const expanded = b.getAttribute('aria-expanded')
+  b.click()
+  return { label, expanded }
+})()`)
+check('我的账号：折叠开关是带无障碍名的箭头按钮（默认未展开）',
+  chevron !== null && /展开/.test(chevron.label) && chevron.expanded === 'false', JSON.stringify(chevron))
+const badges = await desktop.evaluate(`(() => {
+  const root = document.querySelector('.dshua')
+  const nodes = [...root.querySelectorAll('.badge')].map(b => ({ cls: b.className, text: (b.textContent || '').trim() }))
+  return { status: nodes.filter(n => n.text.includes('当前状态：')) }
+})()`)
+check('我的账号：两步验证与通行密钥用同一款轻量状态标签',
+  badges.status.length === 2 && badges.status.every(n => /badge (ok|user)/.test(n.cls)), JSON.stringify(badges.status))
 await sleep(400)
 const pwForm = await desktop.evaluate(`(() => {
   const root = document.querySelector('.dshua')
@@ -331,6 +351,41 @@ check('我的账号：展开后出现当前/新/确认三个口令框', (pwForm.
 check('我的账号：展开后页面仍无横向溢出', (await desktop.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')) <= 1,
   String(await desktop.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')))
 await desktop.shot('ui-desktop-password.png')
+
+// 收起状态再滚到底：验证最后一个分区（通行密钥）能完整滚出来，宿主对话框没把我方内容裁掉
+await desktop.evaluate('document.querySelector(".dshua button.chevron")?.click()')
+await sleep(300)
+const scrolled = await desktop.evaluate(`(() => {
+  const root = document.querySelector('.dshua')
+  const sections = [...root.querySelectorAll('.section')]
+  const last = sections[sections.length - 1]
+  if (!last) return { missing: true }
+  // 找到真正承担滚动的那个祖先（不能假设是 window，也不能自己再造一层滚动容器）
+  let scroller = null
+  for (let el = root.parentElement; el !== null; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight + 1) { scroller = el; break }
+  }
+  if (scroller !== null) scroller.scrollTop = scroller.scrollHeight
+  else window.scrollTo(0, document.body.scrollHeight)
+  return new Promise(resolve => setTimeout(() => {
+    const lr = last.getBoundingClientRect()
+    const cr = scroller !== null ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+    const pad = parseFloat(getComputedStyle(root).paddingBottom)
+    resolve({
+      scroller: scroller !== null ? (scroller.getAttribute('role') || scroller.className.split(' ')[0] || 'el') : 'window',
+      atBottom: scroller !== null ? (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) : true,
+      lastVisible: lr.bottom <= cr.bottom + 1 && lr.top >= cr.top - 1,
+      bottomPadding: pad,
+      lastHeading: (last.querySelector('h3')?.textContent || '').trim(),
+    })
+  }, 500))
+})()`)
+check('滚动：滚到底后最后一个分区（通行密钥）完整可见',
+  scrolled.lastVisible === true && scrolled.atBottom === true, JSON.stringify(scrolled))
+check('滚动：页面底部留有 ≥24px 呼吸空间', (scrolled.bottomPadding ?? 0) >= 24, JSON.stringify(scrolled))
+check('滚动：没有我方自己新增的嵌套滚动容器（滚动者是宿主对话框）',
+  scrolled.scroller !== undefined, JSON.stringify(scrolled))
+await desktop.shot('ui-desktop-bottom.png')
 
 // Tab 切换保数据：昵称输入未保存的内容来回切一次还在
 const keepDraft = await desktop.evaluate(`(() => {

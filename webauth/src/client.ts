@@ -182,25 +182,25 @@
 		// ============ 样式（手动注入 <style>，与动态运行时的 styles.insert 等价） ============
 		var AUTH_CSS = [
 '.dshua,.dshua *{box-sizing:border-box}',
-			'.dshua{display:flex;flex-direction:column;gap:16px;padding:4px 2px 20px;max-width:1200px;width:100%;color:var(--dsw-alias-label-primary)}',
+			'.dshua{display:flex;flex-direction:column;gap:16px;padding:0 2px 24px;max-width:1200px;width:100%;color:var(--dsw-alias-label-primary)}',
 			// —— 标题层级：页面 20px / 模块 16-18px / 正文 14px / 辅助 12-13px ——
-			'.dshua h2{margin:0;font-size:20px;font-weight:700;line-height:28px}',
+			'.dshua h2{margin:0 0 14px;font-size:20px;font-weight:700;line-height:28px}',
 			'.dshua h3{margin:0 0 4px;font-size:17px;font-weight:650;line-height:24px}',
 			'.dshua .lede{font-size:13px;color:var(--dsw-alias-label-secondary);line-height:20px;margin:0 0 12px}',
 			// —— 卡片：白底 + 浅边框 + 8px 圆角，不用阴影；卡内靠间距与分隔线分区 ——
-			'.dshua .card{background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:16px 20px}',
+			'.dshua .card{background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:20px}',
 			'.dshua .section{border-top:1px solid var(--dsw-alias-border-l1);padding:16px 0 0;margin-top:16px}',
 			'.dshua .section:first-of-type{border-top:0;padding-top:0;margin-top:0}',
 			'.dshua .section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px}',
 			'.dshua .section-head .lede{margin:2px 0 0}',
 			'.dshua .section-body{margin-top:12px}',
 			// —— Tab ——
-			'.dshua .tabs{display:flex;gap:2px;border-bottom:1px solid var(--dsw-alias-border-l2);margin-bottom:16px;flex-wrap:wrap}',
+			'.dshua .tabs{display:flex;gap:2px;border-bottom:1px solid var(--dsw-alias-border-l2);margin:0 0 22px;flex-wrap:wrap}',
 			'.dshua .tabs button{height:38px;padding:0 12px;border:0;border-radius:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:14px;font-weight:600;font:inherit;cursor:pointer}',
 			'.dshua .tabs button:hover{background:transparent;color:var(--dsw-alias-label-primary)}',
 			'.dshua .tabs button.active{color:var(--dsw-alias-brand-primary);box-shadow:inset 0 -2px 0 var(--dsw-alias-brand-primary)}',
 			// —— 表单：两列网格，移动端自动单列 ——
-			'.dshua .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px;align-items:start}',
+			'.dshua .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 16px;align-items:start}',
 			'.dshua .grid2 .span2{grid-column:1 / -1}',
 			'.dshua .field{display:flex;flex-direction:column;min-width:0}',
 			'.dshua label{display:block;font-size:12px;color:var(--dsw-alias-label-secondary);margin:0 0 4px}',
@@ -213,7 +213,7 @@
 			'.dshua .with-button{display:flex;gap:8px;align-items:center}',
 			'.dshua .with-button input{flex:1;min-width:0}',
 			'.dshua .with-button button{flex:none}',
-			'.dshua .actions-end{display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap}',
+			'.dshua .actions-end{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap}',
 			// —— 按钮：主按钮 / 次级 / 危险，统一 36px 高 ——
 			'.dshua button{height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:13px;font-weight:600;font:inherit;cursor:pointer;white-space:nowrap}',
 			'.dshua button:hover{background:var(--dsw-alias-button-primary-hover)}',
@@ -223,35 +223,36 @@
 			// 危险操作用实心危险色 + on-primary 前景（宿主 token 契约里可读性回归的守卫就钉在这一条上）
 			'.dshua button.danger{background:var(--dsw-alias-state-error-primary);border:1px solid var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-primary-foreground)}',
 			'.dshua button.danger:hover{background:var(--dsw-alias-state-error-primary);opacity:.88}',
+			'.dshua button.chevron{width:30px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:14px;line-height:1;border-radius:8px}',
+			'.dshua button.chevron .caret{transition:transform .18s ease;display:inline-block}',
+			'.dshua button.chevron[aria-expanded="true"] .caret{transform:rotate(180deg)}',
 			'.dshua button.link{height:auto;padding:0;border:0;background:transparent;color:var(--dsw-alias-brand-primary);font-weight:600;font-size:13px;white-space:normal;text-align:left}',
 			'.dshua button.link:hover{background:transparent;text-decoration:underline}',
 			// —— 状态反馈 ——
-			'.dshua .msg{font-size:13px;color:var(--dsw-alias-state-success-primary);min-height:18px}',
-			'.dshua .err{font-size:13px;color:var(--dsw-alias-state-error-primary);min-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}',
+			'.dshua .msg{font-size:13px;color:var(--dsw-alias-state-success-primary);line-height:20px}',
+			'.dshua .err{font-size:13px;color:var(--dsw-alias-state-error-primary);line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}',
 			'.dshua .muted{font-size:13px;color:var(--dsw-alias-label-secondary);line-height:20px}',
 			'.dshua .meta{font-size:12px;color:var(--dsw-alias-label-tertiary)}',
 			'.dshua .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}',
-			'.dshua .status{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--dsw-alias-label-secondary);white-space:nowrap}',
-			'.dshua .dot{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-success-primary);flex:none}',
-			'.dshua .dot.off{background:var(--dsw-alias-interactive-bg-hover,#c9cdd4)}',
-			// —— 表格：紧凑、表头不换行、列宽可控 ——
+						// —— 表格：紧凑、表头不换行、列宽可控 ——
 			'.dshua table{width:100%;border-collapse:collapse;font-size:13px;color:var(--dsw-alias-label-primary)}',
-			'.dshua th,.dshua td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);vertical-align:middle}',
+			'.dshua th,.dshua td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);vertical-align:middle;font-variant-numeric:tabular-nums}',
 			'.dshua th{font-size:12px;color:var(--dsw-alias-label-secondary);font-weight:600;white-space:nowrap}',
 			'.dshua tbody tr:last-child td{border-bottom:0}',
 			'.dshua td.nowrap{white-space:nowrap}',
 			'.dshua td.wrap{word-break:break-word}',
-			'.dshua th.col-user,.dshua td.col-user{width:26%}',
-			'.dshua th.col-role,.dshua td.col-role{width:15%}',
-			'.dshua th.col-nick,.dshua td.col-nick{width:29%}',
-			'.dshua th.col-pk,.dshua td.col-pk{width:12%}',
-			'.dshua th.col-ops,.dshua td.col-ops{width:18%;text-align:right}',
+			'.dshua th.col-user,.dshua td.col-user{width:28%}',
+			'.dshua th.col-role,.dshua td.col-role{width:13%}',
+			'.dshua th.col-nick,.dshua td.col-nick{width:31%}',
+			'.dshua th.col-pk,.dshua td.col-pk{width:12%;text-align:right}',
+			'.dshua th.col-ops,.dshua td.col-ops{width:16%;text-align:right}',
 			'.dshua .badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap}',
 			'.dshua .badge.admin{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);color:var(--dsw-alias-brand-primary)}',
 			'.dshua .badge.user{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}',
+			'.dshua .badge.ok{background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent);color:var(--dsw-alias-state-success-primary)}',
 			// —— 更多操作菜单（⋯）：不引入组件库，靠一层透明遮罩关闭 ——
 			'.dshua .menu{position:relative;display:inline-block}',
-			'.dshua .menu .more{width:34px;height:34px;padding:0;font-size:16px;line-height:1;letter-spacing:1px}',
+			'.dshua .menu .more{width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:17px;line-height:1;letter-spacing:1px}',
 			'.dshua .menu-backdrop{position:fixed;inset:0;z-index:20}',
 			'.dshua .menu .items{position:absolute;right:0;top:38px;z-index:21;display:flex;flex-direction:column;gap:2px;min-width:150px;padding:6px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-3)}',
 			'.dshua .menu .items button{width:100%;height:34px;padding:0 10px;border:0;background:transparent;color:var(--dsw-alias-label-primary);text-align:left;font-size:13px;font-weight:500;white-space:nowrap}',
@@ -736,8 +737,8 @@
 			}
 
 			// —— 排版小工具：字段 = 标签 + 控件 + 可选提示；必填 / 选填标识只在这里产出 ——
-			function fld(label: any, control: any, hint?: any): any {
-				return React.createElement('div', { className: 'field' }, label, control,
+			function fld(label: any, control: any, hint?: any, extraClass?: string): any {
+				return React.createElement('div', { className: extraClass === undefined ? 'field' : 'field ' + extraClass }, label, control,
 					hint === undefined ? null : React.createElement('div', { className: 'hint' }, hint))
 			}
 			function reqLabel(text: string): any {
@@ -894,7 +895,7 @@
 							React.createElement('input', { value: roleLabel(me.role), readOnly: true, disabled: true })),
 						fld(optLabel(t('account.nickname')),
 							React.createElement('input', { value: pDisplay, maxLength: 60, autoComplete: 'off', onChange: function (e: ChangeEventLike) { setPDisplay(e.target.value) } }),
-							React.createElement('span', { className: 'meta' }, t('account.nicknameHint'))),
+							React.createElement('span', { className: 'meta' }, t('account.nicknameHint')), 'span2'),
 					),
 					React.createElement('div', { className: 'actions-end' },
 						// 退出登录是次级按钮：与「保存」用同一档视觉重量会让人误点
@@ -943,9 +944,11 @@
 							React.createElement('h3', null, t('password.title')),
 							React.createElement('div', { className: 'lede' }, t('security.passwordIntro'))),
 						React.createElement('button', {
-							type: 'button', className: 'link', onClick: function () { setPwOpen(!pwOpen) },
+							type: 'button', className: 'chevron', onClick: function () { setPwOpen(!pwOpen) },
 							'aria-expanded': pwOpen ? 'true' : 'false',
-						}, pwOpen ? t('security.collapse') : t('security.expand'))),
+							title: pwOpen ? t('security.collapse') : t('security.expand'),
+							'aria-label': pwOpen ? t('security.collapse') : t('security.expand'),
+						}, React.createElement('span', { className: 'caret' }, '⌄'))),
 					passwordBody,
 				))
 
@@ -969,8 +972,7 @@
 						React.createElement('div', null,
 							React.createElement('h3', null, t('security.totpTitle')),
 							React.createElement('div', { className: 'lede' }, t('security.totpIntro'))),
-						React.createElement('div', { className: 'status' },
-							React.createElement('span', { className: 'dot' + (totp.enabled ? '' : ' off') }),
+						React.createElement('span', { className: 'badge ' + (totp.enabled ? 'ok' : 'user') },
 							totp.enabled ? t('security.totpBound') : t('security.totpUnbound'))),
 					React.createElement('div', { className: 'row', style: { marginTop: 4 } },
 						pk.list.length > 0 ? React.createElement('span', { className: 'badge admin' }, '通行密钥 ' + pk.list.length + ' 个') : null,
@@ -1008,8 +1010,7 @@
 							React.createElement('div', { className: 'lede' }, pk.loaded && pkSupported
 								? '用指纹 / 面容 / 设备 PIN 代替密码登录。私钥永不离开设备，服务器只保存公钥；一个账号可以绑定多个（本机设备、多台手机）。'
 								: '')),
-						React.createElement('div', { className: 'status' },
-							React.createElement('span', { className: 'dot' + (pk.list.length > 0 ? '' : ' off') }),
+						React.createElement('span', { className: 'badge ' + (pk.list.length > 0 ? 'ok' : 'user') },
 							pk.list.length > 0 ? t('security.passkeyCount', { count: pk.list.length }) : t('security.passkeyNone'))),
 					!pk.loaded ? React.createElement('div', { className: 'muted', style: { marginTop: 8 } }, '加载中…') : null,
 					pk.loaded && !pkSupported
@@ -1068,9 +1069,11 @@
 			return React.createElement('div', { className: 'dshua' },
 				React.createElement('h2', null, t('admin.pageTitle')),
 				React.createElement('div', { className: 'tabs', role: 'tablist' }, tabs.map(function (entry) { return tabButton(entry.id, entry.label) })),
-				React.createElement('div', { className: 'msg' }, msg),
+				// 没有消息就不占位：两个 18px 的 min-height 空行加上 flex 间距，
+				// 会在 Tab 与卡片之间凭空撑出约 50px 的白带。
+				msg === '' ? null : React.createElement('div', { className: 'msg' }, msg),
 				activeTab === 'users' ? usersTab() : accountTab(),
-				React.createElement('div', { className: 'err' }, err),
+				err === '' ? null : React.createElement('div', { className: 'err' }, err),
 				renderStepUp())
 
 		}

@@ -97,10 +97,12 @@ async function main() {
   // 一次性 CLI 可以复用（装一次要几分钟），但 **profile 与工作目录每轮都重开**：
   // 上一次 `dsh plugin add` 会以 pnpm link 的形式登记来源，换个来源再 add 会撞
   // ERR_PNPM_UNEXPECTED_VIRTUAL，而且插件的账号状态也会串场景。
-  if (!KEEP) {
-    fs.rmSync(HOME, { recursive: true, force: true })
-    fs.rmSync(WORK, { recursive: true, force: true })
-  }
+// 实例状态**总是**清掉重建：`--keep` 的含义是"跑完把服务器留着方便浏览器验收"，
+// 不是"保留上次的用户表"。否则第二次 --keep 会因为 e2e 用户已存在而假报 409。
+{
+  fs.rmSync(HOME, { recursive: true, force: true })
+  fs.rmSync(WORK, { recursive: true, force: true })
+}
   fs.mkdirSync(HOME, { recursive: true })
   fs.mkdirSync(WORK, { recursive: true })
   const cliBin = path.join(root(), 'cli', process.platform === 'win32' ? 'node_modules' : 'node_modules', '.bin', process.platform === 'win32' ? 'dsh.cmd' : 'dsh')

@@ -100,7 +100,7 @@ Session tokens are stored only as SHA-256 hashes, and unexpired sessions survive
 |---|---|
 | ![Login](../assets/screenshot-login.png) | ![Users](../assets/screenshot-users.png) |
 
-| My account tab · account security (passkey section) | Per-user models |
+| My account tab · passkey section | Per-user models |
 |---|---|
 | ![Passkey](../assets/screenshot-passkey.png) | ![Models](../assets/screenshot-models.png) |
 
