@@ -96,11 +96,11 @@ Session tokens are stored only as SHA-256 hashes, and unexpired sessions survive
 
 ## Interface preview
 
-| Login page with the passkey entry | User management (with "Create user") |
+| Login page with the passkey entry | System administration · Users tab (add user + user list) |
 |---|---|
 | ![Login](../assets/screenshot-login.png) | ![Users](../assets/screenshot-users.png) |
 
-| Passkey card | Per-user models |
+| My account tab · account security (passkey section) | Per-user models |
 |---|---|
 | ![Passkey](../assets/screenshot-passkey.png) | ![Models](../assets/screenshot-models.png) |
 

@@ -181,59 +181,117 @@
 
 		// ============ 样式（手动注入 <style>，与动态运行时的 styles.insert 等价） ============
 		var AUTH_CSS = [
-			'.dshua{display:flex;flex-direction:column;gap:18px;padding:4px 2px 18px;max-width:720px;color:var(--dsw-alias-label-primary)}',
-			'.dshua h2{margin:0 0 10px;font-size:16px;font-weight:700;color:var(--dsw-alias-label-primary)}',
-			'.dshua .card{background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;padding:18px 20px}',
-			'.dshua .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}',
-			'.dshua .grow{flex:1;min-width:180px}',
-			'.dshua label{display:block;font-size:12px;color:var(--dsw-alias-label-secondary);margin:10px 0 4px}',
-			'.dshua input, .dshua select{padding:8px 10px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px;font:inherit;outline:none;width:100%;box-sizing:border-box}',
-			'.dshua input:focus, .dshua select:focus{border-color:var(--dsw-alias-brand-primary)}',
-			'.dshua button{padding:8px 14px;border:0;border-radius:7px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:13px;font-weight:600;font:inherit;cursor:pointer}',
+'.dshua,.dshua *{box-sizing:border-box}',
+			'.dshua{display:flex;flex-direction:column;gap:16px;padding:4px 2px 20px;max-width:1200px;width:100%;color:var(--dsw-alias-label-primary)}',
+			// —— 标题层级：页面 20px / 模块 16-18px / 正文 14px / 辅助 12-13px ——
+			'.dshua h2{margin:0;font-size:20px;font-weight:700;line-height:28px}',
+			'.dshua h3{margin:0 0 4px;font-size:17px;font-weight:650;line-height:24px}',
+			'.dshua .lede{font-size:13px;color:var(--dsw-alias-label-secondary);line-height:20px;margin:0 0 12px}',
+			// —— 卡片：白底 + 浅边框 + 8px 圆角，不用阴影；卡内靠间距与分隔线分区 ——
+			'.dshua .card{background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:16px 20px}',
+			'.dshua .section{border-top:1px solid var(--dsw-alias-border-l1);padding:16px 0 0;margin-top:16px}',
+			'.dshua .section:first-of-type{border-top:0;padding-top:0;margin-top:0}',
+			'.dshua .section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px}',
+			'.dshua .section-head .lede{margin:2px 0 0}',
+			'.dshua .section-body{margin-top:12px}',
+			// —— Tab ——
+			'.dshua .tabs{display:flex;gap:2px;border-bottom:1px solid var(--dsw-alias-border-l2);margin-bottom:16px;flex-wrap:wrap}',
+			'.dshua .tabs button{height:38px;padding:0 12px;border:0;border-radius:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:14px;font-weight:600;font:inherit;cursor:pointer}',
+			'.dshua .tabs button:hover{background:transparent;color:var(--dsw-alias-label-primary)}',
+			'.dshua .tabs button.active{color:var(--dsw-alias-brand-primary);box-shadow:inset 0 -2px 0 var(--dsw-alias-brand-primary)}',
+			// —— 表单：两列网格，移动端自动单列 ——
+			'.dshua .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px;align-items:start}',
+			'.dshua .grid2 .span2{grid-column:1 / -1}',
+			'.dshua .field{display:flex;flex-direction:column;min-width:0}',
+			'.dshua label{display:block;font-size:12px;color:var(--dsw-alias-label-secondary);margin:0 0 4px}',
+			'.dshua .req{color:var(--dsw-alias-state-error-primary);margin-left:6px;font-weight:600}',
+			'.dshua .opt{color:var(--dsw-alias-label-tertiary);margin-left:6px;font-weight:400}',
+			'.dshua .hint{font-size:12px;color:var(--dsw-alias-label-tertiary);margin-top:4px;line-height:18px}',
+			'.dshua input, .dshua select{width:100%;min-width:0;height:40px;padding:8px 10px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:14px;font:inherit;outline:none}',
+			'.dshua input:focus,.dshua select:focus{border-color:var(--dsw-alias-brand-primary)}',
+			'.dshua input:disabled,.dshua select:disabled{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}',
+			'.dshua .with-button{display:flex;gap:8px;align-items:center}',
+			'.dshua .with-button input{flex:1;min-width:0}',
+			'.dshua .with-button button{flex:none}',
+			'.dshua .actions-end{display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap}',
+			// —— 按钮：主按钮 / 次级 / 危险，统一 36px 高 ——
+			'.dshua button{height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:13px;font-weight:600;font:inherit;cursor:pointer;white-space:nowrap}',
 			'.dshua button:hover{background:var(--dsw-alias-button-primary-hover)}',
+			'.dshua button:disabled{opacity:.55;cursor:default}',
 			'.dshua button.ghost{background:transparent;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}',
 			'.dshua button.ghost:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-button-ghost-active-border)}',
-			'.dshua button.danger{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-primary-foreground)}',
+			// 危险操作用实心危险色 + on-primary 前景（宿主 token 契约里可读性回归的守卫就钉在这一条上）
+			'.dshua button.danger{background:var(--dsw-alias-state-error-primary);border:1px solid var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-primary-foreground)}',
 			'.dshua button.danger:hover{background:var(--dsw-alias-state-error-primary);opacity:.88}',
-			'.dshua button:disabled{opacity:.55;cursor:default}',
-			'.dshua .msg{font-size:13px;color:var(--dsw-alias-state-success-primary);min-height:16px}',
-			'.dshua .err{font-size:13px;color:var(--dsw-alias-state-error-primary);min-height:16px}',
-			'.dshua .meta{font-size:12px;color:var(--dsw-alias-label-tertiary);margin-left:8px}',
-			'.dshua table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px;color:var(--dsw-alias-label-primary)}',
-			'.dshua th, .dshua td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
-			'.dshua th{font-size:12px;color:var(--dsw-alias-label-secondary);font-weight:600}',
-			'.dshua .actions{display:flex;gap:6px}',
-			'.dshua .badge{padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap;display:inline-block}',
+			'.dshua button.link{height:auto;padding:0;border:0;background:transparent;color:var(--dsw-alias-brand-primary);font-weight:600;font-size:13px;white-space:normal;text-align:left}',
+			'.dshua button.link:hover{background:transparent;text-decoration:underline}',
+			// —— 状态反馈 ——
+			'.dshua .msg{font-size:13px;color:var(--dsw-alias-state-success-primary);min-height:18px}',
+			'.dshua .err{font-size:13px;color:var(--dsw-alias-state-error-primary);min-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}',
+			'.dshua .muted{font-size:13px;color:var(--dsw-alias-label-secondary);line-height:20px}',
+			'.dshua .meta{font-size:12px;color:var(--dsw-alias-label-tertiary)}',
+			'.dshua .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}',
+			'.dshua .status{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			'.dshua .dot{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-success-primary);flex:none}',
+			'.dshua .dot.off{background:var(--dsw-alias-interactive-bg-hover,#c9cdd4)}',
+			// —— 表格：紧凑、表头不换行、列宽可控 ——
+			'.dshua table{width:100%;border-collapse:collapse;font-size:13px;color:var(--dsw-alias-label-primary)}',
+			'.dshua th,.dshua td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);vertical-align:middle}',
+			'.dshua th{font-size:12px;color:var(--dsw-alias-label-secondary);font-weight:600;white-space:nowrap}',
+			'.dshua tbody tr:last-child td{border-bottom:0}',
+			'.dshua td.nowrap{white-space:nowrap}',
+			'.dshua td.wrap{word-break:break-word}',
+			'.dshua th.col-user,.dshua td.col-user{width:26%}',
+			'.dshua th.col-role,.dshua td.col-role{width:15%}',
+			'.dshua th.col-nick,.dshua td.col-nick{width:29%}',
+			'.dshua th.col-pk,.dshua td.col-pk{width:12%}',
+			'.dshua th.col-ops,.dshua td.col-ops{width:18%;text-align:right}',
+			'.dshua .badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap}',
 			'.dshua .badge.admin{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);color:var(--dsw-alias-brand-primary)}',
 			'.dshua .badge.user{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}',
-			'.dshua .muted{font-size:12px;color:var(--dsw-alias-label-tertiary)}',
-			'.dshua .switch{position:relative;display:inline-flex;align-items:center;cursor:pointer;user-select:none;vertical-align:middle}',
-			'.dshua .switch input{position:absolute;opacity:0;width:0;height:0}',
-			'.dshua .switch .track{position:relative;width:40px;height:22px;border-radius:22px;background:var(--dsw-alias-interactive-bg-hover,#2a2f3a);transition:background .2s;flex-shrink:0}',
-			'.dshua .switch .track .thumb{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}',
-			'.dshua .switch input:checked + .track{background:var(--dsw-alias-brand-primary,#4f7cff)}',
-			'.dshua .switch input:checked + .track .thumb{transform:translateX(18px)}',
-			'.dshua .switch input:disabled + .track{opacity:.55}',
-			// —— 表格 / 工具条 / 字段：与「用户管理」页保持同一套排班（12px 标题、≥10px 横向、≥5px 纵向） ——
-			'.dshua table{border-collapse:collapse;width:100%;margin:4px 0}',
-			'.dshua th,.dshua td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:13px}',
-			'.dshua th{color:var(--dsw-alias-label-secondary);font-weight:600}',
-			'.dshua button{font-size:12px;padding:6px 12px;white-space:nowrap}',
-			'.dshua .toolbar{display:flex;flex-wrap:wrap;gap:5px 10px;align-items:flex-end}',
-			'.dshua .actions{display:flex;flex-wrap:wrap;gap:5px 10px;margin:10px 0 0}',
-			'.dshua .field{display:flex;flex-direction:column;margin:0 0 10px;min-width:160px}',
-			'.dshua .fields{display:flex;flex-direction:column}',
-			'.dshua .fields .field{width:100%}',
-			'.dshua .fields input{width:100%}',
-			'.dshua .field.compact input{padding:4px 10px;font-size:12px;height:75%;min-height:24px}',
+			// —— 更多操作菜单（⋯）：不引入组件库，靠一层透明遮罩关闭 ——
+			'.dshua .menu{position:relative;display:inline-block}',
+			'.dshua .menu .more{width:34px;height:34px;padding:0;font-size:16px;line-height:1;letter-spacing:1px}',
+			'.dshua .menu-backdrop{position:fixed;inset:0;z-index:20}',
+			'.dshua .menu .items{position:absolute;right:0;top:38px;z-index:21;display:flex;flex-direction:column;gap:2px;min-width:150px;padding:6px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-3)}',
+			'.dshua .menu .items button{width:100%;height:34px;padding:0 10px;border:0;background:transparent;color:var(--dsw-alias-label-primary);text-align:left;font-size:13px;font-weight:500;white-space:nowrap}',
+			'.dshua .menu .items button:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+			// 菜单里改用「文字即危险色」：一行一个动作，实心红块会压过其它项
+			'.dshua .menu .items button.danger{background:transparent;border:0;color:var(--dsw-alias-state-error-primary)}',
+			'.dshua .menu .items button.danger:hover{background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);color:var(--dsw-alias-state-error-primary)}',
+			'.dshua .menu .items button:disabled{opacity:.5;background:transparent}',
+			// —— 口令强度与锁定（沿用原有校验口径，只重排样式）——
+			'.dshua .pw-hint{font-size:12px;color:var(--dsw-alias-label-secondary);margin:4px 0 0;line-height:18px}',
 			'.dshua input.pw-ok,input.pw-ok:disabled{border-color:#2ecc71;box-shadow:0 0 6px 2px rgba(46,204,113,.35)}',
 			'.dshua input.pw-warn,input.pw-warn:disabled{border-color:#f1c40f;box-shadow:0 0 6px 2px rgba(241,196,15,.35)}',
 			'.dshua input.pw-bad,input.pw-bad:disabled{border-color:#e74c3c;box-shadow:0 0 6px 2px rgba(231,76,60,.35)}',
 			'.dshua input.locked,input.locked:disabled{background:var(--dsw-alias-interactive-bg-hover);opacity:.72}',
-			'.dshua .pw-hint{font-size:12px;color:var(--dsw-alias-label-secondary);margin:1px 0 8px}',
-			'.dshua .field > label{margin:0 0 4px;font-size:12px;color:var(--dsw-alias-label-secondary)}',
-			'.dshua .muted{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:20px}',
-			'.dshua input,.dshua select{min-width:120px}',
+			// —— 两步验证开关（沿用原结构）——
+			'.dshua .switch{position:relative;display:inline-flex;align-items:center;cursor:pointer;user-select:none;vertical-align:middle;flex:none}',
+			'.dshua .switch input{position:absolute;opacity:0;width:0;height:0}',
+			'.dshua .switch .track{position:relative;width:40px;height:22px;border-radius:22px;background:var(--dsw-alias-interactive-bg-hover,#2a2f3a);transition:background .2s}',
+			'.dshua .switch .track .thumb{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}',
+			'.dshua .switch input:checked + .track{background:var(--dsw-alias-brand-primary,#4f7cff)}',
+			'.dshua .switch input:checked + .track .thumb{transform:translateX(18px)}',
+			'.dshua .switch input:disabled + .track{opacity:.55}',
+			'.dshua code{display:block;padding:10px 12px;border-radius:8px;background:var(--dsw-alias-bg-layer-1);font-size:12px;line-height:18px;word-break:break-all}',
+			'.dshua .qr{display:block;width:180px;height:180px;border-radius:8px;background:#fff;padding:6px;margin:0 0 8px}',
+			// —— 移动端：双列改单列、表格改卡片、不出现横向滚动 ——
+			'@media (max-width:760px){'
+			+ '.dshua{gap:12px;padding:2px 0 16px}'
+			+ '.dshua .card{padding:14px 16px}'
+			+ '.dshua .grid2{grid-template-columns:minmax(0,1fr)}'
+			+ '.dshua .actions-end{justify-content:stretch}'
+			+ '.dshua .actions-end button{flex:1 1 auto}'
+			+ '.dshua .utable thead{display:none}'
+			+ '.dshua .utable tbody,.dshua .utable tr,.dshua .utable td{display:block}'
+			+ '.dshua .utable tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:12px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}'
+			+ '.dshua .utable td{border:0;padding:0;display:flex;gap:8px;align-items:center;min-width:0;word-break:break-word}'
+			+ '.dshua .utable td[data-label]::before{content:attr(data-label);flex:none;min-width:52px;color:var(--dsw-alias-label-secondary);font-size:12px}'
+			+ '.dshua .utable td.plain::before{content:none}'
+			+ '.dshua .utable td.col-ops{grid-column:2;grid-row:1;justify-content:end}'
+			+ '.dshua .utable td.col-user{grid-column:1;grid-row:1;font-weight:600}'
+			+ '}',
 		].join('')
 
 		function injectAuthCss() {
@@ -329,6 +387,49 @@
 			var setSu = suS[1] as (next: StepUpState | ((prev: StepUpState) => StepUpState)) => void
 			var suPwS = _s(''), suPw = suPwS[0], setSuPw = suPwS[1]
 			var suCodeS = _s(''), suCode = suCodeS[0], setSuCode = suCodeS[1]
+
+			// —— 0.0.6 页面重构新增的纯前端状态（不影响任何接口与判定）——
+			/** 当前 Tab：`users` 或 `account`。全部表单状态都挂在页面组件上，切换 Tab 不丢输入。 */
+			var tabS = _s('users'), tab = tabS[0], setTab = tabS[1]
+			/** 用户列表 ⋯ 菜单的打开对象（用户名）；同一时刻只可能开一个。 */
+			var menuUserS = _s(''), menuUser = menuUserS[0], setMenuUser = menuUserS[1]
+			/** 「修改密码」分区默认收起：进入页面先看清状态，要用再展开。 */
+			var pwOpenS = _s(false), pwOpen = pwOpenS[0], setPwOpen = pwOpenS[1]
+			/** 各口令输入框的显示/隐藏（只切 type，值与校验不变；明文口令不进日志）。 */
+			var pwRevealS = _s({} as Record<string, boolean>), pwReveal = pwRevealS[0], setPwReveal = pwRevealS[1]
+
+			/** 浏览器强熵：拒绝 Math.random（可预测）；无 WebCrypto 时才回退。 */
+			function randomUint(bound: number): number {
+				if (bound <= 0) return 0
+				if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+					var limit = Math.floor(4294967296 / bound) * bound
+					var values = new Uint32Array(1)
+					for (var attempt = 0; attempt < 64; attempt += 1) {
+						crypto.getRandomValues(values)
+						if (values[0] < limit) return values[0] % bound
+					}
+				}
+				return Math.floor(Math.random() * bound)
+			}
+
+			/**
+			 * 生成初始密码：只是替管理员填进输入框，走的仍是原来的 createUser 接口与服务端口令规则
+			 * （≥8 位 + 两类以上）。这里给 16 位、四类字符必含并洗牌，避免位置规律被猜。
+			 */
+			function generateInitialPassword(): void {
+				var groups = ['abcdefghijkmnopqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '!@#$%^&*_-+=?']
+				var pool = groups.join('')
+				var chars = groups.map(function (set) { return set.charAt(randomUint(set.length)) })
+				while (chars.length < 16) chars.push(pool.charAt(randomUint(pool.length)))
+				for (var i = chars.length - 1; i > 0; i -= 1) {
+					var j = randomUint(i + 1)
+					var tmp = chars[i]
+					chars[i] = chars[j]
+					chars[j] = tmp
+				}
+				setCPw(chars.join(''))
+				setPwReveal(function (prev: Record<string, boolean>) { return { ...prev, create: true } })
+			}
 
 			var isAdmin = me !== null && me.role === 'admin'
 
@@ -626,253 +727,352 @@
 				}).catch(function () { location.href = '/auth/login' })
 			}
 
+			// 首帧之前只有两态：加载中 / 加载失败（错误可读，不让界面停在半张卡上）
 			if (me === null && err === '') {
-				return React.createElement('div', { className: 'dshua' }, React.createElement('div', null, '加载中…'))
+				return React.createElement('div', { className: 'dshua' }, React.createElement('div', { className: 'muted' }, t('common.busy')))
 			}
 			if (me === null) {
 				return React.createElement('div', { className: 'dshua' }, React.createElement('div', { className: 'err' }, err))
 			}
 
-			var cards = []
-
-			cards.push(React.createElement('div', { className: 'card', key: 'profile' },
-				React.createElement('h2', null, '我的账号'),
-				React.createElement('div', { className: 'meta' }, '当前登录：' + me.username + '（' + roleLabel(me.role) + '）'),
-				React.createElement('label', null, '昵称（显示名）'),
-				React.createElement('input', { value: pDisplay, onChange: function (e: ChangeEventLike) { setPDisplay(e.target.value) }, maxLength: 60 }),
-				React.createElement('div', { className: 'row', style: { marginTop: 12 } },
-					React.createElement('button', { onClick: saveProfile, disabled: busy }, '保存个人信息'),
-					React.createElement('button', { className: 'ghost', onClick: logout }, '退出登录')),
-			))
-
-			var newLevel = passwordLevel(newPw)
-			var unlocked = oldCheck === 'ok'
-			cards.push(React.createElement('div', { className: 'card', key: 'password' },
-				React.createElement('h2', null, t('password.submit')),
-				React.createElement('label', null, t('password.current')),
-				React.createElement('input', {
-					type: 'password', value: oldPw, autoComplete: 'current-password',
-					className: oldCheck === 'ok' ? 'pw-ok' : oldCheck === 'bad' ? 'pw-bad' : '',
-					onChange: function (e: ChangeEventLike) { setOldPw(e.target.value); setOldCheck('idle') },
-					onBlur: checkCurrentPassword,
-				}),
-				React.createElement('div', { className: 'pw-hint' },
-					oldCheck === 'ok' ? '当前密码正确，已解锁下面的输入框'
-						: oldCheck === 'bad' ? '当前密码不正确，下面的输入框保持锁定'
-							: '离开此输入框时会自动校验；校验通过前下面两个输入框锁定'),
-				React.createElement('label', null, '新密码（至少 8 位，含两种字符类型）'),
-				React.createElement('input', {
-					type: 'password', value: newPw, autoComplete: 'new-password',
-					disabled: !unlocked,
-					className: !unlocked ? 'locked' : newPw === '' ? '' : 'pw-' + newLevel,
-					onChange: function (e: ChangeEventLike) { setNewPw(e.target.value) },
-				}),
-				unlocked && newPw !== '' ? React.createElement('div', { className: 'pw-hint' }, '密码强度：' + levelText(newLevel)) : null,
-				React.createElement('label', null, t('password.confirm')),
-				React.createElement('input', {
-					type: 'password', value: newPw2, autoComplete: 'new-password',
-					disabled: !unlocked || newLevel === 'bad',
-					className: !unlocked || newLevel === 'bad' ? 'locked' : newPw2 === '' ? 'pw-warn' : (newPw2 === newPw ? 'pw-ok' : 'pw-bad'),
-					onChange: function (e: ChangeEventLike) { setNewPw2(e.target.value) },
-				}),
-				newPw2 !== '' && unlocked && newLevel !== 'bad'
-					? React.createElement('div', { className: 'pw-hint' }, newPw2 === newPw ? t('password.match') : t('password.mismatch'))
-					: null,
-				React.createElement('div', { className: 'row', style: { marginTop: 12 } },
-					React.createElement('button', {
-						onClick: changePassword,
-						disabled: busy || !unlocked || newLevel === 'bad' || newPw2 !== newPw,
-					}, t('password.submit'))),
-			))
-
-			// TOTP 绑定流程（未绑定 TOTP 时展示；已绑定 TOTP 且只想要通行密钥的用户也仍可在此补绑）
-			var totpSetup = tSecret === ''
-				? React.createElement('div', null,
-					React.createElement('div', { className: 'muted', style: { marginBottom: 8 } },
-						'使用 Google Authenticator / Microsoft Authenticator 等应用，通过 otpauth 链接或手动输入密钥添加本账号；启用后每次登录输入 6 位动态码。'),
-					React.createElement('button', { onClick: genTotp, disabled: busy }, '生成 TOTP 密钥'),
-				)
-				: React.createElement('div', null,
-					React.createElement('label', null, '用验证器扫描二维码添加（Google Authenticator / Microsoft Authenticator 等）'),
-					tQrUrl !== ''
-						? React.createElement('img', { src: tQrUrl, alt: 'TOTP 二维码', style: { display: 'block', width: 200, height: 200, borderRadius: 8, background: '#fff', padding: 6, marginBottom: 6 } })
-						: null,
-					React.createElement('label', null, '密钥（无法扫码时手动输入）'),
-					React.createElement('code', { style: { display: 'block', padding: '10px', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-1)', wordBreak: 'break-all' } }, tSecret),
-					React.createElement('label', null, 'otpauth 链接'),
-					React.createElement('code', { style: { display: 'block', padding: '10px', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-1)', wordBreak: 'break-all', fontSize: 12 } }, tOtpAuth),
-					React.createElement('label', null, '输入验证器中的 6 位动态码以启用'),
-					React.createElement('input', { value: tCode, onChange: function (e: ChangeEventLike) { setTCode(e.target.value) }, placeholder: '6 位动态码', maxLength: 6 }),
-					React.createElement('div', { className: 'row', style: { marginTop: 12 } },
-						React.createElement('button', { onClick: enableTotp, disabled: busy }, '启用 TOTP'),
-						React.createElement('button', { className: 'ghost', onClick: function () { setTSecret(''); setTOtpAuth(''); setTQrUrl(''); setTCode('') }, disabled: busy }, '取消')),
-				)
-
-			// 两步验证开关：只要账号还有任一因子（TOTP 或通行密钥）就显示，
-			// 否则「先关闭两步验证」在只剩通行密钥的账号上会无从操作。
-			var hasFactor = totp.enabled || pk.list.length > 0
-			var factorText = totp.twoFactor
-				? (totp.enabled ? '已启用两步验证（登录需密码 + 动态码）' : '已启用两步验证（登录需密码 + 通行密钥）')
-				: '未启用两步验证（登录仅需密码）'
-
-			cards.push(React.createElement('div', { className: 'card', key: 'totp' },
-				React.createElement('h2', null, totp.enabled ? '两步验证（TOTP）' : '两步验证'),
-				React.createElement('div', null,
-					totp.enabled
-						? React.createElement('span', { className: 'badge admin' }, '已绑定 TOTP')
-						: React.createElement('span', { className: 'badge user' }, '未绑定 TOTP'),
-					pk.list.length > 0
-						? React.createElement('span', { className: 'badge admin' }, '通行密钥 ' + pk.list.length + ' 个')
-						: null,
-					totp.ignore ? React.createElement('span', { className: 'meta' }, '（已永久忽略登录提醒）') : null,
-				),
-				hasFactor
-					? React.createElement('div', null,
-						React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0' } },
-							React.createElement('label', { className: 'switch' },
-								React.createElement('input', { type: 'checkbox', checked: totp.twoFactor === true, onChange: toggle2fa, disabled: busy }),
-								React.createElement('span', { className: 'track' }, React.createElement('span', { className: 'thumb' })),
-							),
-							React.createElement('label', { style: { cursor: 'pointer', margin: 0, color: 'var(--dsw-alias-label-secondary)' } }, factorText),
-						),
-						React.createElement('div', { className: 'muted', style: { marginBottom: 6 } },
-							totp.twoFactor
-								? '关闭后仅凭密码即可登录（通行密钥仍可直接登录）；开启状态下改动通行密钥需要先通过二次验证。'
-								: '开启后登录需要第二个因子：已绑定 TOTP 时用动态码，否则用通行密钥。'),
-						totp.enabled
-							? React.createElement('div', null,
-								React.createElement('label', null, '移除令牌需输入当前 6 位动态码'),
-								React.createElement('input', { value: tRmCode, onChange: function (e: ChangeEventLike) { setTRmCode(e.target.value) }, placeholder: '6 位动态码', maxLength: 6 }),
-								React.createElement('div', { className: 'row', style: { marginTop: 12 } },
-									React.createElement('button', { className: 'danger', onClick: removeTotp, disabled: busy }, '移除 TOTP'),
-									React.createElement('button', { className: 'ghost', onClick: toggleIgnore, disabled: busy }, totp.ignore ? '取消永久忽略' : '永久忽略登录提醒')))
-							: React.createElement('div', null,
-								React.createElement('div', { className: 'muted', style: { marginBottom: 8 } },
-									'当前账号没有 TOTP 令牌，两步验证由通行密钥完成。如需改用动态码，可在下方生成并绑定 TOTP。'),
-								totpSetup),
-					)
-					: totpSetup,
-			))
-
-			// —— 通行密钥卡片 ——
-			var pkSupported = pk.rp !== null && pk.rp.supported === true
-			var pkPort = ''
-			try { pkPort = location.port !== '' ? ':' + location.port : '' } catch (e) { /* ignore */ }
-			cards.push(React.createElement('div', { className: 'card', key: 'passkey' },
-				React.createElement('h2', null, '通行密钥（Passkey）'),
-				React.createElement('div', null,
-					pk.list.length > 0
-						? React.createElement('span', { className: 'badge admin' }, '已绑定 ' + pk.list.length + ' 个')
-						: React.createElement('span', { className: 'badge user' }, '未绑定'),
-					pk.twoFactor ? React.createElement('span', { className: 'meta' }, '两步验证已开启') : null,
-					pk.list.length >= pk.max ? React.createElement('span', { className: 'meta' }, '已达上限 ' + pk.max + ' 个') : null,
-				),
-				!pk.loaded
-					? React.createElement('div', { className: 'muted', style: { marginTop: 8 } }, '加载中…')
-					: null,
-				pk.loaded && !pkSupported
-					? React.createElement('div', { className: 'err', style: { marginTop: 8 } },
-						(pk.rp !== null && pk.rp.error ? pk.rp.error : '当前访问地址无法使用通行密钥。') +
-						(pk.rp !== null && pk.rp.suggestedHost ? '请改用 http://' + pk.rp.suggestedHost + pkPort + ' 打开面板后再试。' : ''))
-					: null,
-				pk.loaded && pkSupported
-					? React.createElement('div', { className: 'muted', style: { marginTop: 8 } },
-						'用指纹 / 面容 / 设备 PIN 代替密码登录。私钥永不离开设备，服务器只保存公钥；一个账号可以绑定多个（本机设备、多台手机）。')
-					: null,
-				pk.loaded && pkSupported && pk.list.length > 0
-					? React.createElement('table', null,
-						React.createElement('thead', null,
-							React.createElement('tr', null,
-								React.createElement('th', null, t('models.colName')),
-								React.createElement('th', null, '类型'),
-								React.createElement('th', null, '操作'),
-							)),
-						React.createElement('tbody', null,
-							pk.list.map(function (p: PasskeySummary) {
-								return React.createElement('tr', { key: p.id },
-									React.createElement('td', null, p.label,
-										p.backedUp ? React.createElement('span', { className: 'meta' }, '已备份') : null),
-									React.createElement('td', null, React.createElement('span', { className: 'muted' }, passkeyLabel(p))),
-									React.createElement('td', null,
-										React.createElement('div', { className: 'actions' },
-											React.createElement('button', { className: 'ghost', onClick: function () { renamePasskey(p) }, disabled: busy || su.busy }, '重命名'),
-											React.createElement('button', { className: 'danger', onClick: function () { removePasskey(p) }, disabled: busy || su.busy }, t('common.remove')))),
-								)
-							}),
-						),
-					)
-					: null,
-				pk.loaded && pkSupported && pk.list.length < pk.max
-					? React.createElement('div', null,
-						React.createElement('label', null, '名称（可选，便于区分设备）'),
-						React.createElement('input', { value: pkName, onChange: function (e: ChangeEventLike) { setPkName(e.target.value) }, maxLength: 40, placeholder: '例如：我的笔记本 / iPhone' }),
-						React.createElement('div', { className: 'row', style: { marginTop: 12 } },
-							React.createElement('button', { onClick: function () { askStepUp('add', '', 'localDevice', pkName) }, disabled: busy || su.busy }, '＋ 本机通行密钥'),
-							React.createElement('button', { className: 'ghost', onClick: function () { askStepUp('add', '', 'remoteDevice', pkName) }, disabled: busy || su.busy }, '📱 手机扫码添加')),
-						React.createElement('div', { className: 'muted', style: { marginTop: 8 } },
-							'「本机通行密钥」使用这台电脑的指纹 / 面容 / Windows Hello；「手机扫码添加」由浏览器显示二维码，用手机相机扫码后在本机完成绑定（手机无需与电脑处于同一网络）。'))
-					: null,
-			))
-
-			if (isAdmin) {
-				cards.push(React.createElement('div', { className: 'card', key: 'admin' },
-					React.createElement('h2', null, '用户管理（管理员）'),
-					React.createElement('label', null, '新增用户：用户名'),
-					React.createElement('input', { value: cName, onChange: function (e: ChangeEventLike) { setCName(e.target.value) }, placeholder: '2-32 位字母、数字、_ . -', maxLength: 32 }),
-					React.createElement('label', null, '初始密码（至少 8 位，含两种字符类型）'),
-					React.createElement('input', { type: 'password', value: cPw, onChange: function (e: ChangeEventLike) { setCPw(e.target.value) }, placeholder: '密码仅本次设置，之后无法查看' }),
-					React.createElement('div', { className: 'row' },
-						React.createElement('div', { className: 'grow' },
-							React.createElement('label', null, '角色'),
-							React.createElement('select', { value: cRole, onChange: function (e: ChangeEventLike) { setCRole(e.target.value) } },
-								React.createElement('option', { value: 'user' }, '普通用户'),
-								React.createElement('option', { value: 'admin' }, '管理员'),
-							)),
-						React.createElement('div', { className: 'grow' },
-							React.createElement('label', null, '昵称'),
-							React.createElement('input', { value: cDisplay, onChange: function (e: ChangeEventLike) { setCDisplay(e.target.value) }, maxLength: 60 }),
-						),
-					),
-					React.createElement('div', { className: 'row', style: { marginTop: 12 } },
-						React.createElement('button', { onClick: createUser, disabled: busy }, '创建用户')),
-					React.createElement('table', null,
-						React.createElement('thead', null,
-							React.createElement('tr', null,
-								React.createElement('th', null, '用户名'),
-								React.createElement('th', null, '角色'),
-								React.createElement('th', null, '昵称'),
-								React.createElement('th', null, '通行密钥'),
-								React.createElement('th', null, '操作'),
-							)),
-						React.createElement('tbody', null,
-							users.map(function (u: AuthUser) {
-								return React.createElement('tr', { key: u.username },
-									React.createElement('td', null, u.username, me.username === u.username ? React.createElement('span', { className: 'meta' }, '（我）') : null),
-									React.createElement('td', null, React.createElement('span', { className: 'badge ' + u.role }, roleLabel(u.role))),
-									React.createElement('td', null, u.displayName || '—'),
-									React.createElement('td', null, (u.passkeyCount || 0) + ' 个'),
-									React.createElement('td', null,
-										React.createElement('div', { className: 'actions' },
-											React.createElement('button', { className: 'ghost', onClick: function () { resetPassword(u) }, disabled: busy }, '重置密码'),
-											(u.passkeyCount || 0) > 0
-												? React.createElement('button', { className: 'ghost', onClick: function () { resetPasskeys(u) }, disabled: busy }, '清除通行密钥')
-												: null,
-											React.createElement('button', { className: 'ghost', onClick: function () { toggleRole(u) }, disabled: busy }, '切换角色'),
-											React.createElement('button', { className: 'danger', onClick: function () { deleteUser(u) }, disabled: busy }, t('common.remove')),
-										)),
-								)
-							}),
-						),
-					),
-					React.createElement('div', { className: 'muted', style: { marginTop: 8 } },
-						'说明：管理员可以新增、删除用户并重置密码，也可以在设备丢失时清除某个用户的通行密钥（用于账号救援），但无法查看任何人的当前密码。不能删除或降级最后一个管理员。'),
-				))
+			// —— 排版小工具：字段 = 标签 + 控件 + 可选提示；必填 / 选填标识只在这里产出 ——
+			function fld(label: any, control: any, hint?: any): any {
+				return React.createElement('div', { className: 'field' }, label, control,
+					hint === undefined ? null : React.createElement('div', { className: 'hint' }, hint))
+			}
+			function reqLabel(text: string): any {
+				return React.createElement('label', null, text,
+					React.createElement('span', { className: 'req' }, '* ' + t('users.required')))
+			}
+			function optLabel(text: string): any {
+				return React.createElement('label', null, text, React.createElement('span', { className: 'opt', style: { fontWeight: 400 } }, t('users.optional')))
+			}
+			/**
+			 * 显示 / 隐藏口令：只切换 input type，值与校验逻辑都不动。
+			 * 口令从不写进控制台或日志（第 10 条要求），这里只改可见性。
+			 */
+			function revealButton(which: string, value: string): any {
+				if (value === '') return null
+				return React.createElement('button', {
+					type: 'button', className: 'ghost', disabled: busy,
+					onClick: function () {
+						setPwReveal(function (prev: Record<string, boolean>) {
+							var nextReveal: Record<string, boolean> = { ...prev }
+							nextReveal[which] = !nextReveal[which]
+							return nextReveal
+						})
+					},
+				}, pwReveal[which] === true ? t('users.hide') : t('users.show'))
+			}
+			/** 口令输入框 + 「显示/隐藏」：统一成一种排布，避免各处各写一份。 */
+			function pwField(label: any, value: string, set: (next: string) => void, options: { key: string; autoComplete: string; hint?: any; disabled?: boolean; className?: string }): any {
+				return fld(label, React.createElement('div', { className: 'with-button' },
+					React.createElement('input', {
+						type: pwReveal[options.key] === true ? 'text' : 'password',
+						value: value, autoComplete: options.autoComplete,
+						disabled: options.disabled === true,
+						className: options.className,
+						onChange: function (e: ChangeEventLike) { set(e.target.value) },
+					}),
+					revealButton(options.key, value)),
+					options.hint)
 			}
 
-			cards.push(React.createElement('div', { className: 'msg', key: 'msg' }, msg))
-			cards.push(React.createElement('div', { className: 'err', key: 'err' }, err))
+			// —— 用户列表的操作收纳进 ⋯ 菜单：单行不换行，小屏也不会撑出横向滚动 ——
+			function rowMenu(u: AuthUser): any {
+				var open = menuUser === u.username
+				// 「最后一个管理员」禁止删除与降级：服务端同样会拒（400），这里只是提前禁用，不改判定规则
+				var lastAdmin = u.role === 'admin' && users.filter(function (x: AuthUser) { return x.role === 'admin' }).length <= 1
+				return React.createElement('div', { className: 'menu' },
+					open ? React.createElement('div', { className: 'menu-backdrop', onClick: function () { setMenuUser('') } }) : null,
+					React.createElement('button', {
+						type: 'button', className: 'ghost more', title: t('users.menu'),
+						'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false',
+						disabled: busy,
+						onClick: function () { setMenuUser(open ? '' : u.username) },
+					}, '⋯'),
+					open
+						? React.createElement('div', { className: 'items' },
+							React.createElement('button', { type: 'button', disabled: busy, onClick: function () { setMenuUser(''); resetPassword(u) } }, t('users.resetPw')),
+							(u.passkeyCount || 0) > 0
+								? React.createElement('button', { type: 'button', disabled: busy, onClick: function () { setMenuUser(''); resetPasskeys(u) } }, t('users.clearPasskeys'))
+								: null,
+							React.createElement('button', { type: 'button', disabled: busy || lastAdmin, title: lastAdmin ? t('users.lastAdmin') : undefined, onClick: function () { setMenuUser(''); toggleRole(u) } }, t('users.toggleRole')),
+							React.createElement('button', { type: 'button', className: 'danger', disabled: busy || lastAdmin, title: lastAdmin ? t('users.lastAdmin') : undefined, onClick: function () { setMenuUser(''); deleteUser(u) } }, t('users.delete')))
+						: null)
+			}
 
-			return React.createElement('div', { className: 'dshua' }, cards, renderStepUp())
+			function tabButton(id: string, label: string): any {
+				return React.createElement('button', {
+					type: 'button', key: id, className: id === activeTab ? 'active' : '',
+					onClick: function () { setTab(id) },
+				}, label)
+			}
+
+			// ==================== Tab 1：用户管理 ====================
+			function usersTab(): any {
+				return React.createElement('div', { className: 'card', key: 'users' },
+					// —— 新增用户：两列网格（用户名 | 初始密码 / 角色 | 昵称 / 按钮靠右）——
+					React.createElement('h3', null, t('users.create')),
+					React.createElement('div', { className: 'lede' }, t('users.createIntro')),
+					React.createElement('div', { className: 'grid2' },
+						fld(reqLabel(t('users.fieldUsername')),
+							React.createElement('input', {
+								value: cName, maxLength: 32, autoComplete: 'off',
+								placeholder: '2-32 位字母、数字、_ . -',
+								onChange: function (e: ChangeEventLike) { setCName(e.target.value) },
+							}),
+							React.createElement('span', { className: 'meta' }, t('users.usernameHint'))),
+						fld(reqLabel(t('users.fieldPassword')),
+							React.createElement('div', { className: 'with-button' },
+								React.createElement('input', {
+									type: pwReveal.create === true ? 'text' : 'password', value: cPw, autoComplete: 'new-password',
+									onChange: function (e: ChangeEventLike) { setCPw(e.target.value) },
+								}),
+								revealButton('create', cPw),
+								React.createElement('button', { type: 'button', className: 'ghost', disabled: busy, onClick: generateInitialPassword, title: t('users.generateHint') }, t('users.generate'))),
+							React.createElement('span', { className: 'meta' }, t('users.passwordHint'))),
+						fld(optLabel(t('users.fieldRole')),
+							React.createElement('select', { value: cRole, onChange: function (e: ChangeEventLike) { setCRole(e.target.value) } },
+								React.createElement('option', { value: 'user' }, t('users.roleUser')),
+								React.createElement('option', { value: 'admin' }, t('users.roleAdmin')))),
+						fld(optLabel(t('users.fieldNickname')),
+							React.createElement('input', { value: cDisplay, maxLength: 60, autoComplete: 'off', onChange: function (e: ChangeEventLike) { setCDisplay(e.target.value) } })),
+					),
+					React.createElement('div', { className: 'actions-end' },
+						React.createElement('button', { type: 'button', onClick: createUser, disabled: busy }, busy ? t('common.busy') : t('users.submit'))),
+
+					// —— 用户列表：桌面紧凑表格，≤760px 自动变卡片 ——
+					React.createElement('div', { className: 'section' },
+						React.createElement('h3', null, t('users.listTitle')),
+						React.createElement('div', { className: 'lede' }, t('users.listIntro')),
+						users.length === 0
+							? React.createElement('div', { className: 'muted' }, t('users.empty'))
+							: React.createElement('table', { className: 'utable' },
+								React.createElement('thead', null,
+									React.createElement('tr', null,
+										React.createElement('th', { className: 'col-user' }, t('users.colName')),
+										React.createElement('th', { className: 'col-role' }, t('users.colRole')),
+										React.createElement('th', { className: 'col-nick' }, t('users.colNick')),
+										React.createElement('th', { className: 'col-pk' }, t('users.colPasskey')),
+										React.createElement('th', { className: 'col-ops' }, ''))),
+								React.createElement('tbody', null,
+									users.map(function (u: AuthUser) {
+										return React.createElement('tr', { key: u.username },
+											React.createElement('td', { className: 'col-user plain wrap' }, u.username,
+												me.username === u.username ? React.createElement('span', { className: 'meta' }, ' ' + t('users.me')) : null),
+											React.createElement('td', { className: 'col-role', 'data-label': t('users.colRole') },
+												React.createElement('span', { className: 'badge ' + u.role }, roleLabel(u.role))),
+											React.createElement('td', { className: 'col-nick wrap', 'data-label': t('users.colNick') }, u.displayName || t('common.none')),
+											React.createElement('td', { className: 'col-pk', 'data-label': t('users.colPasskey') }, String(u.passkeyCount || 0)),
+											React.createElement('td', { className: 'col-ops nowrap' }, rowMenu(u)))
+									}))),
+						React.createElement('div', { className: 'muted', style: { marginTop: 10 } }, t('users.footnote'))),
+				)
+			}
+
+			// ==================== Tab 2：我的账号 ====================
+			function accountTab(): any {
+				var newLevel = passwordLevel(newPw)
+				var unlocked = oldCheck === 'ok'
+				var hasFactor = totp.enabled || pk.list.length > 0
+				var factorText = totp.twoFactor
+					? (totp.enabled ? '已启用两步验证（登录需密码 + 动态码）' : '已启用两步验证（登录需密码 + 通行密钥）')
+					: '未启用两步验证（登录仅需密码）'
+				var pkSupported = pk.rp !== null && pk.rp.supported === true
+				var pkPort = ''
+				try { pkPort = location.port !== '' ? ':' + location.port : '' } catch (e) { /* ignore */ }
+
+				// —— 基本信息 ——
+				var basic = React.createElement('div', { className: 'section' },
+					React.createElement('h3', null, t('account.basic')),
+					React.createElement('div', { className: 'lede' }, t('account.current', { username: me.username, role: roleLabel(me.role) })),
+					React.createElement('div', { className: 'grid2' },
+						fld(React.createElement('label', null, t('users.colName'), React.createElement('span', { className: 'opt' }, t('account.readonly'))),
+							React.createElement('input', { value: me.username, readOnly: true, disabled: true })),
+						fld(React.createElement('label', null, t('users.colRole'), React.createElement('span', { className: 'opt' }, t('account.readonly'))),
+							React.createElement('input', { value: roleLabel(me.role), readOnly: true, disabled: true })),
+						fld(optLabel(t('account.nickname')),
+							React.createElement('input', { value: pDisplay, maxLength: 60, autoComplete: 'off', onChange: function (e: ChangeEventLike) { setPDisplay(e.target.value) } }),
+							React.createElement('span', { className: 'meta' }, t('account.nicknameHint'))),
+					),
+					React.createElement('div', { className: 'actions-end' },
+						// 退出登录是次级按钮：与「保存」用同一档视觉重量会让人误点
+						React.createElement('button', { type: 'button', className: 'ghost', onClick: logout, disabled: busy }, t('account.signout')),
+						React.createElement('button', { type: 'button', onClick: saveProfile, disabled: busy }, busy ? t('common.busy') : t('account.save'))),
+				)
+
+				// —— 账号安全：修改密码（默认收起）+ 两步验证 + 通行密钥，三块共用一张卡 ——
+				var passwordBody = pwOpen
+					? React.createElement('div', { className: 'section-body' },
+						React.createElement('div', { className: 'grid2' },
+							pwField(React.createElement('label', null, t('password.current'), React.createElement('span', { className: 'req' }, '*')),
+								oldPw, setOldPw, {
+									key: 'old', autoComplete: 'current-password',
+									className: oldCheck === 'ok' ? 'pw-ok' : oldCheck === 'bad' ? 'pw-bad' : undefined,
+									hint: React.createElement('div', { className: 'pw-hint' },
+										oldCheck === 'ok' ? t('password.hintOk')
+											: oldCheck === 'bad' ? t('password.hintBad') : t('password.hintIdle')),
+								}),
+							null),
+						React.createElement('div', { className: 'grid2' },
+							pwField(reqLabel(t('password.new')), newPw, setNewPw, {
+								key: 'next', autoComplete: 'new-password', disabled: !unlocked,
+								className: !unlocked ? 'locked' : (newPw === '' ? undefined : 'pw-' + newLevel),
+								hint: unlocked && newPw !== ''
+									? React.createElement('div', { className: 'pw-hint' }, t('password.strength', { value: levelText(newLevel) }))
+									: undefined,
+							}),
+							pwField(reqLabel(t('password.confirm')), newPw2, setNewPw2, {
+								key: 'confirm', autoComplete: 'new-password', disabled: !unlocked || newLevel === 'bad',
+								className: !unlocked || newLevel === 'bad' ? 'locked' : (newPw2 === '' ? 'pw-warn' : (newPw2 === newPw ? 'pw-ok' : 'pw-bad')),
+								hint: newPw2 !== '' && unlocked && newLevel !== 'bad'
+									? React.createElement('div', { className: 'pw-hint' }, newPw2 === newPw ? t('password.match') : t('password.mismatch'))
+									: undefined,
+							})),
+						React.createElement('div', { className: 'actions-end' },
+							React.createElement('button', {
+								type: 'button', onClick: changePassword,
+								disabled: busy || !unlocked || newLevel === 'bad' || newPw2 !== newPw,
+							}, busy ? t('common.busy') : t('password.submit'))))
+					: null
+				var securitySections: any[] = []
+				securitySections.push(React.createElement('div', { className: 'section', key: 'pw' },
+					React.createElement('div', { className: 'section-head' },
+						React.createElement('div', null,
+							React.createElement('h3', null, t('password.title')),
+							React.createElement('div', { className: 'lede' }, t('security.passwordIntro'))),
+						React.createElement('button', {
+							type: 'button', className: 'link', onClick: function () { setPwOpen(!pwOpen) },
+							'aria-expanded': pwOpen ? 'true' : 'false',
+						}, pwOpen ? t('security.collapse') : t('security.expand'))),
+					passwordBody,
+				))
+
+				// 两步验证：状态先行，绑定流程按原有服务端结果推进（genTotp → 扫码/手动 → 校验 6 位码 → totpStatus 复核）
+				var totpSetup = tSecret === ''
+					? React.createElement('div', { className: 'row', style: { marginTop: 10 } },
+						React.createElement('button', { type: 'button', onClick: genTotp, disabled: busy }, t('security.totpSetup')))
+					: React.createElement('div', { className: 'section-body' },
+						React.createElement('label', null, '用验证器扫描二维码添加（Google Authenticator / Microsoft Authenticator 等）'),
+						tQrUrl !== '' ? React.createElement('img', { className: 'qr', src: tQrUrl, alt: 'TOTP 二维码' }) : null,
+						fld(React.createElement('label', null, '密钥（无法扫码时手动输入）'), React.createElement('code', null, tSecret)),
+						fld(React.createElement('label', null, 'otpauth 链接'), React.createElement('code', null, tOtpAuth)),
+						fld(React.createElement('label', null, '输入验证器中的 6 位动态码以启用'),
+							React.createElement('input', { value: tCode, maxLength: 6, inputMode: 'numeric', autoComplete: 'one-time-code', placeholder: '6 位动态码', onChange: function (e: ChangeEventLike) { setTCode(e.target.value) } })),
+						React.createElement('div', { className: 'actions-end' },
+							React.createElement('button', { type: 'button', className: 'ghost', disabled: busy, onClick: function () { setTSecret(''); setTOtpAuth(''); setTQrUrl(''); setTCode('') } }, t('common.cancel')),
+							React.createElement('button', { type: 'button', onClick: enableTotp, disabled: busy }, '启用 TOTP')))
+
+				securitySections.push(React.createElement('div', { className: 'section', key: 'totp' },
+					React.createElement('div', { className: 'section-head' },
+						React.createElement('div', null,
+							React.createElement('h3', null, t('security.totpTitle')),
+							React.createElement('div', { className: 'lede' }, t('security.totpIntro'))),
+						React.createElement('div', { className: 'status' },
+							React.createElement('span', { className: 'dot' + (totp.enabled ? '' : ' off') }),
+							totp.enabled ? t('security.totpBound') : t('security.totpUnbound'))),
+					React.createElement('div', { className: 'row', style: { marginTop: 4 } },
+						pk.list.length > 0 ? React.createElement('span', { className: 'badge admin' }, '通行密钥 ' + pk.list.length + ' 个') : null,
+						totp.ignore ? React.createElement('span', { className: 'meta' }, '（已永久忽略登录提醒）') : null),
+					hasFactor
+						? React.createElement('div', { className: 'section-body' },
+							React.createElement('div', { className: 'row' },
+								React.createElement('label', { className: 'switch' },
+									React.createElement('input', { type: 'checkbox', checked: totp.twoFactor === true, onChange: toggle2fa, disabled: busy }),
+									React.createElement('span', { className: 'track' }, React.createElement('span', { className: 'thumb' }))),
+								React.createElement('span', { className: 'muted', style: { cursor: 'pointer' } }, factorText)),
+							React.createElement('div', { className: 'muted', style: { marginTop: 6 } },
+								totp.twoFactor
+									? '关闭后仅凭密码即可登录（通行密钥仍可直接登录）；开启状态下改动通行密钥需要先通过二次验证。'
+									: '开启后登录需要第二个因子：已绑定 TOTP 时用动态码，否则用通行密钥。'),
+							totp.enabled
+								? React.createElement('div', { className: 'grid2', style: { marginTop: 12 } },
+									fld(React.createElement('label', null, '移除令牌需输入当前 6 位动态码'),
+										React.createElement('input', { value: tRmCode, maxLength: 6, inputMode: 'numeric', placeholder: '6 位动态码', onChange: function (e: ChangeEventLike) { setTRmCode(e.target.value) } })),
+									fld(React.createElement('label', null, '\u00a0'),
+										React.createElement('div', { className: 'row' },
+											React.createElement('button', { type: 'button', className: 'danger', onClick: removeTotp, disabled: busy }, '移除 TOTP'),
+											React.createElement('button', { type: 'button', className: 'ghost', onClick: toggleIgnore, disabled: busy }, totp.ignore ? '取消永久忽略' : '永久忽略登录提醒'))))
+								: React.createElement('div', { className: 'muted', style: { marginTop: 6 } },
+									'当前账号没有 TOTP 令牌，两步验证由通行密钥完成。如需改用动态码，可在下方生成并绑定 TOTP。'),
+							totp.enabled ? null : totpSetup)
+						: totpSetup,
+				))
+
+				// 通行密钥：内容与接口不变，只把「卡片」降级成账号安全里的一个分区
+				securitySections.push(React.createElement('div', { className: 'section', key: 'passkey' },
+					React.createElement('div', { className: 'section-head' },
+						React.createElement('div', null,
+							React.createElement('h3', null, t('security.passkeyTitle')),
+							React.createElement('div', { className: 'lede' }, pk.loaded && pkSupported
+								? '用指纹 / 面容 / 设备 PIN 代替密码登录。私钥永不离开设备，服务器只保存公钥；一个账号可以绑定多个（本机设备、多台手机）。'
+								: '')),
+						React.createElement('div', { className: 'status' },
+							React.createElement('span', { className: 'dot' + (pk.list.length > 0 ? '' : ' off') }),
+							pk.list.length > 0 ? t('security.passkeyCount', { count: pk.list.length }) : t('security.passkeyNone'))),
+					!pk.loaded ? React.createElement('div', { className: 'muted', style: { marginTop: 8 } }, '加载中…') : null,
+					pk.loaded && !pkSupported
+						? React.createElement('div', { className: 'err', style: { marginTop: 8 } },
+							(pk.rp !== null && pk.rp.error ? pk.rp.error : '当前访问地址无法使用通行密钥。')
+							+ (pk.rp !== null && pk.rp.suggestedHost ? '请改用 http://' + pk.rp.suggestedHost + pkPort + ' 打开面板后再试。' : ''))
+						: null,
+					pk.loaded && pkSupported && pk.list.length > 0
+						? React.createElement('table', { className: 'utable', style: { marginTop: 8 } },
+							React.createElement('thead', null,
+								React.createElement('tr', null,
+									React.createElement('th', { className: 'col-user' }, t('models.colName')),
+									React.createElement('th', { className: 'col-role' }, '类型'),
+									React.createElement('th', { className: 'col-ops' }, ''))),
+							React.createElement('tbody', null,
+								pk.list.map(function (p: PasskeySummary) {
+									return React.createElement('tr', { key: p.id },
+										React.createElement('td', { className: 'col-user plain wrap' }, p.label,
+											p.backedUp ? React.createElement('span', { className: 'meta' }, '已备份') : null),
+										React.createElement('td', { className: 'col-role', 'data-label': '类型' }, React.createElement('span', { className: 'muted' }, passkeyLabel(p))),
+										React.createElement('td', { className: 'col-ops nowrap' },
+											React.createElement('div', { className: 'row', style: { justifyContent: 'flex-end' } },
+												React.createElement('button', { type: 'button', className: 'ghost', onClick: function () { renamePasskey(p) }, disabled: busy || su.busy }, '重命名'),
+												React.createElement('button', { type: 'button', className: 'danger', onClick: function () { removePasskey(p) }, disabled: busy || su.busy }, t('common.remove')))))
+								})))
+						: null,
+					pk.loaded && pkSupported && pk.list.length < pk.max
+						? React.createElement('div', { className: 'section-body' },
+							React.createElement('div', { className: 'grid2' },
+								fld(React.createElement('label', null, '名称（可选，便于区分设备）'),
+									React.createElement('input', { value: pkName, maxLength: 40, autoComplete: 'off', placeholder: '例如：我的笔记本 / iPhone', onChange: function (e: ChangeEventLike) { setPkName(e.target.value) } })),
+								null),
+							React.createElement('div', { className: 'actions-end' },
+								React.createElement('button', { type: 'button', className: 'ghost', onClick: function () { askStepUp('add', '', 'localDevice', pkName) }, disabled: busy || su.busy }, '＋ 本机通行密钥'),
+								React.createElement('button', { type: 'button', className: 'ghost', onClick: function () { askStepUp('add', '', 'remoteDevice', pkName) }, disabled: busy || su.busy }, '📱 手机扫码添加')),
+							React.createElement('div', { className: 'muted', style: { marginTop: 8 } },
+								'「本机通行密钥」使用这台电脑的指纹 / 面容 / Windows Hello；「手机扫码添加」由浏览器显示二维码，用手机相机扫码后在本机完成绑定（手机无需与电脑处于同一网络）。'),
+							pk.list.length >= pk.max ? React.createElement('div', { className: 'meta', style: { marginTop: 6 } }, '已达上限 ' + pk.max + ' 个') : null)
+						: null,
+				))
+
+				return React.createElement('div', { className: 'card', key: 'account' },
+					basic,
+					React.createElement('div', { className: 'section' },
+						React.createElement('h3', null, t('security.title')),
+						securitySections))
+			}
+
+			// Tab 切换只决定渲染哪一块：全部表单状态都挂在页面组件上，
+			// 因此来回切换不会丢掉尚未提交的用户名 / 初始密码 / 昵称。
+			var tabs: Array<{ id: string; label: string }> = []
+			if (isAdmin) tabs.push({ id: 'users', label: t('nav.users') })
+			tabs.push({ id: 'account', label: t('nav.account') })
+			var activeTab = tab === 'users' && !isAdmin ? 'account' : tab
+
+			return React.createElement('div', { className: 'dshua' },
+				React.createElement('h2', null, t('admin.pageTitle')),
+				React.createElement('div', { className: 'tabs', role: 'tablist' }, tabs.map(function (entry) { return tabButton(entry.id, entry.label) })),
+				React.createElement('div', { className: 'msg' }, msg),
+				activeTab === 'users' ? usersTab() : accountTab(),
+				React.createElement('div', { className: 'err' }, err),
+				renderStepUp())
+
 		}
 
 		/** 统一把 RPC/异常转成可读文案。 */
