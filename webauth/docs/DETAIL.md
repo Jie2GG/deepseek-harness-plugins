@@ -89,6 +89,9 @@ Session tokens are stored only as SHA-256 hashes, and unexpired sessions survive
 
 ## Questions
 
+- **No self-service password reset**: the sign-in page only notes that an administrator can reset it
+  (there is no e-mail recovery — the email field was removed in 0.0.5 and a verification-code channel
+  never existed). Ordinary users get a new password through Users → ⋯ → Reset password.
 - **Forgot the admin password**: delete the `webauth/root` record from the host's `~/.dsh/.credentials.yaml` and restart; a new `root` is bootstrapped (that account's TOTP, passkeys and profile are lost). Any other user's password can be reset by an admin.
 - **A deleted username cannot be reused**: deleted names get a permanent tombstone so a new account cannot inherit the old ownership records. Choose another name.
 - **An ordinary user taps Approve and the panel keeps reconnecting**: the live channel must stay proxied; remove `DSH_AUTH_MUX_PROXY=0`.

@@ -1336,84 +1336,148 @@ const COOKIE_NAME = 'webauth_' + (() => {
     }
 
     // ============ 登录页 ============
-    function loginPage(passkey: { supported: boolean; error?: string; suggestedHost?: string; rpId?: string }): string {
+    // 登录页用的图标：一律内联 SVG + currentColor（跟随主题换色、任意 DPR 都清晰，
+    // 也不必把位图加进 `files` 白名单）。形状取自插件自己的 icon.svg（盾 + 钥匙）与常见的
+    // 用户 / 锁 / 验证器 / 钥匙 / 眼睛图标，尺寸由 CSS 决定。
+    const ICON_MARK = '<svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"><path d="M16 4.6l8.4 3v6.1c0 5.2-3.4 9.1-8.4 10.7-5-1.6-8.4-5.5-8.4-10.7V7.6z"/><circle cx="16" cy="13.1" r="2.9"/><path d="M16 16v4.6" stroke-linecap="round"/><path d="M13.4 18.3h2.4M13.4 20h2.4" stroke-width="1.2" stroke-linecap="round"/></svg>'
+    const ICON_USER = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.8 19.4c1.5-3.2 4-4.8 7.2-4.8s5.7 1.6 7.2 4.8"/></svg>'
+    const ICON_LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.4" width="14" height="9.6" rx="2.4"/><path d="M8.4 10.4V8a3.6 3.6 0 0 1 7.2 0v2.4"/><path d="M12 14v2.4"/></svg>'
+    const ICON_SHIELD = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2l7 2.6v5.1c0 4.3-2.8 7.6-7 8.9-4.2-1.3-7-4.6-7-8.9V5.8z"/><path d="M9 12l2.1 2.1L15 10.2"/></svg>'
+    const ICON_KEY = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.2" cy="12" r="3.4"/><path d="M11.6 12H20M17.2 12v3.1M14.4 12v2.2"/></svg>'
+    const ICON_EYE = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 12S6 5.9 12 5.9 21.4 12 21.4 12 18 18.1 12 18.1 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4.5 19.5 19.5 4.5"/></svg>'
+
+    /**
+     * 登录页（服务端渲染的独立 HTML，不走宿主 shell，因此样式自带）。
+     *
+     * 版式按用户给的设计稿改：浅底 + 右侧白色卡片、图标内嵌的输入框、整宽主按钮、底部
+     * 「访问受保护」一行；左侧几条细波纹当装饰（内联 SVG，不往包里加位图）。
+     * 三条硬约束没变：
+     *   - 元素 id 全部保留（f / u / p / t / b / e / pe / pk），内联脚本与离线断言都靠它们；
+     *   - 文案仍是中文原文，英文界面由 `translateHtml` + 短语表整页替换；
+     *   - 通行密钥入口只在"可用来源"下渲染，不可用时保留可操作提示（IP 不能当 RP ID）。
+     */
+    function loginPage(passkey: { supported: boolean; error?: string; suggestedHost?: string; rpId?: string }, secure: boolean): string {
       // 通行密钥入口：可用时给按钮（含本机指纹/面容/设备 PIN 与手机扫码，均由浏览器选择），
       // 不可用时给出可操作提示（例如「改用 http://localhost:3080」）。
       const passkeyHint = passkey.supported
         ? '<div class="hint">也可使用已绑定的通行密钥（指纹 / 面容 / 设备 PIN，或手机扫码）</div>'
         : '<div class="hint warn">' + escapeHtml(passkey.error !== undefined ? passkey.error : '当前地址无法使用通行密钥') + '</div>'
       const passkeyButton = passkey.supported
-        ? '<div class="or"><span>或</span></div><button type="button" id="pk" class="ghost">🔑 使用通行密钥登录</button>'
+        ? '<div class="or"><span>或</span></div><button type="button" id="pk" class="ghost">' + ICON_KEY + '使用通行密钥登录</button>'
         : ''
       const passkeyScript = passkey.supported ? '<script src="/auth/passkey/browser.js"></script>' : ''
+      // 「· HTTPS」只在真的走加密通道时才写：本机面板常用 HTTP 直连，
+      // 照抄设计稿无条件标 HTTPS 会变成一条不准确的安全声明。
+      const footNote = '<div class="foot">' + ICON_LOCK + '访问受保护' + (secure === true ? ' · HTTPS' : '') + '</div>'
       return '<!DOCTYPE html>' +
         '<html lang="zh-CN"><head><meta charset="utf-8">' +
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +
         '<title>登录 · DeepSeek Harness</title><style>' +
         '*{box-sizing:border-box;margin:0;padding:0}' +
+        // 浅色为基准（设计稿就是浅色），深色走 prefers-color-scheme 覆写，两边都留全量配色
+        ':root{--bg:#f7f9fc;--card:#fff;--line:#e6e9f0;--ink:#1f2329;--ink2:#6b7386;--ink3:#9aa2b1;' +
+        '--brand:#2b6cf5;--brand-h:#1f5de0;--err:#e5484d;--field:#fff;--wave:#c9daf6}' +
         'body{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;' +
-        'min-height:100vh;display:flex;align-items:center;justify-content:center;' +
-        'background:#0f1115;color:#e6e6e6}' +
-        '.card{width:360px;max-width:calc(100vw - 40px);background:#171a21;border:1px solid #2a2f3a;' +
-        'border-radius:12px;padding:32px 28px;box-shadow:0 12px 40px rgba(0,0,0,.45)}' +
-        '.brand{font-size:20px;font-weight:700;letter-spacing:.3px;margin-bottom:4px}' +
-        '.sub{font-size:13px;color:#8b93a7;margin-bottom:24px}' +
-        'label{display:block;font-size:13px;color:#aab2c3;margin:14px 0 6px}' +
-        'input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid #333a47;' +
-        'background:#101318;color:#f0f0f0;font-size:14px;outline:none}' +
-        'input:focus{border-color:#4f7cff}' +
-        '.pw{position:relative}' +
-        '.pw input{padding-right:46px}' +
-        '.eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:auto;margin:0;padding:6px 8px;' +
-        'background:none;border:0;border-radius:6px;font-size:15px;line-height:1;cursor:pointer;color:#8b93a7}' +
-        '.eye:hover{color:#c9d1e3}' +
-        'button{width:100%;margin-top:22px;padding:11px;border:0;border-radius:8px;' +
-        'background:#4f7cff;color:#fff;font-size:15px;font-weight:600;cursor:pointer}' +
-        'button:hover{background:#3d6bff}button:disabled{opacity:.6;cursor:default}' +
-        'button.ghost{margin-top:10px;background:none;border:1px solid #3a4356;color:#c9d1e3}' +
-        '.err{margin-top:14px;font-size:13px;color:#ff6b6b;min-height:18px}' +
-        '.hint{margin-top:12px;font-size:12px;color:#7b8398;line-height:1.5}' +
-        '.hint.warn{color:#e0a33a}' +
-        '.or{position:relative;text-align:center;margin-top:20px;color:#5c6472;font-size:12px}' +
-        '.or:before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:#2a2f3a}' +
-        '.or span{position:relative;background:#171a21;padding:0 10px}' +
-        '.foot{margin-top:22px;font-size:12px;color:#5c6472;text-align:center}' +
-        '.foot a{color:#4f7cff;text-decoration:none}' +
-        '@media (prefers-color-scheme: light){' +
-        'body{background:#f4f6f9;color:#1f2329}' +
-        '.card{background:#ffffff;border:1px solid #dfe3ea;box-shadow:0 8px 24px rgba(31,35,41,.08)}' +
-        '.sub{color:#5c6472}' +
-        'label{color:#5c6472}' +
-        'input{background:#ffffff;border:1px solid #d2d7df;color:#1f2329}' +
-        'input:focus{border-color:#3b6ee0}' +
-        '.eye{color:#8a92a0}.eye:hover{color:#3a4150}' +
-        'button{background:#3b6ee0}' +
-        'button:hover{background:#315fd0}' +
-        'button.ghost{background:none;border:1px solid #c9ced9;color:#315fd0}' +
-        '.or:before{background:#dfe3ea}.or span{background:#ffffff}' +
-        '.hint{color:#6b7386}.hint.warn{color:#a3690f}' +
-        '.foot{color:#8a92a0}' +
-        '.foot a{color:#3b6ee0}}' +
-        '</style></head><body><div class="card">' +
-        '<div class="brand">DeepSeek Harness</div>' +
-        '<div class="sub">请登录后继续访问</div>' +
+        '-webkit-font-smoothing:antialiased;min-height:100vh;color:var(--ink);' +
+        'background:radial-gradient(1100px 620px at 92% -10%,rgba(43,108,245,.10) 0%,rgba(43,108,245,0) 60%),' +
+        'radial-gradient(880px 520px at -8% 110%,rgba(43,108,245,.07) 0%,rgba(43,108,245,0) 58%),var(--bg);' +
+        'display:flex;overflow-x:hidden}' +
+        // 装饰波纹：整幅铺在内容层后面，不参与命中测试，小屏直接隐藏避免和卡片抢位
+        '.bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;color:var(--wave)}' +
+        // flex 子项默认 min-width:auto，会被 430px 的卡片顶住不收缩 —— 窄屏整页横向溢出 68px
+        // （实测就是 430 + 左右内边距 28 减 390）。必须显式 min-width:0 才让卡片缩到 100%。
+        '.wrap{position:relative;z-index:1;flex:1;min-width:0;display:flex;align-items:center;justify-content:center;padding:32px 20px}' +
+        '@media (min-width:1000px){.wrap{justify-content:flex-end;padding-right:min(10vw,140px)}}' +
+        '.card{width:430px;max-width:100%;background:var(--card);border:1px solid var(--line);border-radius:16px;' +
+        'padding:32px 32px 24px;box-shadow:0 18px 50px rgba(31,35,41,.08)}' +
+        '.brand{display:flex;align-items:center;gap:12px}' +
+        '.brand svg{width:30px;height:30px;display:block;color:var(--ink)}' +
+        '.brand .bar{width:1px;height:22px;background:var(--line);flex:none}' +
+        '.brand .name{font-size:17px;font-weight:600;letter-spacing:.2px}' +
+        'h1{font-size:28px;font-weight:700;line-height:38px;margin:26px 0 8px;letter-spacing:.5px}' +
+        '.sub{font-size:14px;color:var(--ink2);margin-bottom:26px;line-height:22px}' +
+        '.field{position:relative;margin-bottom:14px}' +
+        '.field>svg{position:absolute;left:15px;top:50%;transform:translateY(-50%);width:18px;height:18px;' +
+        'color:var(--ink3);pointer-events:none}' +
+        'input[type=text],input[type=password],input[type=number],input:not([type]){width:100%;height:48px;' +
+        'padding:0 44px 0 42px;border:1px solid var(--line);border-radius:12px;background:var(--field);' +
+        'color:var(--ink);font-family:inherit;font-size:14px;outline:none}' +
+        'input::placeholder{color:var(--ink3)}' +
+        'input:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(43,108,245,.13)}' +
+        '.eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:34px;height:34px;padding:0;' +
+        'display:inline-flex;align-items:center;justify-content:center;background:none;border:0;border-radius:8px;' +
+        'color:var(--ink3);cursor:pointer}' +
+        '.eye:hover{color:var(--ink2);background:rgba(43,108,245,.07)}' +
+        '.eye svg{width:18px;height:18px}' +
+        // 显示/隐藏密码：图标自己切换（不再是 👁/🙈 表情字符），斜杠那条路径按需显示
+        '.eye .slash{display:none}' +
+        '.eye[aria-pressed="true"] .slash{display:block}' +
+        '.row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 20px}' +
+        '.row label{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2);cursor:pointer}' +
+        '.row input[type=checkbox]{width:15px;height:15px;padding:0;margin:0;accent-color:var(--brand);cursor:pointer}' +
+        '.tip{font-size:13px;color:var(--ink3)}' +
+        'button{width:100%;height:48px;margin:0;padding:0;border:0;border-radius:12px;background:var(--brand);' +
+        'color:#fff;font-family:inherit;font-size:15px;font-weight:600;letter-spacing:4px;cursor:pointer}' +
+        'button:hover{background:var(--brand-h)}button:disabled{opacity:.6;cursor:default}' +
+        'button.ghost{margin-top:10px;height:44px;background:none;border:1px solid var(--line);color:var(--brand);' +
+        'font-size:14px;font-weight:500;letter-spacing:0;gap:8px;display:inline-flex;align-items:center;justify-content:center}' +
+        'button.ghost svg{width:16px;height:16px;flex:none}' +
+        'button.ghost:hover{background:rgba(43,108,245,.07);border-color:var(--brand)}' +
+        '.err{margin-top:12px;font-size:13px;color:var(--err);min-height:18px;line-height:19px}' +
+        '.hint{margin-top:12px;font-size:12px;color:var(--ink3);line-height:1.6}' +
+        '.hint.warn{color:#a5691a}' +
+        '.or{position:relative;text-align:center;margin-top:18px;color:var(--ink3);font-size:12px}' +
+        '.or:before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--line)}' +
+        '.or span{position:relative;background:var(--card);padding:0 10px}' +
+        '.foot{margin-top:22px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--ink3);' +
+        'display:flex;align-items:center;justify-content:center;gap:6px;letter-spacing:.3px}' +
+        '.foot svg{width:13px;height:13px;flex:none}' +
+        '@media (max-width:640px){.bg{display:none}.wrap{padding:20px 14px}.card{padding:26px 20px 18px;border-radius:14px}' +
+        'h1{font-size:24px;line-height:32px}}' +
+        '@media (prefers-color-scheme:dark){' +
+        ':root{--bg:#0f1115;--card:#171a21;--line:#2a2f3a;--ink:#e6e6e6;--ink2:#aab2c3;--ink3:#7b8398;' +
+        '--brand:#4f7cff;--brand-h:#3d6bff;--err:#ff6b6b;--field:#101318;--wave:#22304d}' +
+        'body{background:radial-gradient(1100px 620px at 92% -10%,rgba(79,124,255,.14) 0%,rgba(79,124,255,0) 60%),var(--bg)}' +
+        '.card{box-shadow:0 18px 50px rgba(0,0,0,.45)}' +
+        'input:focus{box-shadow:0 0 0 3px rgba(79,124,255,.18)}' +
+        'button.ghost{border-color:#3a4356;color:#c9d1e3}' +
+        'button.ghost:hover{background:#1d2330;border-color:#42506b}' +
+        '.eye:hover{background:#20252f}' +
+        '.hint.warn{color:#e0a33a}}' +
+        '</style></head><body>' +
+        '<svg class="bg" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden="true">' +
+        '<path d="M-40 470 C 240 392 520 520 830 428" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="1.1"/>' +
+        '<path d="M-40 528 C 300 452 560 566 900 470" fill="none" stroke="currentColor" stroke-opacity=".42" stroke-width="1.1"/>' +
+        '<path d="M-40 590 C 250 520 620 638 980 540" fill="none" stroke="currentColor" stroke-opacity=".28" stroke-width="1.1"/>' +
+        '</svg>' +
+        '<div class="wrap"><div class="card">' +
+        '<div class="brand">' + ICON_MARK + '<span class="bar"></span><span class="name">DeepSeek Harness</span></div>' +
+        '<h1>欢迎登录</h1>' +
+        '<p class="sub">登录 DeepSeek Harness，继续探索</p>' +
         '<form id="f">' +
-        '<label for="u">用户名</label><input id="u" name="username" autocomplete="username" required autofocus>' +
-        '<label for="p">密码</label><div class="pw"><input id="p" name="password" type="password" autocomplete="current-password">' +
-        '<button type="button" class="eye" id="pe" aria-label="显示/隐藏密码">👁</button></div>' +
-        '<label for="t">动态码（可选）</label><input id="t" name="totp" inputmode="numeric" autocomplete="one-time-code" placeholder="已启用两步验证时填写 6 位动态码" maxlength="6">' +
+        '<div class="field">' + ICON_USER +
+        '<input id="u" name="username" type="text" placeholder="请输入用户名" aria-label="用户名" autocomplete="username" required autofocus></div>' +
+        '<div class="field">' + ICON_LOCK +
+        '<input id="p" name="password" type="password" placeholder="请输入密码" aria-label="密码" autocomplete="current-password">' +
+        '<button type="button" class="eye" id="pe" aria-label="显示/隐藏密码" aria-pressed="false">' + ICON_EYE + '</button></div>' +
+        '<div class="field">' + ICON_SHIELD +
+        '<input id="t" name="totp" type="text" inputmode="numeric" placeholder="请输入 6 位动态码（可选）" aria-label="动态码（可选）" autocomplete="one-time-code" maxlength="6"></div>' +
+        '<div class="row"><label for="rc">' +
+        '<input type="checkbox" id="rc" name="remember">记住账号</label>' +
+        '<span class="tip">忘记密码？请联系管理员重置</span></div>' +
         '<button id="b" type="submit">登 录</button>' +
-        '<div class="err" id="e"></div>' +
+        '<div class="err" id="e" role="alert" aria-live="polite"></div>' +
         '</form>' +
         passkeyButton +
         passkeyHint +
-        '<div class="foot">访问受保护</div>' +
-        '</div>' +
+        footNote +
+        '</div></div>' +
         passkeyScript +
         '<script>' +
         '(function(){' +
         'var f=document.getElementById("f"),e=document.getElementById("e"),b=document.getElementById("b"),' +
-        't=document.getElementById("t"),p=document.getElementById("p"),pk=document.getElementById("pk");' +
+        't=document.getElementById("t"),u=document.getElementById("u"),p=document.getElementById("p"),pk=document.getElementById("pk"),' +
+        'rc=document.getElementById("rc");' +
         'var params=new URLSearchParams(location.search),next=params.get("next");' +
         'function okPath(v){return v&&v.charAt(0)==="/"&&v.indexOf("//")===-1&&v.indexOf(":")===-1}' +
         'function done(j){location.href=okPath(j.redirect)?j.redirect:(okPath(next)?next:"/")}' +
@@ -1422,8 +1486,12 @@ const COOKIE_NAME = 'webauth_' + (() => {
         'body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return {}})' +
         '.then(function(j){return {status:r.status,json:j}})})}' +
         'function fail(err){busy(false);e.textContent=(err&&err.message)?err.message:"已取消或该设备没有可用的通行密钥"}' +
-        // 通行密钥登录：先取选项（可发现凭据，不需要用户名），再提交断言。
-        // ticket 非空时表示「密码已通过、第二步用通行密钥」。
+        // 「记住账号」是纯本地偏好：只存用户名（不存口令），localStorage 不可用时静默忽略
+        'var RK="dshua-remember-username";' +
+        'function rememberLoad(){try{var v=localStorage.getItem(RK);if(v){u.value=v;rc.checked=true;u.setAttribute("data-remembered","1");return v}}catch(err){}return ""}' +
+        'function rememberSave(){try{' +
+        'if(rc.checked){localStorage.setItem(RK,u.value)}else{localStorage.removeItem(RK)}}catch(err){}}' +
+        'if(rememberLoad()){p.focus()}else{u.focus()}' +
         'function passkeyLogin(ticket,username){' +
         'if(!window.SWA||typeof window.PublicKeyCredential==="undefined"){return Promise.reject(new Error("当前浏览器不支持通行密钥"))}' +
         'return post("/auth/passkey/login/options",username?{username:username}:{}).then(function(r){' +
@@ -1444,9 +1512,9 @@ const COOKIE_NAME = 'webauth_' + (() => {
         // 密码已通过：第二步必须完成通行密钥验证，票据绑定本次登录
         'if(r.json.passkeyRequired){e.textContent="该账号已开启两步验证，请使用通行密钥完成第二步验证…";' +
         'startPasskey(r.json.ticket,document.getElementById("u").value);return}' +
-        'done(r.json)}' +
+        'rememberSave();done(r.json)}' +
         'document.getElementById("pe").addEventListener("click",function(){' +
-        'var on=p.type==="password";p.type=on?"text":"password";this.textContent=on?"🙈":"👁"});' +
+        'var on=p.type==="password";p.type=on?"text":"password";this.setAttribute("aria-pressed",on?"true":"false")});' +
         'f.addEventListener("submit",function(ev){' +
         'ev.preventDefault();busy(true);e.textContent="";' +
         'post("/auth/login",{username:document.getElementById("u").value,password:p.value,totp:t.value})' +
@@ -1484,7 +1552,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
         }
         try {
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-          res.end(translateHtml(requestLocale(req), loginPage(loginPasskeyUi(req))))
+          res.end(translateHtml(requestLocale(req), loginPage(loginPasskeyUi(req), isSecureRequest(req))))
         } catch (err) { try { res.destroy() } catch (e) { /* ignore */ } }
         return
       }

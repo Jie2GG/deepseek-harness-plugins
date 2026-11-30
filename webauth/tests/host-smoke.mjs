@@ -186,7 +186,11 @@ console.log('  bootstrap root password: ' + adminPassword)
 // ---- 3) GET /auth/login -> 200 page ----
 {
   const res = await get('/auth/login')
-  check('login page 200', res.status === 200 && res.body.includes('请登录后继续访问'))
+  // 文案随 0.1.0 的登录页改版变成「登录 DeepSeek Harness，继续探索」；
+  // 断言同时盯住结构：表单与三个输入框的 id 是内联脚本和离线用例的依赖，不能漂。
+  check('login page 200', res.status === 200 && res.body.includes('登录 DeepSeek Harness，继续探索')
+    && res.body.includes('id="f"') && res.body.includes('id="u"') && res.body.includes('id="p"') && res.body.includes('id="t"'),
+  `status=${res.status}`)
 }
 // ---- 4) API without cookie -> 401 ----
 {

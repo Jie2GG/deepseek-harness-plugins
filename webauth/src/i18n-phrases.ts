@@ -25,10 +25,16 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
 
   // ===== 登录页 =====
   ['请登录后继续访问', 'Sign in to continue'],
+  ['欢迎登录', 'Welcome back'],
+  ['登录 DeepSeek Harness，继续探索', 'Sign in to DeepSeek Harness to continue'],
+  ['请输入 6 位动态码（可选）', 'Enter the 6-digit code (optional)'],
+  ['请输入用户名', 'Enter your username'], ['请输入密码', 'Enter your password'],
+  ['记住账号', 'Remember this account'],
+  ['忘记密码？请联系管理员重置', 'Forgot it? An administrator can reset the password'],
   ['用户名', 'Username'], ['密码', 'Password'], ['动态码（可选）', 'Code (optional)'],
-  ['已启用两步验证时填写 6 位动态码', 'Enter the 6-digit code if 2FA is enabled'],
+ 
   ['登 录', 'Sign in'], ['或', 'or'],
-  ['🔑 使用通行密钥登录', '🔑 Sign in with a passkey'],
+  ['使用通行密钥登录', 'Sign in with a passkey'],
   ['也可使用已绑定的通行密钥（指纹 / 面容 / 设备 PIN，或手机扫码）', 'Or use a bound passkey (fingerprint / face / device PIN, or scan with your phone)'],
   ['访问受保护', 'Protected access'],
   ['显示/隐藏密码', 'Show or hide password'],

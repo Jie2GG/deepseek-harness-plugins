@@ -3,6 +3,59 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.10 — 登录页按设计稿重做（靠右卡片 + 图标内嵌输入框 + 整宽主按钮 + 波纹装饰）
+
+登录页是本插件服务端渲染的自包含 HTML（不走宿主 shell），这次整页换了版式：
+
+- **布局**：浅色为基准（设计稿是浅色），`prefers-color-scheme: dark` 覆写保留原来的深色配色；
+  ≥1000px 时卡片靠右（`justify-content:flex-end` + 右侧留白），窄屏自动居中占满；卡片 430px、
+  圆角 16px、`0 18px 50px` 的柔和阴影。
+- **内容**：品牌行（内联 SVG 盾形 mark + 分隔竖线 + 「DeepSeek Harness」）→ 大标题「欢迎登录」
+  → 副标题「登录 DeepSeek Harness，继续探索」→ 三个图标内嵌的输入框（用户名 / 密码 +
+  右侧显隐眼睛 / 6 位动态码可选）→ 「记住账号」+ 右侧提示 → 整宽蓝色主按钮「登 录」→
+  「或」分隔线 + 次级按钮「使用通行密钥登录」+ 说明 → 底部分隔线 + 锁图标「访问受保护」。
+- **图标全部是内联 SVG**（`currentColor`）：mark / 用户 / 锁 / 验证器盾 / 钥匙 / 眼睛都直接写进
+  HTML，不新增位图资源，也就不动 `files` 白名单；显隐密码从原来的 👁/🙈 表情字符改成同一只
+  SVG 眼睛加一条按需显示的斜线路径（`aria-pressed` 驱动），任意 DPR 都清晰、跟主题换色。
+- **装饰**：左侧三条细波纹是一张 `preserveAspectRatio="none"` 的内联 SVG，`position:fixed`
+  铺在内容层之后、`pointer-events:none`，≤640px 直接隐藏，不参与布局。
+
+**新增的唯一能力：记住账号。** 只把用户名写进 `localStorage`（键 `dshua-remember-username`），
+**口令从不落盘**；纯前端，不改接口、不改会话 cookie（HttpOnly + SameSite=Strict 原样）。
+有存档时打开登录页会自动回填并默认勾上，并把焦点交给密码框。`localStorage` 不可用时静默忽略。
+
+**两处刻意没照抄设计稿**（避免"看起来有但其实没有"）：
+1. 设计稿右下角是蓝色链接「忘记密码?」——本插件没有自助找回通道（邮箱字段已在 0.0.5 删除，
+   也从没发过验证码），所以渲染成灰色提示「忘记密码？请联系管理员重置」，不做成死链接；
+   DETAIL 里写清了管理员重置与引导管理员删记录重引导两条路。
+2. 设计稿页脚写「访问受保护 · HTTPS」——本机面板常见是 HTTP 直连，`handleLogin` 现在把
+   `isSecureRequest(req)` 传进 `loginPage()`，**只有真的走加密通道才追加「· HTTPS」**，
+   否则那句会变成一条不准确的安全声明（与 SECURITY.md 的 HTTPS 反代要求一致）。
+
+**没动的东西**：所有元素 id（`f / u / p / t / b / e / pe / pk`）、`/auth/login` 与
+/auth/passkey/login*` 的接口与请求体、totp / passkeyRequired 的两步流程、通行密钥只在可用来源
+下渲染的规则、`escapeHtml` 与 CSP 无关的内联脚本结构、以及"没有自助注册入口"（0.0.3 起）。
+
+**顺手修掉一个真实 bug**：`body{display:flex}` 下 `.wrap` 作为 flex 子项默认 `min-width:auto`，
+被 430px 的卡片顶住不收缩，390px 视口整页横向溢出 **68px**（430 + 28 内边距 − 390）。
+加 `min-width:0` 后窄屏卡片正常占满 —— 这条是浏览器验收断言直接抓出来的，肉眼很容易漏。
+
+**测试同步**：`host-smoke` 里「login page 200」原先只认旧文案「请登录后继续访问」，改为认新副标题
+并同时断言表单与三个输入框的 id 都还在（结构比文案更值得钉）。短语表补 7 条登录页文案
+（欢迎登录 / 副标题 / 三个 placeholder / 记住账号 / 忘记密码提示），并把随表情字符退役的
+`🔑 使用通行密钥登录` 与已删除的旧 placeholder 两条清掉；逐条跑 translatePhrase（locale en）
+确认英文登录页**不留任何中文**（13 条全覆盖）。
+
+**验收**：`tests/live/ui-cdp-check.mjs` 新增 5 项登录页断言（桌面卡片落在右半边且宽度
+380~460px、品牌行与标题文案、三个字段都带内嵌 SVG、眼睛是 SVG 而非表情字符、记住账号在位 +
+主按钮整宽 + 无溢出、登录后 localStorage 确实写入用户名、手机视口卡片占满不越界），
+浏览器断言 32 → **38 项全部通过**（`artifacts/0.0.10/ui-check-result.json`，
+含 `ui-desktop-login.png` 与 `ui-mobile-login.png`）。
+`tsc` 两套零错误；`npm test` **22/22**；`check-manifest` 78 条断言通过；
+`npm pack --dry-run` 版本 0.0.10、36 文件（未新增资源）。`assets/screenshot-login.png` 已按新版重拍。
+
+> 提醒：登录页由**服务端**渲染，改版要重启面板才会生效（只刷新页面不够）。
+
 ## 0.0.9 — 修改密码的折叠箭头换成内联 SVG 图标
 
 用户反馈：右侧那颗箭头不美观。原先用的是字符 `⌄`（U+2304）——它的基线、粗细和大小都随字体变化，

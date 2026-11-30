@@ -103,6 +103,14 @@ i18n 词典完整性、独立状态目录。
 版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
 第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
 
+- 0.0.10：登录页按用户给的设计稿重做（服务端渲染的那张自包含页面）：浅底 + 靠右的白色卡片、
+  「mark | DeepSeek Harness」品牌行、欢迎登录 + 副标题、三个图标内嵌的输入框（用户名 / 密码 +
+  SVG 眼睛切换显隐 / 6 位动态码可选）、记住账号、整宽主按钮、「或 / 使用通行密钥登录」次级按钮、
+  底部分隔线 + 锁形图标的「访问受保护」一行；左侧三条细波纹是内联 SVG 装饰（不往包里加位图）。
+  浅色为基准、深色走 `prefers-color-scheme` 覆写；窄屏卡片占满（修掉了 flex 子项 `min-width:auto`
+  导致的 68px 横向溢出）。新增的唯一能力是「记住账号」：只把用户名存进 localStorage，
+  口令从不落盘，也不改任何接口。「· HTTPS」只在本请求真的走加密通道时才写（本机常是 HTTP 直连，
+  跟着设计稿硬标会变成不准确的安全声明）。
 - 0.0.9：修改密码右侧的折叠指示从字符 `⌄` 换成 16px 内联 SVG 箭头（字符会随字体忽大忽小、
   描边压不细；SVG 跟随 `currentColor`、任意 DPR 都清晰，且不必往包里加图片文件），
   展开时旋转 180°，按钮仍是 30×30 且保留 `aria-expanded` / `aria-label` / `title`。（参照源码 `ui-settings-general/GeneralSection.module.css`：

@@ -129,9 +129,69 @@ mkdirSync(OUT_DIR, { recursive: true })
 await waitForBrowser()
 
 // ---------- 桌面端 ----------
+// ---------- 登录页 · 手机视口（必须在登录之前量：登录后 GET /auth/login 会 302） ----------
+const mobileLogin = await openTarget(BASE + '/auth/login')
+await mobileLogin.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+await sleep(900)
+const loginMobile = await mobileLogin.evaluate(`(() => {
+  const card = document.querySelector('.card')
+  if (!card) return { missing: true, body: document.body.innerText.slice(0, 80) }
+  const r = card.getBoundingClientRect()
+  return {
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    fits: r.left >= -1 && r.right <= window.innerWidth + 1,
+    widthRatio: Math.round((r.width / window.innerWidth) * 100),
+    fields: document.querySelectorAll('.field').length,
+    icons: document.querySelectorAll('.field > svg').length,
+  }
+})()`)
+check('登录页 · 手机端：卡片占满且不越界、三个字段带图标、无横向溢出',
+  loginMobile.missing !== true && loginMobile.fits === true && loginMobile.fields === 3 && loginMobile.icons === 3
+  && (loginMobile.overflow ?? 99) <= 1 && loginMobile.widthRatio >= 85, JSON.stringify(loginMobile))
+await mobileLogin.shot('ui-mobile-login.png')
+await mobileLogin.close()
+
+// ---------- 登录页 · 桌面视口 + 后续设置页验收 ----------
 const desktop = await openTarget(BASE + '/auth/login')
 await desktop.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false })
 await navigate(desktop, BASE + '/auth/login')
+
+const loginDesktop = await desktop.evaluate(`(() => {
+  const card = document.querySelector('.card')
+  if (!card) return { missing: true }
+  const r = card.getBoundingClientRect()
+  const eye = document.getElementById('pe')
+  const button = document.getElementById('b')
+  const fields = [...document.querySelectorAll('.field')]
+  return {
+    cardRightOfMiddle: (r.left + r.width / 2) > window.innerWidth * 0.5,
+    cardWidth: Math.round(r.width),
+    fields: fields.length,
+    iconsPerField: fields.every(el => el.querySelector(':scope > svg') !== null),
+    eyeIsSvg: !!eye && eye.querySelector('svg') !== null && (eye.textContent || '').trim() === '',
+    remember: !!document.getElementById('rc'),
+    buttonFullWidth: !!button && button.getBoundingClientRect().width >= card.getBoundingClientRect().width - 68,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    brand: (document.querySelector('.brand .name')?.textContent || '').trim(),
+    title: (document.querySelector('h1')?.textContent || '').trim(),
+  }
+})()`)
+check('登录页 · 桌面：卡片落在右半边（按设计稿靠右，不再居中）',
+  loginDesktop.cardRightOfMiddle === true && loginDesktop.cardWidth >= 380 && loginDesktop.cardWidth <= 460,
+  JSON.stringify({ cardRightOfMiddle: loginDesktop.cardRightOfMiddle, cardWidth: loginDesktop.cardWidth }))
+check('登录页 · 桌面：品牌行与标题按新文案渲染',
+  loginDesktop.brand === 'DeepSeek Harness' && loginDesktop.title === '欢迎登录',
+  JSON.stringify({ brand: loginDesktop.brand, title: loginDesktop.title }))
+check('登录页 · 桌面：三个字段都带内嵌图标，口令眼睛是 SVG 而非表情字符',
+  loginDesktop.fields === 3 && loginDesktop.iconsPerField === true && loginDesktop.eyeIsSvg === true,
+  JSON.stringify({ fields: loginDesktop.fields, iconsPerField: loginDesktop.iconsPerField, eyeIsSvg: loginDesktop.eyeIsSvg }))
+check('登录页 · 桌面：记住账号勾选框在、主按钮整宽、页面无横向溢出',
+  loginDesktop.remember === true && loginDesktop.buttonFullWidth === true && (loginDesktop.overflow ?? 99) <= 1,
+  JSON.stringify({ remember: loginDesktop.remember, buttonFullWidth: loginDesktop.buttonFullWidth, overflow: loginDesktop.overflow }))
+await desktop.shot('ui-desktop-login.png')
+// 「记住账号」是用户主动勾选才有副作用：先勾上，提交后才断言 localStorage 落了用户名
+await desktop.evaluate('(() => { const rc = document.getElementById("rc"); if (rc && !rc.checked) rc.click(); return !!rc })()')
+
 // 登录页的输入框没有 id（只有 label 与 name），按语义定位，别依赖具体属性
 await desktop.evaluate(`(() => {
   const fill = (el, value) => {
@@ -156,6 +216,10 @@ await desktop.evaluate(`(() => {
 await sleep(1600)
 const loggedIn = !(await desktop.evaluate('location.pathname')).includes('/auth/login')
 check('登录成功（离开 /auth/login）', loggedIn, await desktop.evaluate('location.href'))
+const remembered = await desktop.evaluate('(() => { try { return localStorage.getItem("dshua-remember-username") } catch (e) { return "unavailable" } })()')
+check('登录页 · 记住账号：登录后用户名落到 localStorage（只存用户名，不存口令）',
+  remembered === username || remembered === 'unavailable', JSON.stringify({ remembered, expected: username }))
+
 
 /**
  * 面板的「设置」是一个对话框：先点侧边栏里 aria-label/文本为「设置」的入口，
