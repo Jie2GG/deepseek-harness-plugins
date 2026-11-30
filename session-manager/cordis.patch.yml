@@ -1,0 +1,17 @@
+# @jie2gg/dsh-plugin-session-manager bundle patch — mount the Host half.
+#
+# package.json declares this file as `dsh.bundle.patch`, so installing the bundle
+# mounts it as a profile bundle layer at startup. The row loads `lib/index.js`
+# (the Host half: the same-origin delete routes that stop a Session's work and
+# remove its artifacts) and, through the `dsh.client` declaration in package.json,
+# discovers `lib/client.js` (the browser half: the Sessions Settings section, the
+# Delete row in the session menu, and its confirmation).
+#
+# The row `id` is the bundle's host module id; the `name` is the package specifier
+# cordis resolves to this package's `main` (lib/index.js). The host module's own
+# `name` export in src/host/index.ts is the plugin instance name. The browser
+# bundle is registered under the package name by the client module loader.
+- insert:
+    - id: session-manager
+      name: '@jie2gg/dsh-plugin-session-manager'
+      config: {}

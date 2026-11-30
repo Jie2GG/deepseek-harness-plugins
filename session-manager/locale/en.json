@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session Manager",
+    "description": "Adds a Sessions page to Settings for searching, filtering, archiving and deleting sessions in bulk, plus a Delete action in the session menu; deleting stops running work and removes the session files from disk, including its subagent sessions.",
+    "detail": "docs/DETAIL.md"
+  }
+}
