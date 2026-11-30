@@ -211,6 +211,47 @@ check('2FA toggle is a switch (not checkbox)', /className: ['"]switch['"]/.test(
     delete global.MutationObserver
   }
 
+  // ---- locale service shaped like DSH 0.2.3: a CLASS whose dictionary table lives on this.dicts ----
+  // 上游 0.2.0 时代 `const register = locale.register` 后裸调是可用的；0.2.2 起宿主实现改成类，
+  // 裸调会丢 receiver 并抛 `Cannot read properties of undefined (reading 'dicts')`。
+  // 这一段是那条回归的锁：apply 必须成功、词典必须落到 webauth 命名空间，
+  // 且热重载形状（未先 dispose 就再次 apply）不得再把整个插件崩掉。
+  {
+    class Locale023 {
+      constructor() { this.dicts = new Map(); this.applied = [] }
+      register(ns, dicts) {
+        let locales = this.dicts.get(ns)
+        if (!locales) { locales = new Map(); this.dicts.set(ns, locales) }
+        for (const [locale, entries] of Object.entries(dicts)) {
+          if (locales.has(locale)) throw new Error(`locale namespace "${ns}" already has locale "${locale}"`)
+          locales.set(locale, entries)
+        }
+        this.applied.push(ns)
+        return () => { this.dicts.get(ns).clear() }
+      }
+      bind(ns) {
+        const locales = this.dicts.get(ns)
+        return (key) => String(locales?.get('zh')?.[key] ?? key)
+      }
+      getSnapshot() { return { active: 'zh' } }
+    }
+    const locale = new Locale023()
+    const slots = { inject: (key, cb) => cb(), register: () => {} }
+    const ctx = {
+      get: (n) => (n === 'slots' ? slots : n === 'locale' ? locale : undefined),
+      effect(fn) { const dispose = fn(); return () => { if (typeof dispose === 'function') dispose() } },
+    }
+    let thrown
+    try { exp.apply(ctx) } catch (error) { thrown = error }
+    check('0.2.3 locale service: apply does not throw', thrown === undefined, String(thrown && thrown.message))
+    check('0.2.3 locale service: dictionary registered under webauth (zh + en)',
+      locale.dicts.get('webauth')?.has('zh') === true && locale.dicts.get('webauth')?.has('en') === true,
+      'registrations=' + JSON.stringify(locale.applied))
+    let second
+    try { exp.apply(ctx) } catch (error) { second = error }
+    check('0.2.3 locale service: duplicate apply falls back instead of crashing',
+      second === undefined, String(second && second.message))
+  }
   console.log(failures === 0 ? '\nCLIENT BUNDLE SMOKE TEST PASSED' : `\n${failures} FAILURES`)
   process.exit(failures === 0 ? 0 : 1)
 })()

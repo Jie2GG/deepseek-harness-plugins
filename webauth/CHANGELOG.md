@@ -3,6 +3,38 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.2 — 修复客户端半边在 0.2.3 上激活失败（`reading 'dicts'`）
+
+**症状**（用户在真实面板重启后实测报回）：插件管理页
+`@jie2gg/dsh-plugin-webauth` 行报错
+`TypeError: Cannot read properties of undefined (reading 'dicts')`。
+Host 半边正常（登录门、`/auth/login` 200、未登录 `/api/*` 与 `/plugins` 401 均实测通过），
+但浏览器半边 `apply()` 抛错 → 【用户管理】【分享管理】【按用户的模型】三个设置页整块不出现。
+
+**根因**：`src/client.ts` 把宿主 locale 服务的方法摘出来裸调
+（`const register = localeService?.register` 然后 `register(...)`）。DSH 0.2.3 的
+locale 服务是**类实例**，词典表挂在 `this.dicts` 上
+（`packages/client/locale/src/client/index.ts` 的 `register()` 第一处属性访问就是
+`this.dicts`），裸调丢掉 receiver 就抛这条 TypeError，并把整个客户端插件的激活带崩。
+上游 0.2.0 的实现是可以裸调的形状，因此这段代码在移植后第一次真实浏览器加载才暴露；
+离线套件当时也照不出来，因为 `client-smoke` 的 mock `ctx.get('locale')` 返回 `undefined`，
+这条分支根本没被执行过。
+
+**修复**：
+- `register` / `bind` / `effect` 一律改为**方法调用**（`localeService.register(...)`、
+  `localeService.bind(...)`、`ctx.effect(...)`），并在 `LocaleService` 结构声明处写明这个约束；
+- 接入宿主 locale 的整段包进 `try/catch`：宿主形状不符或热重载后重复注册
+  （宿主对「同命名空间同语言已占用」会抛错）时退回内置词典，本地化失败不再拖垮插件其余功能；
+- `tests/client-smoke.cjs` 补一段**类形状**的 0.2.3 locale 服务替身（词典表在 `this.dicts`、
+  重复注册抛错），锁住三条回归：apply 不抛、`webauth` 命名空间的 zh + en 词典确实注册上了、
+  未先 dispose 的第二次 apply 回退而不崩。
+
+**验收**：`npm run build` 产物自检通过（`lib/client.js` 136 031 字节，
+内含 `localeService.register("webauth", ...)` 的方法调用形状）；`npm test` **22/22 步骤全绿**；
+`node scripts/check-manifest.mjs` 45 条断言通过。
+面板侧生效方式：**刷新页面**即可（客户端 bundle 由 profile 以 `link:` 直接读工作树的
+`lib/client.js`；若行错误仍在，再重启一次宿主让客户端图重扫）。
+
 ## 0.0.1 — 移植 dsh-ui-auth v0.7.2 并按 DSH 0.2.3 重写传输层
 
 **来源**：`D:\dsh-ui-auth`（`dsh-ui-auth` v0.7.2，MIT，作者 0QwQ0）→ 本仓 `webauth/`

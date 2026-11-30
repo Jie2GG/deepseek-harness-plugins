@@ -93,6 +93,9 @@ i18n 词典完整性、独立状态目录。
 版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
 第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
 
+- 0.0.2：修掉客户端半边在 0.2.3 上激活失败（`Cannot read properties of undefined (reading 'dicts')`）——
+  宿主 locale 服务已改成类实例，`register` / `bind` / `effect` 必须以方法调用使用；并在
+  `tests/client-smoke.cjs` 里用类形状替身补了回归锁（旧替身返回 `undefined`，所以这条分支此前没被跑过）。
 - 0.0.1：移植 + 0.2.3 传输层重写；`tsc` 两套配置零错误、`npm test` 22/22 步骤全绿（含构建步骤）、
   `node scripts/check-manifest.mjs` 45 条契约断言通过、一次性真实 DSH 0.2.3-alpha.3 实例端到端
   21/21 项 PASS（`tests/live/webauth-live-check.mjs`），本 profile `plugin_manager install_bundle`

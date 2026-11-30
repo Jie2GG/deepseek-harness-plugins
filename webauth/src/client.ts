@@ -174,7 +174,13 @@
 			on?(event: string, listener: (...args: unknown[]) => void): void
 		}
 
-		/** DSH 客户端 locale 服务（只用这三个方法，故按结构声明）。 */
+		/**
+		 * DSH 客户端 locale 服务（只用这三个方法，故按结构声明）。
+		 *
+		 * 宿主的实现是**类实例**：词典表挂在 `this.dicts` 上。因此这三个方法必须以
+		 * `localeService.register(...)` 这样的**方法调用**使用；把函数摘出来裸调会丢 receiver，
+		 * 直接抛 `TypeError: Cannot read properties of undefined (reading 'dicts')`（DSH 0.2.3-alpha.3 实测）。
+		 */
 		interface LocaleService {
 			register?(ns: string, dicts: unknown): () => void
 			bind?(ns: string): (key: string, params?: Record<string, unknown>) => string
@@ -1524,12 +1530,20 @@
 			// 宿主没有该服务时保持内置词典，插件照常工作。
 			const localeService = ctx.get('locale') as LocaleService | undefined
 			localeRef = localeService
-			const register = localeService?.register
-			const bind = localeService?.bind
-			const effect = ctx.effect
-			if (register !== undefined && bind !== undefined && effect !== undefined) {
-				effect(function () { return register('webauth', dictionaries()) })
-				t = bind('webauth')
+			// ⚠ 必须以方法调用形式使用：宿主 locale 服务是类实例，词典表在 `this.dicts` 上，
+			// 摘出来裸调会丢 receiver（0.2.3-alpha.3 实测抛 reading 'dicts'，整个插件 activation 失败）。
+			// `ctx.effect` 同理按方法调用，少一个 receiver 就少一次可回收的生命周期。
+			if (localeService !== undefined && typeof localeService.register === 'function'
+				&& typeof localeService.bind === 'function' && typeof ctx.effect === 'function') {
+				// 接入失败不能拖垮整个客户端插件：热重载后未先 dispose 就再次 apply 时，宿主的
+				// `register` 会以「同命名空间同语言已占用」抛错；这时退回内置词典，面板其余功能照常。
+				try {
+					ctx.effect(function () { return localeService.register('webauth', dictionaries()) })
+					t = localeService.bind('webauth')
+				} catch (error) {
+					console.warn('[webauth] 宿主 locale 接入失败，已回退内置词典: '
+						+ String(error instanceof Error ? error.message : error))
+				}
 			}
 			// 先应用一次（首帧即按当前语言渲染），并在 DSH 广播切换时重应用 + 让页面重渲染。
 			refreshLocale()
