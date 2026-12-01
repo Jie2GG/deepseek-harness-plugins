@@ -192,11 +192,15 @@ async function main() {
     check('鲸鱼脚本二次请求 304（脚本约 260KB，必须靠内容哈希 etag 复用）',
       whaleScript.headers.etag !== undefined && whaleCached.status === 304,
       `etag=${String(whaleScript.headers.etag ?? '(none)')} status=${String(whaleCached.status)}`)
-    // foot 文案按客户端语言渲染：node fetch 不带 Accept-Language 时服务端可能走 en 分支，
-    // 所以两种渲染都接受（关键是注册链接确实没了）。
-    check('登录页不再含注册入口',
-      !login.text.includes('/auth/register') && (login.text.includes('访问受保护') || login.text.includes('Protected access')),
-      `status=${String(login.status)} hasZh=${String(login.text.includes('访问受保护'))} hasEn=${String(login.text.includes('Protected access'))}`)
+    // 判据必须与来源无关：本脚本走 127.0.0.1（IP 字面量不能当 RP ID），通行密钥不可用时
+    // 脚注放的是地址警示而不是"也可以用通行密钥"那句；语言还会随请求头切 zh / en。
+    // 所以只钉三件在任何来源都成立的事：没有注册入口、旧的「访问受保护」断言式文案已撤、
+    // 提示改放进分隔线下方的 .foot 里。
+    check('登录页不再含注册入口（旧断言文案已撤，提示改放 .foot）',
+      !login.text.includes('/auth/register')
+      && !login.text.includes('访问受保护')
+      && login.text.includes('class="foot'),
+      `status=${String(login.status)} hasFoot=${String(login.text.includes('class="foot'))} claim=${String(login.text.includes('访问受保护'))}`)
 
     // ---- 2) 引导管理员 + 登录 ----
     const bootstrapPath = path.join(WORK, 'webauth-bootstrap.txt')

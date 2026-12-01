@@ -192,6 +192,7 @@ await desktop.shot('ui-desktop-login.png')
 
 
 
+
 // ---------- 登录页 · 官方背景鲸鱼（PixelWhale 移植）：真的画出来、真的在动、降级与主题 ----------
 /**
  * 采样画布：返回"点亮像素占比"与一个粗粒度指纹。
@@ -456,6 +457,181 @@ check('鲸鱼 · 两个主题的画布都不撑出横向滚动',
   JSON.stringify({ light: light.overflow, dark: dark.overflow }))
 
 
+
+
+
+
+// ---------- 登录页卡片底部：提示移到分隔线下方，并确认"提示没了也不散架" ----------
+/**
+ * 这一组回答用户的两个要求：
+ * ① 卡片最下面那条横线**下方**放的必须是可操作的提示语，不再是「访问受保护」那种断言式文案；
+ * ② 万一提示消失，卡片布局仍然合理：不留无处归属的孤儿分隔线、末尾是个真实控件、底部留白还在、
+ *    不出现横向溢出。
+ * ②在浏览器里用"移除 .foot 节点"来量；代码侧本来就不会输出那条线（hintText 为空就整条不渲染），
+ * 两者结论应当一致。
+ *
+ * 判"孤儿线"必须限定在卡片的**直接子元素**里那些 ≤2px 高、无文本、非控件的装饰物：
+ * 每个 input 和 ghost 按钮都有 border-top，拿全卡片的 border-top 去扫必然误报（实测扫出 4 条）。
+ * 同理不比控件的绝对 top：移除脚注后卡片变矮、整卡在 .wrap 里重新居中，top 必然变化，那不是散架。
+ */
+const SEPARATOR_SCAN = `(() => {
+  const card = document.querySelector('.card')
+  const foot = card.querySelector('.foot')
+  const kids = [...card.children]
+  // 注意：本文件的内容会被原样嵌进一段 JS 模板字符串里，所以注释里不能出现反引号——
+  // 上一版在这里给元素名加了行间代码标记，直接把外层模板字符串截断了，报错看起来像语法坏了。
+  // 分隔线的两种实现都要认：① 元素自己的 border-top（脚注那条就是，.foot 本身有文字、
+  // 也有高度，所以不能按"≤2px 且无文本"过滤 —— 那样一条都扫不到）；
+  // ② ::before 画的 1px 横线（「或」那条是这种）。
+  const hasTopRule = el => {
+    const s = getComputedStyle(el)
+    return parseFloat(s.borderTopWidth) > 0 && s.borderTopStyle !== 'none'
+  }
+  const hasBeforeRule = el => [...el.children, el].some(node => {
+    const before = getComputedStyle(node, ':before')
+    return before.content !== 'none' && before.content !== 'normal'
+      && parseFloat(before.height || '0') <= 2 && node.getBoundingClientRect().width > 100
+  })
+  const ruled = kids.filter(el => !el.matches('input, button, select, textarea, label') && (hasTopRule(el) || hasBeforeRule(el)))
+  // 「或」那条线只有在它下面真的有通行密钥按钮时才算有归属
+  const orEl = kids.find(el => el.classList && el.classList.contains('or'))
+  const passkeyBtn = document.getElementById('pk')
+  const footTop = foot ? foot.getBoundingClientRect().top : NaN
+  const borderWidth = foot ? parseFloat(getComputedStyle(foot).borderTopWidth) : 0
+  const lineY = foot ? footTop + borderWidth / 2 : NaN
+  return {
+    isLastChild: !!foot && kids[kids.length - 1] === foot,
+    hintText: foot ? (foot.textContent || '').trim() : '',
+    hintBelowTheLine: !!foot && foot.getBoundingClientRect().top >= lineY - 1,
+    footCarriesTheLine: borderWidth > 0,
+    ruledLines: ruled.map(el => (typeof el.className === 'string' && el.className ? el.className : el.tagName)),
+    orHasPasskey: orEl === undefined ? true : !!passkeyBtn,
+    orIsBeforeRule: orEl === undefined ? true : (hasBeforeRule(orEl) && !hasTopRule(orEl)),
+    claimGone: !card.textContent.includes('访问受保护'),
+    passkeyAboveFoot: !!passkeyBtn && passkeyBtn.getBoundingClientRect().bottom <= lineY + 1,
+    cardPaddingBottom: parseFloat(getComputedStyle(card).paddingBottom),
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`
+
+const footLayout = await desktop.evaluate(SEPARATOR_SCAN)
+check('卡片底部：提示语在分隔线下方、且脚注就是卡片最后一个元素（旧的「访问受保护」断言已撤）',
+  footLayout.isLastChild === true && footLayout.hintBelowTheLine === true
+  && footLayout.footCarriesTheLine === true && footLayout.claimGone === true
+  && footLayout.hintText.includes('也可使用已绑定的通行密钥'),
+  JSON.stringify({ isLast: footLayout.isLastChild, below: footLayout.hintBelowTheLine, lineOnFoot: footLayout.footCarriesTheLine, claimGone: footLayout.claimGone, hint: footLayout.hintText.slice(0, 26) }))
+check('卡片底部：分隔线只有该有归属的两条（脚注那条 + 有按钮归属的「或」那条），且脚注那条归脚注',
+  footLayout.ruledLines.length === 2
+  && footLayout.ruledLines.includes('foot') && footLayout.ruledLines.includes('or')
+  && footLayout.orHasPasskey === true && footLayout.orIsBeforeRule === true
+  && footLayout.footCarriesTheLine === true && footLayout.passkeyAboveFoot === true,
+  JSON.stringify({ lines: footLayout.ruledLines, orHasPasskey: footLayout.orHasPasskey, lineOnFoot: footLayout.footCarriesTheLine, passkeyAboveFoot: footLayout.passkeyAboveFoot }))
+await desktop.shot('ui-login-foot.png')
+
+const footRemoved = await desktop.evaluate(`(() => {
+  const card = document.querySelector('.card')
+  const foot = card.querySelector('.foot')
+  if (!foot) return { missing: true }
+  foot.remove()
+  const kids = [...card.children]
+  // 与上面同一套定义：脚注那条是元素自己的 border-top，「或」那条是 ::before。
+  // 移除脚注后，剩下的分隔线应当**只有**「或」那一条，而且它下面仍有通行密钥按钮兜着归属。
+  const ruled = kids.filter(el => {
+    if (el.matches('input, button, select, textarea, label')) return false
+    const s = getComputedStyle(el)
+    if (parseFloat(s.borderTopWidth) > 0 && s.borderTopStyle !== 'none') return true
+    return [...el.children, el].some(node => {
+      const before = getComputedStyle(node, ':before')
+      return before.content !== 'none' && before.content !== 'normal'
+        && parseFloat(before.height || '0') <= 2 && node.getBoundingClientRect().width > 100
+    })
+  })
+  const last = kids[kids.length - 1]
+  return {
+    ruledLines: ruled.map(el => (typeof el.className === 'string' && el.className ? el.className : el.tagName)),
+    footGone: !card.querySelector('.foot'),
+    cardBottomPadding: parseFloat(getComputedStyle(card).paddingBottom),
+    lastKid: last ? (last.id || (typeof last.className === 'string' ? last.className : '') || last.tagName) : '',
+    lastKidIsControl: !!last && last.matches('button, input, form, .actions-end'),
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`)
+check('提示消失后：只剩「或」那条有归属的线、不留孤儿线、末尾是真实控件、底部留白仍在',
+  footRemoved.missing !== true && footRemoved.footGone === true
+  && footRemoved.ruledLines.length === 1 && footRemoved.ruledLines[0] === 'or'
+  && footRemoved.lastKidIsControl === true && footRemoved.cardBottomPadding >= 16
+  && (footRemoved.overflow ?? 99) <= 1,
+  JSON.stringify(footRemoved))
+await desktop.shot('ui-login-foot-gone.png')
+// 复位：把提示节点放回去，后续断言（英文/警示两个分支另开标签页，互不影响）不依赖它
+await desktop.evaluate('(() => { const card = document.querySelector(".card"); if (card && !card.querySelector(".foot")) { const d = document.createElement("div"); d.className = "foot"; d.textContent = "也可使用已绑定的通行密钥（指纹 / 面容 / 设备 PIN，或手机扫码）"; card.appendChild(d) } })()')
+
+/**
+ * 还有两个分支必须同样成立，各自另开标签页：
+ * ① 英文界面下这句提示是翻译过的（文案换了位置，短语表那条仍要生效）；
+ * ② 通行密钥不可用的来源（IP 字面量）下，脚注变成警示语、仍在分隔线下方，
+ *    且不残留「或」那条空线（passkeyButton 此时为空）。
+ * 新开标签页会让 Chrome 把主 tab 的 requestAnimationFrame 节流，所以本块必须排在
+ * 鲸鱼动画与触发探针**之后**（否则那几组判据会采到冻结的同一帧，实测就是这样误报的）。
+ * 探针跑完再把主 tab 带回前台。
+ */
+const footEn = await (async () => {
+  const page = await openTarget(BASE + '/auth/login')
+  await page.send('Network.enable')
+  await page.send('Network.setExtraHTTPHeaders', { headers: { 'accept-language': 'en-US,en;q=0.9' } })
+  await navigate(page, BASE + '/auth/login', 1200)
+  const result = await page.evaluate(`(() => {
+    const foot = document.querySelector('.card .foot')
+    const text = foot ? (foot.textContent || '').trim() : ''
+    const kids = [...document.querySelector('.card').children]
+    return {
+      present: !!foot,
+      text,
+      hasChinese: [...text].some(ch => ch.codePointAt(0) >= 0x4e00 && ch.codePointAt(0) <= 0x9fff),
+      lastChildIsFoot: !!foot && kids[kids.length - 1] === foot,
+    }
+  })()`)
+  await page.shot('ui-login-foot-en.png')
+  await page.close()
+  return result
+})()
+check('英文界面：脚注提示已翻译（位置变了，短语表那条仍生效，不留中文字符）',
+  footEn.present === true && footEn.lastChildIsFoot === true
+  && footEn.hasChinese === false && footEn.text.toLowerCase().includes('passkey'),
+  JSON.stringify({ present: footEn.present, lastChildIsFoot: footEn.lastChildIsFoot, text: footEn.text.slice(0, 56) }))
+
+// 已经是 IP 形式时无需改写；只有 localhost 这个 host 才换成 127.0.0.1（IP 不能当 RP ID）
+const ipBase = BASE.includes('://localhost:') ? BASE.replace('://localhost:', '://127.0.0.1:') : BASE
+const footWarn = await (async () => {
+  const page = await openTarget(ipBase + '/auth/login')
+  await navigate(page, ipBase + '/auth/login', 1200)
+  const result = await page.evaluate(`(() => {
+    const card = document.querySelector('.card')
+    const foot = card.querySelector('.foot')
+    const kids = [...card.children]
+    return {
+      present: !!foot,
+      isWarn: !!foot && foot.classList.contains('warn'),
+      lastChildIsFoot: !!foot && kids[kids.length - 1] === foot,
+      text: foot ? (foot.textContent || '').trim() : '',
+      noOrLine: kids.every(el => !el.classList.contains('or')),
+      noPasskeyButton: !document.getElementById('pk'),
+      claimGone: !card.textContent.includes('访问受保护'),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
+  })()`)
+  await page.shot('ui-login-foot-warn.png')
+  await page.close()
+  return result
+})()
+check('IP 来源（通行密钥不可用）：脚注变成警示语、仍在分隔线下方，且不残留「或」那条空线',
+  footWarn.present === true && footWarn.isWarn === true && footWarn.lastChildIsFoot === true
+  && footWarn.noOrLine === true && footWarn.noPasskeyButton === true
+  && footWarn.claimGone === true && (footWarn.overflow ?? 99) <= 1,
+  JSON.stringify({ isWarn: footWarn.isWarn, noOrLine: footWarn.noOrLine, noPasskeyButton: footWarn.noPasskeyButton, text: footWarn.text.slice(0, 56) }))
+
+await desktop.send('Page.bringToFront')
+await sleep(400)
 
 // 「记住账号」是用户主动勾选才有副作用：先勾上，提交后才断言 localStorage 落了用户名
 await desktop.evaluate('(() => { const rc = document.getElementById("rc"); if (rc && !rc.checked) rc.click(); return !!rc })()')

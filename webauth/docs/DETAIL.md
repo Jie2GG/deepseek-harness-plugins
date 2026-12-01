@@ -53,6 +53,14 @@ not even on click. The canvas is pure decoration: `aria-hidden`, `pointer-events
 `z-index:-1` (matching the measured host value), with inks copied from the same host aliases per
 theme (`rgb(97,102,107)` light, `rgb(207,211,214)` dark).
 
+Below the divider at the very bottom of the card sits the *hint* (how passkeys can be used, or an
+actionable warning when the current address cannot serve them). The old `访问受保护` /
+“Protected access” line is gone: it was an assertion, and panels are commonly reached over plain
+HTTP locally, where “protected” invites exactly the wrong reading (a public deployment must sit
+behind an HTTPS reverse proxy — see the operations guide). Encryption is now stated only as a
+fact, via an HTTPS marker rendered when the request really is on a secure channel. And when there
+is no hint at all, the whole footer — divider included — is not emitted, so the card never ends
+with an orphaned rule.
 The three decorative wave lines that used to sit behind the card are gone: the whale alone carries
 the backdrop now, and two overlapping faint textures (a dot matrix plus hairlines) only made the
 page read dirty. The `--wave` token that nothing else used went with them.

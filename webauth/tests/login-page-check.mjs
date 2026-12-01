@@ -241,8 +241,10 @@ check('POST /auth/register → 404（不再有自助建号入口）', registerPo
 const guidePage = await call('GET', '/auth/register/success', undefined, 'localhost:3080')
 check('GET /auth/register/success → 404（引导页随注册下线）', guidePage.status === 404, `status=${guidePage.status}`)
 const footerPage = await call('GET', '/auth/login', undefined, 'localhost:3080')
-check('登录页不再含注册入口，foot 文案仍保留',
-  !String(footerPage.body).includes('/auth/register') && String(footerPage.body).includes('访问受保护'), `status=${footerPage.status}`)
+check('登录页不再含注册入口，分隔线下方是提示语而不是「访问受保护」那种断言',
+  !String(footerPage.body).includes('/auth/register')
+  && String(footerPage.body).includes("也可使用已绑定的通行密钥")
+  && !String(footerPage.body).includes('访问受保护'), `status=${footerPage.status}`)
 
 console.log(failures === 0 ? '\nLOGIN PAGE + PASSKEY ENDPOINT CHECK PASSED' : `\n${failures} CHECK(S) FAILED`)
 process.exit(failures === 0 ? 0 : 1)

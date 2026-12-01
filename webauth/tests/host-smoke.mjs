@@ -565,7 +565,10 @@ if (disposers.length > 0) {
   const goneInvite = await call('POST', '/auth/rpc/inviteCreate', { amount: 1 }, adminB)
   check('reg: inviteCreate → 404 未知方法（邀请码接口已下线）', goneInvite.status === 404 && (parseJson(goneInvite) || {}).error === '未知方法', 'status=' + goneInvite.status)
   const loginPageHtml = await call('GET', '/auth/login')
-  check('reg: 登录页不再含注册入口（foot 文案仍在）', !String(loginPageHtml.body).includes('/auth/register') && String(loginPageHtml.body).includes('访问受保护'))
+  check('reg: 登录页不再含注册入口（foot 改放提示，不再有「访问受保护」那句断言）',
+  !String(loginPageHtml.body).includes('/auth/register')
+  && String(loginPageHtml.body).includes("也可使用已绑定的通行密钥")
+  && !String(loginPageHtml.body).includes('访问受保护'))
   const createdReg1 = await call('POST', '/auth/rpc/createUser', { username: 'reg1', password: 'reg1-pw-1234', role: 'user', email: 'reg1@example.com' }, adminB)
   check('reg: 管理员 createUser 建出 reg1（唯一入口）', createdReg1.status === 200, 'status=' + createdReg1.status)
   const regLogin = await call('POST', '/auth/login', { username: 'reg1', password: 'reg1-pw-1234' })

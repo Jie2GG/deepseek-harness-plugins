@@ -36,7 +36,7 @@ export const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['登 录', 'Sign in'], ['或', 'or'],
   ['使用通行密钥登录', 'Sign in with a passkey'],
   ['也可使用已绑定的通行密钥（指纹 / 面容 / 设备 PIN，或手机扫码）', 'Or use a bound passkey (fingerprint / face / device PIN, or scan with your phone)'],
-  ['访问受保护', 'Protected access'],
+
   ['显示/隐藏密码', 'Show or hide password'],
   ['该账号已启用两步验证，请输入验证器中的 6 位动态码后再次登录', 'This account uses two-step verification — enter the 6-digit code from your authenticator and sign in again'],
   ['该账号已开启两步验证，请使用通行密钥完成第二步验证…', 'This account uses two-step verification — complete the second step with your passkey…'],

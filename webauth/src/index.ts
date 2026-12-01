@@ -1356,8 +1356,11 @@ const COOKIE_NAME = 'webauth_' + (() => {
     /**
      * 登录页（服务端渲染的独立 HTML，不走宿主 shell，因此样式自带）。
      *
-     * 版式按用户给的设计稿改：浅底 + 右侧白色卡片、图标内嵌的输入框、整宽主按钮、底部
-     * 「访问受保护」一行；背景只有那只逐帧画布鲸鱼当装饰（不再有波纹那条内联 SVG）。
+     * 版式按用户给的设计稿改：浅底 + 右侧白色卡片、图标内嵌的输入框、整宽主按钮；
+     * 卡片最下面的分隔线**下方**放提示（通行密钥说明 / 地址不可用时的警示），不再写「访问受保护」
+     * 这种断言式文案（HTTP 直连时容易被质疑），只在真的走加密通道时带一个 HTTPS 事实标记；
+     * 没有提示就整条不渲染，免得留一条无处归属的孤儿横线；
+     * 背景只有那只逐帧画布鲸鱼当装饰（不再有波纹那条内联 SVG）。
      * 三条硬约束没变：
      *   - 元素 id 全部保留（f / u / p / t / b / e / pe / pk），内联脚本与离线断言都靠它们；
      *   - 文案仍是中文原文，英文界面由 `translateHtml` + 短语表整页替换；
@@ -1366,9 +1369,12 @@ const COOKIE_NAME = 'webauth_' + (() => {
     function loginPage(passkey: { supported: boolean; error?: string; suggestedHost?: string; rpId?: string }, secure: boolean): string {
       // 通行密钥入口：可用时给按钮（含本机指纹/面容/设备 PIN 与手机扫码，均由浏览器选择），
       // 不可用时给出可操作提示（例如「改用 http://localhost:3080」）。
-      const passkeyHint = passkey.supported
-        ? '<div class="hint">也可使用已绑定的通行密钥（指纹 / 面容 / 设备 PIN，或手机扫码）</div>'
-        : '<div class="hint warn">' + escapeHtml(passkey.error !== undefined ? passkey.error : '当前地址无法使用通行密钥') + '</div>'
+      // 提示只留文本与「是不是警示」这一个标记：它现在渲染在卡片最下面的分隔线**下方**，
+      // 那里不再放「访问受保护」这种断言式文案（HTTP 直连时容易被质疑，见 docs/SECURITY.md）。
+      const hintText = passkey.supported
+        ? '也可使用已绑定的通行密钥（指纹 / 面容 / 设备 PIN，或手机扫码）'
+        : (passkey.error !== undefined ? passkey.error : '当前地址无法使用通行密钥')
+      const hintIsWarn = passkey.supported !== true
       const passkeyButton = passkey.supported
         ? '<div class="or"><span>或</span></div><button type="button" id="pk" class="ghost">' + ICON_KEY + '使用通行密钥登录</button>'
         : ''
@@ -1381,9 +1387,16 @@ const COOKIE_NAME = 'webauth_' + (() => {
       const whaleCanvas = '<div class="whale-layer" aria-hidden="true">'
         + '<canvas class="whale" data-whale-autoplay="1" data-whale-loop="1"></canvas></div>'
       const whaleScript = '<script src="/auth/whale.js"></script>'
-      // 「· HTTPS」只在真的走加密通道时才写：本机面板常用 HTTP 直连，
-      // 照抄设计稿无条件标 HTTPS 会变成一条不准确的安全声明。
-      const footNote = '<div class="foot">' + ICON_LOCK + '访问受保护' + (secure === true ? ' · HTTPS' : '') + '</div>'
+      // 没有提示就整条不渲染：只删文案而留着分隔线，卡片底下会多出一条无处归属的孤儿线。
+      // 「HTTPS」是事实而不是承诺，所以仅在请求真的走加密通道时才带锁标出来；
+      // HTTP 直连时不再写任何"受保护"字样，避免与实际不符。
+      const footNote = hintText === ''
+        ? ''
+        : '<div class="foot' + (hintIsWarn ? ' warn' : '') + '">'
+          + (secure === true ? ICON_LOCK : '')
+          + escapeHtml(hintText)
+          + (secure === true ? '<span class="https">HTTPS</span>' : '')
+          + '</div>'
       return '<!DOCTYPE html>' +
         '<html lang="zh-CN"><head><meta charset="utf-8">' +
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +
@@ -1457,9 +1470,16 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '.or{position:relative;text-align:center;margin-top:18px;color:var(--ink3);font-size:12px}' +
         '.or:before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--line)}' +
         '.or span{position:relative;background:var(--card);padding:0 10px}' +
-        '.foot{margin-top:22px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--ink3);' +
-        'display:flex;align-items:center;justify-content:center;gap:6px;letter-spacing:.3px}' +
+        // 脚注现在是"提示"的位置：文字可能有两行，所以按行高排版、允许换行并约束词内断行，
+        // 长地址（例如提示改用 http://localhost:3080）不会把卡片撑出横向滚动。
+        '.foot{margin-top:22px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;line-height:18px;' +
+        'color:var(--ink3);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;' +
+        'letter-spacing:.3px;text-align:center;overflow-wrap:anywhere}' +
+        '.foot.warn{color:#a5691a}' +
         '.foot svg{width:13px;height:13px;flex:none}' +
+        // HTTPS 只是个事实标记，视觉上压到最轻，避免读成一条安全承诺
+        '.foot .https{padding:1px 6px;border:1px solid var(--line);border-radius:20px;font-size:10px;' +
+        'letter-spacing:.5px;color:var(--ink3)}' +
         // 窄屏不隐藏鲸鱼（宿主动画会随容器自适应），只把文字填充那档淡度降一点避免压住正文
         '@media (max-width:640px){.whale{opacity:.12}.wrap{padding:20px 14px}.card{padding:26px 20px 18px;border-radius:14px}' +
         'h1{font-size:24px;line-height:32px}}' +
@@ -1474,7 +1494,8 @@ const COOKIE_NAME = 'webauth_' + (() => {
         'button.ghost{border-color:#3a4356;color:#c9d1e3}' +
         'button.ghost:hover{background:#1d2330;border-color:#42506b}' +
         '.eye:hover{background:#20252f}' +
-        '.hint.warn{color:#e0a33a}}' +
+        '.hint.warn{color:#e0a33a}' +
+        '.foot{color:#7b8398}.foot.warn{color:#e0a33a}}' +
         '</style></head><body>' +
         whaleCanvas +
         '<div class="wrap"><div class="card">' +
@@ -1496,7 +1517,6 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '<div class="err" id="e" role="alert" aria-live="polite"></div>' +
         '</form>' +
         passkeyButton +
-        passkeyHint +
         footNote +
         '</div></div>' +
         passkeyScript +

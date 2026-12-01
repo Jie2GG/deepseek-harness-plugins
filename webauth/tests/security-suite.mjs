@@ -565,7 +565,10 @@ check('CSRF', 'SameSite=Strict 已启用（见 SESSION 组）', true)
   const loginHtml = makeRes()
   server.emit('request', makeReq('GET', '/auth/login', undefined, undefined), loginHtml)
   await settled(loginHtml)
-  check('REG', '登录页不再含注册入口（保留 foot 文案）', !String(loginHtml.body).includes('/auth/register') && String(loginHtml.body).includes('访问受保护'))
+  check('REG', '登录页不再含注册入口（foot 改放提示语）',
+  !String(loginHtml.body).includes('/auth/register')
+  && String(loginHtml.body).includes("也可使用已绑定的通行密钥")
+  && !String(loginHtml.body).includes('访问受保护'))
 }
 
 // ==================== N. TOTP 两步验证（0.5.0） ====================
