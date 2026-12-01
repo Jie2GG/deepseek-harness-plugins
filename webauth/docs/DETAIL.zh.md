@@ -22,6 +22,10 @@
 场景尺寸公式，画布的 `.18` 淡度 + 灰度滤镜 + `label-secondary` / `label-primary` 两支墨色，
 连等宽字体栈都照抄 —— 换字体文字填充就不是同一团字），连同图集的 sha256 一起生成
 `src/login-whale.ts` 入库；`tests/whale-artwork.test.mjs` 再用它三方对账：快照 ↔ 宿主源码 ↔ 我们的产物。
+品牌行左侧那只 mark 也是宿主的官方图形：逐字取自 `ui-primitives/src/client/FishLogo.tsx`
+（viewBox 23.16×17.04 与轮廓 path 由 `scripts/extract-whale.mjs` 一并抽进快照，高度按宿主的比例算，
+不压成正方形），用 `currentColor` 跟品牌文字同色 —— 所以浅色深色两个主题都看得见；
+宿主自己的 `favicon.svg` 写死 `fill="#000"`，拿过来在深色主题上会直接消失，因此没用那张。
 实现是逐帧画布：读图集 R 通道当点半径、G 通道当不透明度，**点阵与代码文字两种填充交替出现**，
 一次 5.7s 播完就回到全透明 —— 与宿主同一套语义。
 
@@ -121,7 +125,7 @@ dsh plugin --profile web remove @jie2gg/dsh-plugin-webauth
 
 ## 界面预览
 
-| 登录页（含通行密钥入口与官方鲸鱼背景） | 系统管理 · 用户管理 Tab（新增用户 + 用户列表） |
+| 登录页（官方品牌 mark + 通行密钥入口 + 官方鲸鱼背景） | 系统管理 · 用户管理 Tab（新增用户 + 用户列表） |
 |---|---|
 | ![登录页](../assets/screenshot-login.png) | ![用户管理](../assets/screenshot-users.png) |
 

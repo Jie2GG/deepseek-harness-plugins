@@ -103,6 +103,11 @@ i18n 词典完整性、独立状态目录。
 版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
 第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
 
+- 0.0.14：登录页品牌行左侧的图标换成宿主**官方 DSH 鲸鱼**（侧边栏「deepseek HARNESS」旁边那只）：
+  `viewBox 23.16×17.04` 与轮廓 path 逐字取自 `ui-primitives/src/client/FishLogo.tsx`（连同 sha256 进快照），
+  高度按宿主比例算不压正方形，用 `currentColor` 所以两个主题都看得见（宿主 `favicon.svg` 写死黑色、
+  深色下会消失，故没用）；插件自己的 `icon.svg`（插件管理器里那颗）保持不变。本轮只跑既有门禁：
+  `tsc` 零错误、`npm test` 23/23、`check-manifest` 78 条、pack 38 文件。
 - 0.0.13：撤掉登录页那三条装饰波纹（鲸鱼本身就是背景，两者叠加反而互相干扰），连带清掉只有它
   在用的 `--wave` token 与 ≤640px 的隐藏规则；并按部署方最初选的"一直循环游动"把循环实现出来 ——
   做法只是**每轮播完隔 1.4s 再调一次宿主的 `play()`**，5.7s 单次时长、点阵↔代码文字交替、播完

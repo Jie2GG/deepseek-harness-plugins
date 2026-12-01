@@ -3,6 +3,29 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.14 — 登录页品牌行的图标换成宿主官方那只 DSH 鲸鱼
+
+只换图标，没动别的：卡片内品牌行左侧原先是**插件自己的盾形 + 钥匙** mark
+（`icon.svg` 那套图形），现在换成宿主**官方鲸鱼** —— 也就是侧边栏「deepseek HARNESS」左边那只。
+
+- 取自 `packages/client/ui-primitives/src/client/FishLogo.tsx`：`viewBox 23.16×17.04` 与轮廓 path
+  **逐字照抄**，由 `scripts/extract-whale.mjs` 一并抽进 `src/login-whale.ts` 快照
+  （path sha256 `5bee701f39…`，与宿主源码可直接对账）。
+- 高度按宿主自己的比例算（`width:32px; height:auto`），不写死正方形 —— 23.16:17.04 的轮廓
+  压进 30×30 会被拉变形，这是换图标时最容易犯的错。
+- 用 `fill="currentColor"`，跟品牌文字同色，**浅色深色两个主题都看得见**。
+  没有采用宿主 `apps/web/public/favicon.svg`：那张写死 `fill="#000"`，在深色主题上会直接消失；
+  而且登录页是匿名页面，也未必取到登录后的宿主静态资源路由。
+- 插件自己的 `icon.svg`（插件管理器里显示的插件图标）**保持不变** —— 那一颗标识的是插件，
+  不是 DSH 产品本身，两者不该混成一个。
+
+验证：本轮只跑既有门禁，没有新增测试 —— `tsc` 两套零错误、`npm test` 23/23、
+`check-manifest` 78 条断言通过、`npm pack --dry-run` 版本 0.0.14、38 文件；
+另用 headless Chrome 出一张双主题品牌行预览（`artifacts/0.0.14/brand-preview.png`）确认
+形状不变形、深色下可见。
+
+> 登录页由服务端渲染：换图标需**重启面板**才会生效。
+
 ## 0.0.13 — 撤掉登录页三条装饰波纹；按部署方要求把"循环游动"实现出来，并逐条实测触发语义
 
 **① 波纹去掉**（用户要求）：登录页左侧那三条细波纹是 0.0.10 按设计稿加的内联 SVG，

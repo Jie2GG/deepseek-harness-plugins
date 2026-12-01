@@ -24,6 +24,12 @@ and the canvas look (`.18` opacity, `grayscale(1)`, the `label-secondary` / `lab
 even the monospace font stack — swap that and the lettering stops matching). Together with the
 atlas sha256 it generates the checked-in `src/login-whale.ts`, which `tests/whale-artwork.test.mjs`
 then uses for a three-way audit: snapshot ↔ host sources ↔ our build output.
+The mark to the left of the brand row is also the host's official artwork, taken verbatim from
+`ui-primitives/src/client/FishLogo.tsx` (the 23.16×17.04 viewBox and the silhouette path are
+extracted into the same snapshot by `scripts/extract-whale.mjs`; height keeps the host ratio so
+the whale is never squarified) and painted with `currentColor`, matching the wordmark — visible in
+both themes. The host's own `favicon.svg` hard-codes `fill="#000"`, which would simply vanish on
+a dark background, so that file is not used.
 Rendering is frame-by-frame on a canvas: the atlas's red channel drives each dot radius and the
 green channel its alpha, and the whale alternates between the **dot matrix and code-text fill**,
 each burst lasting 5.7s before the canvas clears — the same semantics as the host.
@@ -134,7 +140,7 @@ Session tokens are stored only as SHA-256 hashes, and unexpired sessions survive
 
 ## Interface preview
 
-| Login page with the passkey entry and the official whale backdrop | System administration · Users tab (add user + user list) |
+| Login page with the official brand mark, passkey entry and whale backdrop | System administration · Users tab (add user + user list) |
 |---|---|
 | ![Login](../assets/screenshot-login.png) | ![Users](../assets/screenshot-users.png) |
 

@@ -23,6 +23,9 @@ const SOURCES = {
   component: path.join(HOME_WHALE, 'home-whale/PixelWhale.tsx'),
   css: path.join(HOME_WHALE, 'home-whale/PixelWhale.module.css'),
   atlas: path.join(HOME_WHALE, 'assets/breach-atlas.webp'),
+  // 品牌行那只 mark：宿主侧边栏「deepseek HARNESS」左边就是 FishLogo（currentColor 实心鲸鱼）。
+  // 不用 apps/web/public/favicon.svg —— 那张写死 fill="#000"，放到深色主题上会看不见。
+  logo: path.join(HARNESS, 'packages/client/ui-primitives/src/client/FishLogo.tsx'),
   // 墨色与等宽字体栈来自宿主主题层，不在 home-whale 目录里
   theme: path.join(HARNESS, 'packages/client/ui-theme/src/styles/design-platform.css'),
   themeBase: path.join(HARNESS, 'packages/client/ui-theme/src/styles/base.css'),
@@ -35,6 +38,7 @@ for (const [name, file] of Object.entries(SOURCES)) {
 
 const read = key => readFileSync(SOURCES[key], 'utf8')
 const renderer = read('renderer')
+const logo = read('logo')
 const artwork = read('artwork')
 const codeFill = read('codeFill')
 const component = read('component')
@@ -182,6 +186,21 @@ for (const [name, value] of Object.entries(BEHAVIOUR)) {
 const atlasBytes = readFileSync(SOURCES.atlas)
 const atlasSha = createHash('sha256').update(atlasBytes).digest('hex')
 
+/**
+ * 登录页品牌行那只 mark：viewBox 与轮廓 path 逐字取自宿主 FishLogo.tsx。
+ * 尺寸也沿用宿主自己的算法（高按 17.04:23.16 比例算），硬压成正方形会把鲸鱼拉变形。
+ */
+const brandViewBox = /FISH_LOGO_VIEWBOX\s*=\s*\{\s*width:\s*([\d.]+)\s*,\s*height:\s*([\d.]+)\s*\}/.exec(logo)
+if (brandViewBox === null) throw new Error('找不到 FISH_LOGO_VIEWBOX')
+const brandPath = /(?:export )?const FISH_LOGO_PATH\s*=\s*'([^']+)'/.exec(logo)
+if (brandPath === null) throw new Error('找不到 FISH_LOGO_PATH')
+const BRAND_MARK = {
+  width: Number(brandViewBox[1]),
+  height: Number(brandViewBox[2]),
+  path: brandPath[1],
+  pathSha256: createHash('sha256').update(brandPath[1]).digest('hex'),
+}
+
 const j = value => JSON.stringify(value)
 const output = `/**
  * 宿主「新会话」背景鲸鱼（PixelWhale）的美术与行为快照 —— **由 \`node scripts/extract-whale.mjs\` 生成，请勿手改**。
@@ -233,6 +252,16 @@ export const WHALE_THEME = ${j(THEME)} as const
 
 /** 代码文字填充用的字体栈（按它量字宽，换栈排版就不是同一团字）。 */
 export const WHALE_CODE_FONT_STACK = ${j(CODE_FONT_STACK)}
+
+/**
+ * 登录页**品牌行**那只 mark：宿主侧边栏「deepSeek Harness」文字左边的官方鲸鱼，
+ * 逐字取自 ui-primitives/src/client/FishLogo.tsx（viewBox 与轮廓 path）。
+ * 与背景动画是两码事：那是 137 帧画布图集，这是一条实心轮廓，宿主两者都用同一形状。
+ * 用 currentColor 而非 favicon.svg 的写死黑色，深色主题下才不会看不见。
+ */
+export const BRAND_MARK_VIEWBOX = ${j({ width: BRAND_MARK.width, height: BRAND_MARK.height })} as const
+export const BRAND_MARK_PATH = ${j(BRAND_MARK.path)}
+export const BRAND_MARK_PATH_SHA256 = ${j(BRAND_MARK.pathSha256)}
 `
 
 writeFileSync(path.join(import.meta.dirname, '..', 'src', 'login-whale.ts'), output)

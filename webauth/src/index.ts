@@ -38,6 +38,7 @@ import {
 } from './webauthn.js'
 import type { PasskeyRelyingParty, RelyingPartyIssue, StoredPasskey } from './webauthn.js'
 import { ProfileStore, isLegacyShareKey, profileKey } from './model-profiles.js'
+import { BRAND_MARK_VIEWBOX, BRAND_MARK_PATH } from './login-whale.js'
 import { KekRegistry } from './profile-kek.js'
 import { localeFromAcceptLanguage, translateHtml, translatePhrase, type Locale } from './i18n.js'
 import { ProfileService } from './profile-service.js'
@@ -1339,7 +1340,13 @@ const COOKIE_NAME = 'webauth_' + (() => {
     // 登录页用的图标：一律内联 SVG + currentColor（跟随主题换色、任意 DPR 都清晰，
     // 也不必把位图加进 `files` 白名单）。形状取自插件自己的 icon.svg（盾 + 钥匙）与常见的
     // 用户 / 锁 / 验证器 / 钥匙 / 眼睛图标，尺寸由 CSS 决定。
-    const ICON_MARK = '<svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"><path d="M16 4.6l8.4 3v6.1c0 5.2-3.4 9.1-8.4 10.7-5-1.6-8.4-5.5-8.4-10.7V7.6z"/><circle cx="16" cy="13.1" r="2.9"/><path d="M16 16v4.6" stroke-linecap="round"/><path d="M13.4 18.3h2.4M13.4 20h2.4" stroke-width="1.2" stroke-linecap="round"/></svg>'
+    // 品牌行的 mark：官方 DSH 鲸鱼，viewBox 与轮廓逐字取自宿主 ui-primitives 的 FishLogo.tsx
+    // （由 scripts/extract-whale.mjs 生成快照）。侧边栏「deepseek HARNESS」左边就是这只。
+    // 刻意不用 apps/web/public/favicon.svg：那张写死 fill="#000"，深色主题下会看不见；
+    // FishLogo 用 currentColor，跟品牌文字同色，两个主题都成立。
+    // 高度不写死：宿主按 17.04:23.16 的比例算，压成正方形会把鲸鱼拉变形。
+    const ICON_MARK = '<svg viewBox="0 0 ' + String(BRAND_MARK_VIEWBOX.width) + ' ' + String(BRAND_MARK_VIEWBOX.height)
+      + '" aria-hidden="true" fill="none"><path d="' + BRAND_MARK_PATH + '" fill="currentColor"/></svg>'
     const ICON_USER = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.8 19.4c1.5-3.2 4-4.8 7.2-4.8s5.7 1.6 7.2 4.8"/></svg>'
     const ICON_LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.4" width="14" height="9.6" rx="2.4"/><path d="M8.4 10.4V8a3.6 3.6 0 0 1 7.2 0v2.4"/><path d="M12 14v2.4"/></svg>'
     const ICON_SHIELD = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2l7 2.6v5.1c0 4.3-2.8 7.6-7 8.9-4.2-1.3-7-4.6-7-8.9V5.8z"/><path d="M9 12l2.1 2.1L15 10.2"/></svg>'
@@ -1412,7 +1419,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '.card{width:430px;max-width:100%;background:var(--card);border:1px solid var(--line);border-radius:16px;' +
         'padding:32px 32px 24px;box-shadow:0 18px 50px rgba(31,35,41,.08)}' +
         '.brand{display:flex;align-items:center;gap:12px}' +
-        '.brand svg{width:30px;height:30px;display:block;color:var(--ink)}' +
+        '.brand svg{width:32px;height:auto;display:block;color:var(--ink)}' +
         '.brand .bar{width:1px;height:22px;background:var(--line);flex:none}' +
         '.brand .name{font-size:17px;font-weight:600;letter-spacing:.2px}' +
         'h1{font-size:28px;font-weight:700;line-height:38px;margin:26px 0 8px;letter-spacing:.5px}' +
