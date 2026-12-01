@@ -131,14 +131,43 @@ check('登录页不再宣传免密 TOTP 登录', !page.body.includes('免密') &
 
 const inline = /<script>([\s\S]*?)<\/script><\/body>/.exec(page.body)
 check('登录页存在内联脚本', inline !== null)
-// 0.0.11：登录页背景是官方「新会话」那只鲸鱼，美术与动画参数必须原样在场
-check('登录页有背景鲸鱼（内联 SVG + 常驻 SMIL 形变）',
-  page.body.includes('class="whale-wrap"') && page.body.includes('<animate attributeName="d"')
-  && page.body.includes('repeatCount="indefinite"') && page.body.includes('M22.9168 1.43018C'))
-check('登录页带宿主原样的 hero-fish-swim 摆动',
-  page.body.includes('@keyframes hero-fish-swim')
-  && page.body.includes('rotate(-4deg) translate(-0.4px, -0.9px)')
-  && page.body.includes('prefers-reduced-motion: reduce'))
+// 结构完整性先判：登录页是一整条字符串拼接出来的，中间漏掉一个 ` +` 会让 HTML 当场截断，
+// 而那种情况下后面每条断言都以「功能不存在」的形态失败，看不出真因是截断。
+check('登录页 HTML 结构完整（以 </html> 收尾且长度合理）',
+  page.body.trimEnd().endsWith('</html>') && page.body.length > 8000,
+  `len=${page.body.length} tail=${String(JSON.stringify(page.body.slice(-40)))}`)
+// 0.0.12：登录页背景是宿主「新会话」那只 PixelWhale（画布 + 图集帧动画），不是标题旁的小 logo
+check('登录页有背景鲸图画布与匿名脚本',
+  page.body.includes('class="whale-layer"') && page.body.includes('<canvas class="whale">')
+  && page.body.includes('src="/auth/whale.js"'))
+check('鲸图画布沿用宿主外观（.18 淡度 + 灰度 + 文字墨变量），且不再残留误移植的 SVG 那套',
+  page.body.includes('opacity:.18') && page.body.includes('filter:grayscale(1)')
+  && page.body.includes('--home-whale-code-ink')
+  && !page.body.includes('hero-fish-swim') && !page.body.includes('whale-wrap'))
+// 脚本路由：未登录可取、带 etag 可 304、只允许 GET/HEAD（本文件的替身只提供 call(method,url,body,host)，
+// 需要额外请求头时直接组一次请求，不复用它签名里没有的位置参数）
+const rawCall = async (method, url, options = {}) => {
+  const req = makeReq(method, url, options.body, 'localhost:3080')
+  Object.assign(req.headers, options.headers || {})
+  const res = makeRes()
+  server.emit('request', req, res)
+  await settled(res)
+  return res
+}
+const whaleScript = await rawCall('GET', '/auth/whale.js')
+check('GET /auth/whale.js → 200 javascript + etag',
+  whaleScript.status === 200 && (whaleScript.headers['content-type'] || '').includes('javascript')
+  && (whaleScript.headers.etag || '').length > 8 && (whaleScript.headers['x-content-type-options'] || '') === 'nosniff',
+  `status=${whaleScript.status} len=${whaleScript.body.length}`)
+check('鲸鱼脚本含宿主美术参数（短语、137 帧、5.7s、点半径下限）',
+  whaleScript.body.includes('// Everything is a plugin') && whaleScript.body.includes('frames: 137')
+  && whaleScript.body.includes('rippleDurationMs: 5700') && whaleScript.body.includes('alpha < 0.015'))
+check('鲸鱼脚本 atlas 随包下发（登录页匿名可解码）',
+  whaleScript.body.includes('data:image/webp;base64,'))
+const whaleCached = await rawCall('GET', '/auth/whale.js', { headers: { 'if-none-match': String(whaleScript.headers.etag || '') } })
+check('鲸鱼脚本二次请求 304（内容哈希 etag 生效）', whaleCached.status === 304, `status=${whaleCached.status}`)
+const whalePost = await rawCall('POST', '/auth/whale.js', { body: '{}' })
+check('鲸鱼脚本仅允许 GET/HEAD → 405', whalePost.status === 405, `status=${whalePost.status}`)
 if (inline !== null) {
   let parsed = true
   let detail = ''

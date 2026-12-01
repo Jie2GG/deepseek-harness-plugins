@@ -190,106 +190,158 @@ check('登录页 · 桌面：记住账号勾选框在、主按钮整宽、页面
   JSON.stringify({ remember: loginDesktop.remember, buttonFullWidth: loginDesktop.buttonFullWidth, overflow: loginDesktop.overflow }))
 await desktop.shot('ui-desktop-login.png')
 
-// ---------- 登录页 · 官方鲸鱼（0.0.11）：常驻循环、原样节奏、降级与主题 ----------
-const whaleState = await desktop.evaluate(`(() => {
-  const wrap = document.querySelector('.whale-wrap')
-  const svg = document.querySelector('.whale')
-  const path = document.querySelector('.whale path')
-  const animate = document.querySelector('.whale animate')
-  if (!wrap || !svg || !path) return { missing: true }
-  const style = getComputedStyle(svg)
-  const rect = wrap.getBoundingClientRect()
-  const rect2 = svg.getBoundingClientRect()
-  const card = document.querySelector('.card').getBoundingClientRect()
-  return {
-    hasPath: (path.getAttribute('d') || '').startsWith('M22.9168 1.43018C'),
-    viewBox: svg.getAttribute('viewBox'),
-    animate: !!animate,
-    animateDur: animate ? animate.getAttribute('dur') : '',
-    animateKeyTimes: animate ? animate.getAttribute('keyTimes') : '',
-    animateRepeat: animate ? animate.getAttribute('repeatCount') : '',
-    animationName: style.animationName,
-    animationDuration: style.animationDuration,
-    transformOrigin: style.transformOrigin,
-    // computed 的 transform-origin 会被折成实际像素，而 SMIL 形变时 svg 的边框盒还在长
-    // （overflow:visible 是故意的），换算回比例会抖到 57%。所以直接查**声明值**：
-    // 断言的是"宿主那两条细节没被漏掉"，不是浏览器算完的 used value。
-    // 这里刻意不用正则：这段代码要过一层模板字符串，反斜号 s 会被先吃成普通 s（实测踩过）。
-    ...(() => {
-      const styleText = [...document.querySelectorAll('style')].map(s => s.textContent || '').join(' ')
-      const at = styleText.indexOf('.whale{')
-      const rule = at < 0 ? '' : styleText.slice(at, styleText.indexOf('}', at) + 1)
-      return {
-        declaredOrigin: rule.includes('transform-origin:50% 60%'),
-        declaredOverflow: rule.includes('overflow:visible'),
-        rule: rule.slice(0, 160),
-      }
-    })(),
-    overflow: style.overflow,
-    pointerEvents: getComputedStyle(wrap).pointerEvents,
-    whaleWidth: Math.round(rect.width),
-    // 鲸鱼必须在卡片之后（不能盖住表单），且不能把页面撑出横向滚动
-    behindCard: Number(getComputedStyle(wrap).zIndex) < Number(getComputedStyle(document.querySelector('.wrap')).zIndex),
-    pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  }
-})()`)
-check('鲸鱼 · 美术原样：viewBox 23.16×17.04 且静止轮廓是宿主那条 path',
-  whaleState.hasPath === true && whaleState.viewBox === '0 0 23.16 17.04',
-  JSON.stringify({ hasPath: whaleState.hasPath, viewBox: whaleState.viewBox }))
-check('鲸鱼 · 节奏原样：SMIL 1.6s indefinite + keyTimes 0;0.35;0.55;0.75;1',
-  whaleState.animate === true && whaleState.animateDur === '1.6s' && whaleState.animateRepeat === 'indefinite'
-  && whaleState.animateKeyTimes === '0;0.35;0.55;0.75;1',
-  JSON.stringify({ dur: whaleState.animateDur, keyTimes: whaleState.animateKeyTimes, repeat: whaleState.animateRepeat }))
-check('鲸鱼 · 按你的选择常驻循环（不等悬停），摆动 keyframes 与宿主同名同时长',
-  whaleState.animationName === 'hero-fish-swim' && whaleState.animationDuration === '1.6s',
-  JSON.stringify({ animationName: whaleState.animationName, animationDuration: whaleState.animationDuration }))
-check('鲸鱼 · 摆动的两个必需细节没丢：绕身体中心 50% 60% 转、形变不被 viewBox 裁掉',
-  whaleState.declaredOrigin === true && whaleState.declaredOverflow === true && whaleState.overflow === 'visible',
-  JSON.stringify({ declaredOrigin: whaleState.declaredOrigin, declaredOverflow: whaleState.declaredOverflow, rule: whaleState.rule }))
-check('鲸鱼 · 只做背景：不接鼠标、在卡片之下、不撑出横向滚动',
-  whaleState.pointerEvents === 'none' && whaleState.behindCard === true && (whaleState.pageOverflow ?? 99) <= 1
-  && whaleState.whaleWidth >= 200,
-  JSON.stringify({ pointerEvents: whaleState.pointerEvents, behindCard: whaleState.behindCard, pageOverflow: whaleState.pageOverflow, whaleWidth: whaleState.whaleWidth }))
 
-/** 用 CDP 的模拟媒体特性重开一张页面，验证降级与深色主题（都是常驻动画必须兼顾的点）。 */
+
+// ---------- 登录页 · 官方背景鲸鱼（PixelWhale 移植）：真的画出来、真的在动、降级与主题 ----------
+/**
+ * 采样画布：返回"点亮像素占比"与一个粗粒度指纹。
+ * 数据来自 getImageData —— atlas 是 data URL，不会污染 canvas，所以离线也能读像素。
+ * 点亮比例按步长抽样，避免在验收脚本里跑满 2304×1296 的像素循环。
+ */
+const WHALE_SAMPLE = `(() => {
+  const canvas = document.querySelector('canvas.whale')
+  if (!canvas) return { missing: true }
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return { noContext: true }
+  // 按**行带**取像素：逐点 getImageData 会打上万次调用，实测把一次采样拖到几秒
+  const columns = 16
+  const grid = new Array(columns * columns).fill(0)
+  const step = Math.max(1, Math.floor(canvas.height / 96))
+  const columnStep = Math.max(1, Math.floor(canvas.width / 192))
+  let lit = 0, total = 0, sum = 0
+  const cellY = Math.max(1, Math.floor(canvas.height / columns))
+  const cell = Math.max(1, Math.floor(canvas.width / columns))
+  for (let y = 0; y < canvas.height; y += step) {
+    const row = ctx.getImageData(0, y, canvas.width, 1).data
+    for (let x = 0; x < canvas.width; x += columnStep) {
+      const a = row[x * 4 + 3]
+      total += 1
+      if (a > 8) { lit += 1; sum += a; grid[Math.floor(y / cellY) * columns + Math.floor(x / cell)] += 1 }
+    }
+  }
+  for (let i = 0; i < grid.length; i += 1) grid[i] = grid[i] > 0 ? 1 : 0
+  const litFraction = lit / Math.max(1, total)
+  return {
+    missing: false,
+    litFraction: Number(litFraction.toFixed(4)),
+    meanAlpha: lit === 0 ? 0 : Math.round(sum / lit),
+    litCells: grid.reduce((a, b) => a + b, 0),
+    // 粗指纹：16×16 点亮分布 + 点亮率量化，用来判断「画面在推进」而不是比硬阈值
+    fingerprint: grid.join('') + '|' + String(Math.round(litFraction * 200)),
+    storeWidth: canvas.width,
+    storeHeight: canvas.height,
+    cssWidth: Math.round(canvas.getBoundingClientRect().width),
+    cssHeight: Math.round(canvas.getBoundingClientRect().height),
+    ink: getComputedStyle(canvas).color,
+    opacity: getComputedStyle(canvas).opacity,
+    filter: getComputedStyle(canvas).filter,
+    z: getComputedStyle(canvas).zIndex,
+    pointerEvents: getComputedStyle(canvas).pointerEvents,
+    layerZ: getComputedStyle(document.querySelector('.whale-layer')).zIndex,
+    cardZ: getComputedStyle(document.querySelector('.wrap')).zIndex,
+    animate: !!document.querySelector('.whale animate'),
+    // 画布是 fixed inset:0，本身不撑宽页面；这条断言防的是以后有人给它加尺寸/定位后溢出
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`
+
+/** 播一次并抽样：先直接采，空了就点空白处再采（宿主的语义就是"点空白才浮出来"）。 */
+async function sampleAfterPlay(page, label) {
+  let sample = await page.evaluate(WHALE_SAMPLE)
+  if (sample.missing || sample.noContext) return sample
+  if (sample.litFraction > 0) return { ...sample, source: 'autoplay' }
+  for (let attempt = 0; attempt < 3 && sample.litFraction === 0; attempt += 1) {
+    await page.evaluate('(() => { const el = document.querySelector(".wrap"); if (!el) return; const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, clientX: Math.max(20, r.left + 24), clientY: Math.round(window.innerHeight / 2) })) })()')
+    await sleep(1200)
+    sample = await page.evaluate(WHALE_SAMPLE)
+  }
+  return { ...sample, source: 'click-blank' }
+}
+
+const whaleFirst = await sampleAfterPlay(desktop, 'first')
+check('鲸鱼 · 画布按宿主方式挂载（尺寸随 DPR、外观 .18 + 灰度、不接管鼠标、位于卡片之后）',
+  whaleFirst.missing !== true && whaleFirst.noContext !== true
+  && whaleFirst.cssWidth > 600 && whaleFirst.storeWidth >= whaleFirst.cssWidth
+  && whaleFirst.opacity === '0.18' && whaleFirst.filter === 'grayscale(1)'
+  && whaleFirst.pointerEvents === 'none'
+  // z-index 取宿主实测值 -1（登录页由 .whale-layer 自成层叠上下文，所以 -1 安全）
+  && whaleFirst.z === '-1'
+  && Number(whaleFirst.layerZ) < Number(whaleFirst.cardZ),
+  JSON.stringify({ opacity: whaleFirst.opacity, filter: whaleFirst.filter, z: whaleFirst.z, pointerEvents: whaleFirst.pointerEvents, layerZ: whaleFirst.layerZ, cardZ: whaleFirst.cardZ, storeWidth: whaleFirst.storeWidth, cssWidth: whaleFirst.cssWidth }))
+check('鲸鱼 · 画面真的被画出来了（点亮像素不是 0，也不是一整块实心）',
+  whaleFirst.litFraction > 0.0005 && whaleFirst.litFraction < 0.98 && whaleFirst.litCells > 4,
+  JSON.stringify({ litFraction: whaleFirst.litFraction, litCells: whaleFirst.litCells, meanAlpha: whaleFirst.meanAlpha, source: whaleFirst.source }))
+// 上一版误移植成标题旁的 SVG 小鲸鱼：那条路有 <animate>（SMIL）。现在是逐帧画布，不该再有 SMIL 节点。
+check('鲸鱼 · 走的是宿主的逐帧画布路径，而不是 SMIL 形变（那是标题旁小 logo 的做法）',
+  whaleFirst.animate === false, JSON.stringify({ hasSmilAnimate: whaleFirst.animate }))
+
+// 动画在推进：同一次播放里隔 700ms 采两次，粗指纹应当变化
+const whaleLater = await (async () => {
+  await sleep(700)
+  return desktop.evaluate(WHALE_SAMPLE)
+})()
+check('鲸鱼 · 动画在推进（同一次播放里画面逐帧变化，而不是静止一张图）',
+  whaleLater.fingerprint !== whaleFirst.fingerprint || whaleLater.litFraction !== whaleFirst.litFraction,
+  JSON.stringify({ before: whaleFirst.litFraction, after: whaleLater.litFraction, changed: whaleLater.fingerprint !== whaleFirst.fingerprint }))
+await desktop.shot('ui-desktop-whale-play.png')
+
+/**
+ * 宿主的鲸鱼有两种填充交替出现：第一次是点阵，第二次是**代码文字**（16 条短语裁成鲸鱼形状）。
+ * 文字那一路最容易坏：它要等 atlas 解码完才惰性建缓存，且墨色来自 CSS 自定义属性
+ * `--home-whale-code-ink` —— 属性没定义时 fillStyle 会退回黑色，看着像坏了。所以两条都实测。
+ */
+const codeInk = await desktop.evaluate('getComputedStyle(document.querySelector("canvas.whale")).getPropertyValue("--home-whale-code-ink").trim()')
+check('鲸鱼 · 文字填充的墨色变量有真值（不是空串，否则代码那一路会画成黑色）',
+  /^rgb\(/.test(codeInk), JSON.stringify({ codeInk }))
+// 等第一次播放跑完（5.7s），再点一次 → 这一次走的是文字填充
+await sleep(6200)
+await desktop.evaluate('(() => { const el = document.querySelector(".wrap"); if (el) el.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, clientX: 40, clientY: 420 })) })()')
+await sleep(1600)
+const whaleSecond = await desktop.evaluate(WHALE_SAMPLE)
+check('鲸鱼 · 第二次播放（代码文字填充）也画得出来（点阵↔文字交替没坏）',
+  whaleSecond.litFraction > 0.0005 && whaleSecond.litCells > 4,
+  JSON.stringify({ litFraction: whaleSecond.litFraction, litCells: whaleSecond.litCells }))
+await desktop.shot('ui-desktop-whale-code.png')
+
+/** 用 CDP 模拟媒体特性另开一张页面：验证降级与主题墨色（常驻动画必须兼顾这两点）。 */
 async function probeEmulatedMedia(features, label) {
   const page = await openTarget(BASE + '/auth/login')
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false })
   await page.send('Emulation.setEmulatedMedia', { features })
   await navigate(page, BASE + '/auth/login', 1200)
-  const result = await page.evaluate(`(() => {
-    const svg = document.querySelector('.whale')
-    if (!svg) return { missing: true }
-    return {
-      animate: !!document.querySelector('.whale animate'),
-      animationName: getComputedStyle(svg).animationName,
-      // 直接解析 rgb 通道：断言「深色用浅色墨、浅色用深色墨」，比硬记某个 rgba 字面串稳。
-      // 这里不能用正则字面量：本文件的内容会被插进一段模板字符串，\d 会先被吃成 d（实测踩过）
-      channels: (() => {
-        const raw = getComputedStyle(document.querySelector('.whale-wrap')).color
-        const inner = raw.indexOf('(') < 0 ? raw : raw.slice(raw.indexOf('(') + 1).replace(')', '')
-        const nums = inner.split(',').map(function (part) { return parseFloat(part) }).filter(function (n) { return !Number.isNaN(n) })
-        return nums.length >= 3 ? nums.slice(0, 3).join(',') : raw
-      })(),
-      pageBackground: getComputedStyle(document.body).backgroundColor,
-    }
-  })()`)
-  await page.shot('ui-login-' + label + '.png')
+  // 先等自动播放跑完（宿主的单次播放是 5.7s），再点空白确认"降级下连点击都不画"
+  await sleep(6200)
+  await page.evaluate('(() => { const el = document.querySelector(".wrap"); if (el) el.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, clientX: 30, clientY: 400 })) })()')
+  await sleep(1400)
+  const raw = await page.evaluate(WHALE_SAMPLE)
+  await page.shot('ui-whale-' + label + '.png')
+  const channels = (() => {
+    const inner = raw.ink.indexOf('(') < 0 ? raw.ink : raw.ink.slice(raw.ink.indexOf('(') + 1).replace(')', '')
+    const nums = inner.split(',').map(v => parseFloat(v)).filter(v => !Number.isNaN(v))
+    return nums.length >= 3 ? nums.slice(0, 3).join(',') : raw.ink
+  })()
   await page.close()
-  return result
+  return { ...raw, channels }
 }
 
 const reduced = await probeEmulatedMedia([{ name: 'prefers-reduced-motion', value: 'reduce' }], 'reduced-motion')
-check('鲸鱼 · prefers-reduced-motion: reduce 时彻底静止（摘掉 <animate> 且 animation:none）',
-  reduced.missing !== true && reduced.animate === false && reduced.animationName === 'none',
-  JSON.stringify(reduced))
+check('鲸鱼 · prefers-reduced-motion: reduce 下完全不画（宿主的 moving() 判定，点击也不播）',
+  reduced.missing !== true && reduced.litFraction === 0 && reduced.litCells === 0,
+  JSON.stringify({ litFraction: reduced.litFraction, litCells: reduced.litCells, opacity: reduced.opacity }))
+
 const light = await probeEmulatedMedia([{ name: 'prefers-color-scheme', value: 'light' }], 'light')
 const dark = await probeEmulatedMedia([{ name: 'prefers-color-scheme', value: 'dark' }], 'dark')
 const firstChannel = value => Number(String(value ?? '').split(',')[0])
-check('鲸鱼 · 两个主题各用自己的墨色（深色用浅蓝灰、浅色用深墨，否则总有一边看不见）',
-  dark.missing !== true && light.missing !== true
-  && firstChannel(dark.channels) > 120 && firstChannel(light.channels) < 80,
+check('鲸鱼 · 两个主题各用自己的墨色（浅色页用深墨、深色页用浅墨，否则总有一边看不见）',
+  light.missing !== true && dark.missing !== true
+  && firstChannel(light.channels) > 0 && firstChannel(dark.channels) > 0
+  && firstChannel(light.channels) < firstChannel(dark.channels),
   JSON.stringify({ light: light.channels, dark: dark.channels }))
+check('鲸鱼 · 两个主题的画布都不撑出横向滚动',
+  (light.overflow ?? 99) <= 1 && (dark.overflow ?? 99) <= 1,
+  JSON.stringify({ light: light.overflow, dark: dark.overflow }))
+
+
 
 // 「记住账号」是用户主动勾选才有副作用：先勾上，提交后才断言 localStorage 落了用户名
 await desktop.evaluate('(() => { const rc = document.getElementById("rc"); if (rc && !rc.checked) rc.click(); return !!rc })()')

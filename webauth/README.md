@@ -103,7 +103,16 @@ i18n 词典完整性、独立状态目录。
 版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
 第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
 
-- 0.0.11：登录页背景加上 DSH「新会话」那只跳水鲸鱼，**美术与动画参数原样移植**：
+- 0.0.12：纠正鲸鱼的移植对象 —— 上一轮搬的是宿主**标题旁 34px 的 HeroFish**（单条 logo path +
+  SMIL 摆动），而用户指的是新会话**背景**那只 **PixelWhale**（画布 + 137 帧图集 + 点阵/代码文字
+  交替填充）。现在改为逐字移植 PixelWhale：`scripts/extract-whale.mjs` 从宿主读全部美术事实与
+  图集 sha256 生成快照，`src/whale-browser.ts` 是 renderer.ts + code-fill.ts 的移植，图集以 data URL
+  随新的匿名路由 `/auth/whale.js` 下发。与宿主的差别只有"登录后自动播一次"。
+  另修三处实测差异：画布 `z-index:-1`、两支墨色改用宿主 alias 解析出的同一组 rgb、
+  等宽字体栈照抄宿主（文字填充按 mono 量字宽）。验收加了一台对照机：同一实例里把宿主画布
+  与我们的画布逐字段对量，**0 项不一致**，点亮密度比 0.89（`artifacts/0.0.12/whale-parity.json`）。
+  真机端到端 29 → **31 项**（新增：鲸鱼脚本匿名可取、etag 304）。
+- 0.0.11：登录页背景加上 DSH「新会话」那只跳水鲸鱼，**美术与动画参数原样移植**（对象在 0.0.12 纠正）：
   `scripts/extract-whale.mjs` 从宿主源码逐字抽出 viewBox（23.16×17.04）、静止轮廓与两条形变 path、
   `<animate>` 的六个属性与 `hero-fish-swim` 关键帧，生成 `src/login-whale.ts` 入库（插件独立构建
   因此不依赖宿主源码）。按部署方要求把宿主的「悬停才游」改成常驻 1.6s 循环，并在

@@ -56,6 +56,8 @@ async function request(pathname, options = {}) {
   return {
     status: response.status,
     text,
+    // 少数断言要看响应头（脚本类资源的内容类型与 etag），这里原样带出来，别再为它单开一个函数
+    headers: Object.fromEntries(response.headers.entries()),
     location: response.headers.get('location') ?? '',
     cookie: (response.headers.getSetCookie?.() ?? []).map(item => item.split(';')[0]).find(item => item.startsWith('webauth_')),
   }
@@ -159,6 +161,15 @@ async function main() {
     check('GET /auth/register/success → 404（引导页随注册下线）', guideGet.status === 404, `status=${String(guideGet.status)}`)
     const inviteGone = await request('/auth/rpc/inviteList', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
     check('未登录 inviteList → 401（网关先拦，接口本身也已下线）', inviteGone.status === 401, `status=${String(inviteGone.status)}`)
+    // 背景鲸鱼的脚本必须匿名可取：它在 /auth 前缀下，取不到就意味着登录页装饰会在生产环境失明
+    const whaleScript = await request('/auth/whale.js')
+    check('未登录 GET /auth/whale.js → 200 javascript（登录页装饰匿名可用）',
+      whaleScript.status === 200 && /javascript/.test(String(whaleScript.headers['content-type'] ?? '')),
+      `status=${String(whaleScript.status)} type=${String(whaleScript.headers['content-type'] ?? '')} bytes=${String(whaleScript.text.length)}`)
+    const whaleCached = await request('/auth/whale.js', { headers: { 'if-none-match': String(whaleScript.headers.etag ?? '') } })
+    check('鲸鱼脚本二次请求 304（脚本约 260KB，必须靠内容哈希 etag 复用）',
+      whaleScript.headers.etag !== undefined && whaleCached.status === 304,
+      `etag=${String(whaleScript.headers.etag ?? '(none)')} status=${String(whaleCached.status)}`)
     // foot 文案按客户端语言渲染：node fetch 不带 Accept-Language 时服务端可能走 en 分支，
     // 所以两种渲染都接受（关键是注册链接确实没了）。
     check('登录页不再含注册入口',

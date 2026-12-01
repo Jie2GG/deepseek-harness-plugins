@@ -3,6 +3,84 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.12 — 纠正鲸鱼的移植对象：换成宿主新会话背景那只 PixelWhale（并实测逐字段一致）
+
+**用户核查指出：样式与动画都不一致。复核后确认指错对象了。** 上一轮移植的是宿主
+**标题旁 34px 的 `HeroFish`**（`ui-conversation/skeleton/EmptyHero.tsx`：单条实心 logo path +
+SMIL 插值 `d` + hover 摆动）；而「新会话背景里跳水的那只」是 `ui-brand-official` 的
+**`PixelWhale`** —— 完全不同的一套实现：137 帧图集 sprite 的逐帧画布，红通道当点半径、
+绿通道当不透明度，并且**点阵与代码文字两种填充交替**出现。形状、质感、播放语义全都不一样。
+
+**重做的移植**：
+- `scripts/extract-whale.mjs` 改为读 PixelWhale 的事实来源（`home-whale/renderer.ts`、
+  `artwork.ts`、`code-fill.ts`、`PixelWhale.tsx`、`PixelWhale.module.css`，以及主题层
+  `design-platform.css` / `base.css` 里的 alias 解析），生成 `src/login-whale.ts` 快照：
+  帧几何 192×108×12 列 / 137 帧、图集 189,208 字节与其 sha256、`activeOpacity 0.65` /
+  `fontSize 7` / `frameRate 24` / `rippleDurationMs 5700` 与 16 条短语、场景公式
+  （0.94 / 720 / 1.6 / 1120 / 1.12 / 0.43）、画布外观（.18、grayscale(1)、两支墨色）、
+  行为常数（点 alpha 下限 0.015、DPR 上限 2、淡入淡出 15/10、LCG 种子与常数、
+  空白点击判定的控件黑名单）。
+- 新增 `src/whale-browser.ts`：`attachPixelWhale` 与 `createCodeFill` 的逐字移植（去掉 TS 标注，
+  数值与字符串一字未改），打成 IIFE 全局 `DshWhale`，由 `scripts/bundle-client.mjs` 产出
+  `lib/whale-browser.js`，并在构建时把 `vendor/breach-atlas.webp` 以 data URL 注入
+  （登录页是匿名页，取不到登录后的宿主 package assets 路由）。
+- 新增匿名路由 `GET /auth/whale.js`：照 `/auth/passkey/browser.js` 的做法 —— 只允许 GET/HEAD、
+  内容哈希 etag + 304、`nosniff`、`no-cache`。
+- 登录页撤掉 SVG 那套（`.whale-wrap`、`hero-fish-swim`、`<animate>` 与为摘节点加的内联脚本），
+  换成宿主同款 `<canvas class="whale">`。
+
+**与宿主的差别只有一处**：宿主必须点空白处才播（一次 5.7s，播完回到全透明），登录页没有
+可点的"空白"，所以加载后**自动播一次**；点空白仍可重播，交替逻辑（点阵↔文字）原样保留。
+`prefers-reduced-motion: reduce` 沿用移植物内部的 `moving()` 判定 —— 连点击都不画。
+
+**实测纠正的三处差异**（不是审美选择，是跟宿主实测值对不上）：
+1. 画布 `z-index`：宿主实测 `-1`，我们原先是 `auto` → 改成 -1（登录页由 `.whale-layer` 自成
+   层叠上下文，所以 -1 只会落在承载层内部：仍在页面底色之上、卡片之下）；
+2. 两支墨色：宿主画布 `color` 实测 `rgb(97,102,107)`（= `--dsw-alias-label-secondary` 的解析值），
+   我原先自己调的 `#8a92a0` = rgb(138,146,160) 偏浅；代码文字墨同理改用 label-primary 的
+   `rgb(15,17,21)`（深色 `rgb(249,250,251)`）。现在两侧实测**完全相同**；
+3. 等宽字体栈：宿主是 SF Mono → JetBrains Mono → Fira Code → Consolas → Liberation Mono → …，
+   我原先写的是 ui-monospace 那一族 —— 文字填充按字体量字宽，栈不同代码排版就不是同一团字。
+   现在照抄宿主整条栈，仅在尾部补一个 generic `monospace` 兜底（具名字体命中就不影响度量）。
+
+**发现宿主深色机制**：宿主切深色靠 `body[data-ds-dark-theme]` 这个**属性**，不是
+`prefers-color-scheme`。登录页是独立页面读不到那个属性，所以仍按媒体查询分档，
+只是把两段里解析出的 rgb 值抄过来 —— 这点写进了抽取脚本注释，免得后人以为对不上。
+
+**验证升级（这次用证据代替肉眼断言）**：
+- 三方对账测试 `tests/whale-artwork.test.mjs`：快照 ↔ 宿主源码逐字（含图集 sha256 与
+  `lib/` 产物）、登录页画布外观 ↔ 宿主实测值逐字段。
+- `scripts/bundle-client.mjs` 增加登录页契约自检：**atlas 哈希必须等于快照记录**、
+  16 条短语逐条在场、关键数值逐条在场。esbuild 会改写引号与十六进制字面量，
+  所以自检按内容与值核，不按字面写法。
+- 新增对照脚本 `artifacts/compare-whale.mjs`：在**同一台实例**里先测我们的登录页画布、
+  再登录测宿主新会话画布，逐字段对比并同帧截图。结果：opacity / filter / z-index /
+  pointer-events / 两支墨色 / 字体栈 **0 项不一致**，点亮密度 0.0471 vs 0.0527（比 0.89，
+  差异来自两侧可视区宽度不同 1280 vs 1000，几何公式一致）。证据：
+  `artifacts/0.0.12/whale-parity.json`、`compare-host-home.png`、`compare-ours-login.png`。
+  （对照脚本也踩到两个坑：登录后再访问登录页会 302，所以必须先测我们这侧；
+  宿主的 onClick 挂在包住 canvas 的 `display:contents` 层上，合成点击必须打在 canvas 上才会播。）
+- 浏览器验收 `tests/live/ui-cdp-check.mjs`：把"像不像"改成可测的事实 —— 采样画布像素。
+  新增/改写 9 条：画布挂载与外观、**画面真的被画出来**（点亮比例 >0 且不是实心）、
+  走逐帧画布而非 SMIL、**同一次播放里画面逐帧变化**、第二次播放（代码文字填充）也画得出来、
+  文字墨 CSS 变量有真值、reduced-motion 下连点击都不画、两个主题各用自己的墨色、两侧均不撑出
+  横向滚动。断言总数 **47/47 全通过**（`artifacts/0.0.12/ui-check-result.json`）。
+
+**顺带修掉一个会静默吃掉半张页面的 bug**：替换 CSS 时漏了一个行尾的 ` +`，
+字符串拼接链当场断成两条语句 —— TypeScript 不报错（语法合法），但登录页 HTML 从那里被截断，
+只剩 1148 字节，表现是"功能全没了"。现在 `tests/login-page-check.mjs` 增加一条结构完整性断言
+（以 `</html>` 收尾且长度 >8000）并把这类失败命名清楚。
+
+**验收**：`tsc` 两套零错误；`npm test` **23/23**（鲸鱼单测 9 项全绿）；
+`check-manifest` 78 条断言通过；`npm pack --dry-run` 版本 0.0.12、**38 文件**
+（新增 `lib/whale-browser.js` 与快照 `lib/login-whale.js`；`vendor/` 只是构建输入，不打包）。
+一次性真实实例端到端 **31/31 PASS**（新增两条：登录页背景脚本必须匿名可取、
+约 260KB 的脚本靠内容哈希 etag 二次请求 304），浏览器 **47/47 PASS**。
+`assets/screenshot-login.png` 已换成点阵鲸正在跳水的画面。
+
+> 登录页由服务端渲染：改动需**重启面板**生效。另外登录页脚本约 259KB（含内联图集），
+> 带内容哈希 etag 可 304，只在构建变化时重新下载。
+
 ## 0.0.11 — 登录页背景移植宿主「新会话」那只跳水鲸鱼（美术与节奏原样）
 
 **移植方式**：登录页是本插件服务端渲染的自包含 HTML，用不了宿主的 React 组件与 CSS Module，

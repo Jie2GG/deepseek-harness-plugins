@@ -16,16 +16,25 @@
 
 Copy is bilingual (中文 / English) and follows the panel language immediately; the server-rendered login page follows the browser language.
 
-The whale in the login backdrop is lifted **verbatim from the host's own new-session hero art**:
-`scripts/extract-whale.mjs` copies the viewBox (23.16×17.04), the resting outline and both morph
-paths, the six `<animate>` attributes and the `hero-fish-swim` keyframes into the checked-in
-`src/login-whale.ts`, so an independent plugin build never needs the host checkout while
-`tests/whale-artwork.test.mjs` pins that snapshot with sha256 hashes. Only two things differ, both
-deliberate: the host animates **on hover**, this deployment loops **continuously** on the same 1.6s
-period, and under `prefers-reduced-motion: reduce` the `<animate>` node is removed and the sway is
-switched off (SMIL ignores CSS, so the node has to go). It stays pure decoration — `aria-hidden`,
-`pointer-events:none`, painted behind the card, with its own ink per colour scheme, and hidden
-below 640px together with the wave lines.
+The whale in the login backdrop is a **verbatim port of the host's own new-session PixelWhale** —
+not the similarly-shaped logo mark. `scripts/extract-whale.mjs` reads every fact from the host
+sources: the 137-frame atlas (192×108 cells, 12 columns), `activeOpacity 0.65`, `fontSize 7`,
+`frameRate 24`, `rippleDurationMs 5700` and the sixteen code phrases, the scene sizing formula,
+and the canvas look (`.18` opacity, `grayscale(1)`, the `label-secondary` / `label-primary` inks,
+even the monospace font stack — swap that and the lettering stops matching). Together with the
+atlas sha256 it generates the checked-in `src/login-whale.ts`, which `tests/whale-artwork.test.mjs`
+then uses for a three-way audit: snapshot ↔ host sources ↔ our build output.
+Rendering is frame-by-frame on a canvas: the atlas's red channel drives each dot radius and the
+green channel its alpha, and the whale alternates between the **dot matrix and code-text fill**,
+each burst lasting 5.7s before the canvas clears — the same semantics as the host.
+
+Two deliberate deviations only: the host plays **on a blank-space click**, and a login page has no
+blank space worth clicking, so ours plays once on load (a blank click still replays it); and the
+atlas ships as a data URL inside `/auth/whale.js`, because the login page is anonymous and cannot
+reach the host's post-login package-asset routes. Under `prefers-reduced-motion: reduce` the
+ported `moving()` check still applies — nothing paints, not even on click. It stays pure
+decoration: `aria-hidden`, `pointer-events:none`, `z-index:-1` (matching the measured host value),
+with inks copied from the same host aliases per theme (`rgb(97,102,107)` light, `rgb(207,211,214)` dark).
 
 ## First sign-in
 

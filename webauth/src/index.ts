@@ -38,10 +38,6 @@ import {
 } from './webauthn.js'
 import type { PasskeyRelyingParty, RelyingPartyIssue, StoredPasskey } from './webauthn.js'
 import { ProfileStore, isLegacyShareKey, profileKey } from './model-profiles.js'
-import {
-  WHALE_VIEWBOX, WHALE_PATH_REST, WHALE_SMIL, WHALE_KEYFRAMES_CSS, WHALE_KEYFRAMES_NAME,
-  WHALE_TRANSFORM_ORIGIN, WHALE_SWIM_DURATION,
-} from './login-whale.js'
 import { KekRegistry } from './profile-kek.js'
 import { localeFromAcceptLanguage, translateHtml, translatePhrase, type Locale } from './i18n.js'
 import { ProfileService } from './profile-service.js'
@@ -1370,18 +1366,12 @@ const COOKIE_NAME = 'webauth_' + (() => {
         ? '<div class="or"><span>或</span></div><button type="button" id="pk" class="ghost">' + ICON_KEY + '使用通行密钥登录</button>'
         : ''
       const passkeyScript = passkey.supported ? '<script src="/auth/passkey/browser.js"></script>' : ''
-      // 鲸鱼：<animate> 的属性逐字取自宿主 EmptyHero 里那段 SMIL（`scripts/extract-whale.mjs` 生成），
-      // 差别只有「常驻播放」而不是「悬停才挂」。path 数据只含数字/字母/符号，无需转义。
-      const whaleSvg = '<div class="whale-wrap" aria-hidden="true"><svg class="whale"'
-        + ' viewBox="0 0 ' + String(WHALE_VIEWBOX.width) + ' ' + String(WHALE_VIEWBOX.height) + '" width="100%" fill="none">'
-        + '<path d="' + WHALE_PATH_REST + '" fill="currentColor">'
-        + '<animate attributeName="' + WHALE_SMIL.attributeName + '"'
-        + ' values="' + WHALE_SMIL.values + '"'
-        + ' keyTimes="' + WHALE_SMIL.keyTimes + '"'
-        + ' calcMode="' + WHALE_SMIL.calcMode + '"'
-        + ' keySplines="' + WHALE_SMIL.keySplines + '"'
-        + ' dur="' + WHALE_SMIL.dur + '"'
-        + ' repeatCount="' + WHALE_SMIL.repeatCount + '"/></path></svg></div>'
+      // 背景鲸鱼：宿主 ui-brand-official 的 PixelWhale 移植版（canvas + 137 帧 sprite，
+      // 点阵与代码文字两种填充交替、每次 5.7s）。美术参数由 scripts/extract-whale.mjs
+      // 与宿主逐字对账，浏览器端实现在 src/whale-browser.ts，图集随 /auth/whale.js 匿名下发。
+      // 初始全透明：宿主就是「点空白才浮出来」，登录页另外自动播一次（见脚本里的 boot()）。
+      const whaleCanvas = '<div class="whale-layer" aria-hidden="true"><canvas class="whale"></canvas></div>'
+      const whaleScript = '<script src="/auth/whale.js"></script>'
       // 「· HTTPS」只在真的走加密通道时才写：本机面板常用 HTTP 直连，
       // 照抄设计稿无条件标 HTTPS 会变成一条不准确的安全声明。
       const footNote = '<div class="foot">' + ICON_LOCK + '访问受保护' + (secure === true ? ' · HTTPS' : '') + '</div>'
@@ -1392,7 +1382,8 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '*{box-sizing:border-box;margin:0;padding:0}' +
         // 浅色为基准（设计稿就是浅色），深色走 prefers-color-scheme 覆写，两边都留全量配色
         ':root{--bg:#f7f9fc;--card:#fff;--line:#e6e9f0;--ink:#1f2329;--ink2:#6b7386;--ink3:#9aa2b1;' +
-        '--brand:#2b6cf5;--brand-h:#1f5de0;--err:#e5484d;--field:#fff;--wave:#c9daf6;--whale:rgba(31,35,41,.09)}' +
+        '--brand:#2b6cf5;--brand-h:#1f5de0;--err:#e5484d;--field:#fff;--wave:#c9daf6;' +
+        '--whale:rgb(97,102,107);--whale-code-ink:rgb(15,17,21)}' +
         'body{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;' +
         '-webkit-font-smoothing:antialiased;min-height:100vh;color:var(--ink);' +
         'background:radial-gradient(1100px 620px at 92% -10%,rgba(43,108,245,.10) 0%,rgba(43,108,245,0) 60%),' +
@@ -1400,14 +1391,20 @@ const COOKIE_NAME = 'webauth_' + (() => {
         'display:flex;overflow-x:hidden}' +
         // 装饰波纹：整幅铺在内容层后面，不参与命中测试，小屏直接隐藏避免和卡片抢位
         '.bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;color:var(--wave)}' +
-        // 位移由外层承担，svg 自己的 transform 完全交给宿主的 keyframes（否则会互相覆盖）
-        '.whale-wrap{position:fixed;left:5vw;top:50%;transform:translateY(-50%);width:clamp(200px,24vw,360px);z-index:0;pointer-events:none;color:var(--whale)}' +
-        // overflow:visible 与 transform-origin 都是宿主为这只鲸鱼配过的：形变曲线会戳出 viewBox
-        '.whale{display:block;width:100%;height:auto;overflow:visible;transform-origin:' + WHALE_TRANSFORM_ORIGIN + 
-        ';animation:' + WHALE_KEYFRAMES_NAME + ' ' + WHALE_SWIM_DURATION + ' ease-in-out infinite}' +
-        WHALE_KEYFRAMES_CSS +
-        // 摆动之外，reduced-motion 还要把 SMIL 摘掉（CSS 管不住 <animate>，见下面内联脚本）
-        '@media (prefers-reduced-motion: reduce){.whale{animation:none}}' +
+        // 宿主 PixelWhale.module.css 的四条外观值原样搬：.18 不透明度、灰度滤镜、
+        // 点阵用次级文字色、代码文字走 --home-whale-code-ink（脚本里 getComputedStyle 会读它）。
+        // 字体必须是等宽：宿主的文字填充按 mono 量算字宽，换字体会挤成另一团。
+        '.whale-layer{position:fixed;inset:0;z-index:0;pointer-events:none}' +
+        // z-index:-1 是宿主画布的值。宿主那边靠 Conversation 根隔离层叠，我们靠 .whale-layer
+        // （position:fixed + z-index:0 自己成层叠上下文），所以 -1 只会落在承载层内部：
+        // 仍在页面底色之上、卡片（z-index:1）之下，与宿主观感一致。
+        // 字体栈必须是宿主那一串：文字填充按 mono 量算字宽，换字体代码排版就不是一条条的
+        // （宿主 base.css 的 --dsh-font-family-code-default；末尾补一个 generic 只是兜底，
+        // 任一具名字体命中就不会影响度量）。
+        '.whale{display:block;width:100%;height:100%;z-index:-1;opacity:.18;filter:grayscale(1);' +
+        'color:var(--whale);--home-whale-code-ink:var(--whale-code-ink);' +
+        // 写成一条字面量（不拆行）：拆开会让"产物里能否按原串检索到宿主字体栈"这类核对失败
+        'font-family:"SF Mono","JetBrains Mono","Fira Code",Consolas,"Liberation Mono",Menlo,Courier,"PingFang SC","Microsoft YaHei",monospace}' +
         // flex 子项默认 min-width:auto，会被 430px 的卡片顶住不收缩 —— 窄屏整页横向溢出 68px
         // （实测就是 430 + 左右内边距 28 减 390）。必须显式 min-width:0 才让卡片缩到 100%。
         '.wrap{position:relative;z-index:1;flex:1;min-width:0;display:flex;align-items:center;justify-content:center;padding:32px 20px}' +
@@ -1456,13 +1453,14 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '.foot{margin-top:22px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--ink3);' +
         'display:flex;align-items:center;justify-content:center;gap:6px;letter-spacing:.3px}' +
         '.foot svg{width:13px;height:13px;flex:none}' +
-        '@media (max-width:1000px){.whale-wrap{left:50%;top:14px;transform:translateX(-50%);width:clamp(150px,32vw,240px);opacity:.7}}' +
-        '@media (max-width:640px){.bg{display:none}.whale-wrap{display:none}.wrap{padding:20px 14px}.card{padding:26px 20px 18px;border-radius:14px}' +
+        // 窄屏不隐藏鲸鱼（宿主动画会随容器自适应），只把文字填充那档淡度降一点避免压住正文
+        '@media (max-width:640px){.bg{display:none}.whale{opacity:.12}.wrap{padding:20px 14px}.card{padding:26px 20px 18px;border-radius:14px}' +
         'h1{font-size:24px;line-height:32px}}' +
         '@media (prefers-color-scheme:dark){' +
         ':root{--bg:#0f1115;--card:#171a21;--line:#2a2f3a;--ink:#e6e6e6;--ink2:#aab2c3;--ink3:#7b8398;' +
         // 深色那档用浅蓝灰（浅色用深墨）：同一支颜色不可能两个主题都可见，实测必须分开取
-        '--brand:#4f7cff;--brand-h:#3d6bff;--err:#ff6b6b;--field:#101318;--wave:#22304d;--whale:rgba(169,196,240,.12)}' +
+                '--brand:#4f7cff;--brand-h:#3d6bff;--err:#ff6b6b;--field:#101318;--wave:#22304d;' +
+        '--whale:rgb(207,211,214);--whale-code-ink:rgb(249,250,251)}' +
         'body{background:radial-gradient(1100px 620px at 92% -10%,rgba(79,124,255,.14) 0%,rgba(79,124,255,0) 60%),var(--bg)}' +
         '.card{box-shadow:0 18px 50px rgba(0,0,0,.45)}' +
         'input:focus{box-shadow:0 0 0 3px rgba(79,124,255,.18)}' +
@@ -1476,7 +1474,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '<path d="M-40 528 C 300 452 560 566 900 470" fill="none" stroke="currentColor" stroke-opacity=".42" stroke-width="1.1"/>' +
         '<path d="M-40 590 C 250 520 620 638 980 540" fill="none" stroke="currentColor" stroke-opacity=".28" stroke-width="1.1"/>' +
         '</svg>' +
-        whaleSvg +
+        whaleCanvas +
         '<div class="wrap"><div class="card">' +
         '<div class="brand">' + ICON_MARK + '<span class="bar"></span><span class="name">DeepSeek Harness</span></div>' +
         '<h1>欢迎登录</h1>' +
@@ -1500,6 +1498,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
         footNote +
         '</div></div>' +
         passkeyScript +
+        whaleScript +
         '<script>' +
         '(function(){' +
         'var f=document.getElementById("f"),e=document.getElementById("e"),b=document.getElementById("b"),' +
@@ -1519,10 +1518,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
         'function rememberSave(){try{' +
         'if(rc.checked){localStorage.setItem(RK,u.value)}else{localStorage.removeItem(RK)}}catch(err){}}' +
         'if(rememberLoad()){p.focus()}else{u.focus()}' +
-        // 无障碍：常驻动画对前庭敏感的人是负担，宿主那套门槛在这里升级为「直接静止」——
-        // CSS 能停摆动，SMIL 只能把节点摘掉
-        'try{if(window.matchMedia&&window.matchMedia(\"(prefers-reduced-motion: reduce)\").matches){' +
-        'var wa=document.querySelector(\".whale animate\");if(wa&&wa.parentNode){wa.parentNode.removeChild(wa)}}}catch(err){}' +
+
         'function passkeyLogin(ticket,username){' +
         'if(!window.SWA||typeof window.PublicKeyCredential==="undefined"){return Promise.reject(new Error("当前浏览器不支持通行密钥"))}' +
         'return post("/auth/passkey/login/options",username?{username:username}:{}).then(function(r){' +
@@ -1733,6 +1729,9 @@ const COOKIE_NAME = 'webauth_' + (() => {
 
     let passkeyBrowserScript: string | null = null
     let passkeyBrowserEtag = ''
+    // 登录页背景鲸鱼脚本的同一套缓存（内容哈希 etag + 304）
+    let whaleBrowserScript: string | null = null
+    let whaleBrowserEtag = ''
 
     /**
      * 提供登录页使用的 WebAuthn 浏览器端脚本（lib/passkey-browser.js，由 scripts/bundle-client.mjs 产出）。
@@ -1762,6 +1761,38 @@ const COOKIE_NAME = 'webauth_' + (() => {
         'content-length': bytes.length,
         'cache-control': 'no-cache',
         etag: passkeyBrowserEtag,
+        'x-content-type-options': 'nosniff',
+      })
+      if (req.method === 'HEAD') { res.end(); return }
+      res.end(bytes)
+    }
+
+    /** 登录页背景鲸鱼的浏览器端 bundle（匿名、GET/HEAD、内容哈希 etag）。 */
+    async function handleWhaleBrowserScript(req: IncomingMessage, res: ServerResponse): Promise<void> {
+      if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(res, 405, { error: 'method not allowed' }); return }
+      if (whaleBrowserScript === null) {
+        try {
+          const { readFile } = await import('node:fs/promises')
+          const source = await readFile(new URL('./whale-browser.js', import.meta.url), 'utf8')
+          whaleBrowserScript = source
+          whaleBrowserEtag = '"' + toHex(sha256(new TextEncoder().encode(source))).slice(0, 32) + '"'
+        } catch (err) {
+          console.error('[webauth] 读取登录页鲸鱼脚本失败: ' + String(err))
+        }
+      }
+      if (whaleBrowserScript === null) { sendJson(res, 500, { error: '鲸鱼动画脚本不可用' }); return }
+      if (req.headers['if-none-match'] === whaleBrowserEtag) {
+        res.writeHead(304, { etag: whaleBrowserEtag, 'cache-control': 'no-cache' })
+        res.end()
+        return
+      }
+      const bytes = Buffer.from(whaleBrowserScript, 'utf8')
+      res.writeHead(200, {
+        'content-type': 'application/javascript; charset=utf-8',
+        'content-length': bytes.length,
+        // 内容哈希进 etag，脚本只在构建变化时重新下载；登录页本身仍是 no-store
+        'cache-control': 'no-cache',
+        etag: whaleBrowserEtag,
         'x-content-type-options': 'nosniff',
       })
       if (req.method === 'HEAD') { res.end(); return }
@@ -2161,6 +2192,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
         return
       }
       if (pathname === '/auth/passkey/browser.js') { await handlePasskeyBrowserScript(req, res); return }
+      if (pathname === '/auth/whale.js') { await handleWhaleBrowserScript(req, res); return }
       if (pathname === '/auth/passkey/login/options') { await handlePasskeyLoginOptions(req, res); return }
       if (pathname === '/auth/passkey/login') { await handlePasskeyLogin(req, res); return }
       if (pathname.startsWith('/auth/rpc/')) {

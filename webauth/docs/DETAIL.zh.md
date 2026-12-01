@@ -16,13 +16,21 @@
 
 界面文案中 / English 双语，跟随面板语言即时切换（服务端渲染的登录页按浏览器语言）。
 
-登录页背景那只**跳水鲸鱼原样取自宿主「新会话」的 hero 图形**：`scripts/extract-whale.mjs` 从宿主源码
-逐字抽出 viewBox（23.16×17.04）、静止轮廓与两条形变 path、`<animate>` 的六个属性与 `hero-fish-swim`
-摆动关键帧，生成 `src/login-whale.ts` 入库（因此插件独立构建不依赖宿主源码，测试再用 sha256 钉住这份快照）。
-差别只有两处，都是明确的取舍：宿主是**悬停才游**，这里按部署方要求**常驻 1.6s 循环**；
-`prefers-reduced-motion: reduce` 时摘掉 `<animate>` 并关掉摆动（SMIL 不受 CSS 控制，只能摘节点）。
-它是纯装饰：`aria-hidden`、`pointer-events:none`、位于卡片之下，深浅两套主题各用自己的墨色，
-窄屏时先缩小、≤640px 与波纹一起隐藏。
+登录页背景那只**跳水鲸鱼是宿主「新会话」背景那只 PixelWhale 的逐字移植**，不是形状相近的 logo：
+`scripts/extract-whale.mjs` 从宿主源码读出全部事实（137 帧、192×108、12 列的图集几何，
+`activeOpacity 0.65` / `fontSize 7` / `frameRate 24` / `rippleDurationMs 5700` 与 16 条代码短语，
+场景尺寸公式，画布的 `.18` 淡度 + 灰度滤镜 + `label-secondary` / `label-primary` 两支墨色，
+连等宽字体栈都照抄 —— 换字体文字填充就不是同一团字），连同图集的 sha256 一起生成
+`src/login-whale.ts` 入库；`tests/whale-artwork.test.mjs` 再用它三方对账：快照 ↔ 宿主源码 ↔ 我们的产物。
+实现是逐帧画布：读图集 R 通道当点半径、G 通道当不透明度，**点阵与代码文字两种填充交替出现**，
+一次 5.7s 播完就回到全透明 —— 与宿主同一套语义。
+
+与宿主只有两处不同，都是明确的取舍：宿主必须**点空白处**才播，登录页没有"空白"可点，
+所以加载后**自动播一次**（点空白仍可重播）；图集随 `/auth/whale.js` 以 data URL 下发，
+因为登录页是匿名页面，取不到登录后的宿主 package assets 路由。
+`prefers-reduced-motion: reduce` 下沿用宿主的 `moving()` 判定：连点击都不画，画面保持透明。
+它仍是纯装饰：`aria-hidden`、`pointer-events:none`、`z-index:-1`（与宿主实测值一致），
+墨色按主题取宿主 alias 解析出的同一组 rgb（浅色 `rgb(97,102,107)`、深色 `rgb(207,211,214)`）。
 
 ## 首次登录
 
