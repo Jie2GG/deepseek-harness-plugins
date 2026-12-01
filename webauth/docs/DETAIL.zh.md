@@ -144,4 +144,5 @@ dsh plugin --profile web remove @jie2gg/dsh-plugin-webauth
 ## 移植来源
 
 本插件是 [`dsh-ui-auth`](https://github.com/0QwQ0/dsh-ui-auth) v0.7.2 的功能移植：全部用户体系、TOTP、通行密钥、按用户模型加密存储、策略与审计逻辑都随之迁入；
-其中「管理员把模型分享给指定用户」的能力已按本仓需求在 0.0.4 整体下线（见 CHANGELOG），并按 DSH 0.2.2-rc.2 起的宿主接缝重写了传输层（不再包装 `node:http` 监听器，改用 `webServer` 路由表 + `webserver/request` / `webserver/upgrade` waterfall + `connection.authentication` 凭据校验器 + 进程内 Peer 派发）。上游版本历史见 `docs/UPSTREAM-CHANGELOG.md`。
+其中「管理员把模型分享给指定用户」的能力已按本仓需求在 0.0.4 整体下线（见 CHANGELOG），并按 DSH 0.2.3 的宿主接缝重写了传输层（上游依赖的接缝已在 0.2.2-rc.2 被移除；不再包装 `node:http`
+  监听器，改用 `webServer` 路由表 + `webserver/request` / `webserver/upgrade` waterfall + `connection.authentication` 凭据校验器 + 进程内 Peer 派发）。上游版本历史见 `docs/UPSTREAM-CHANGELOG.md`。
