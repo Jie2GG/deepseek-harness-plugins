@@ -33,6 +33,7 @@ const STEPS = [
   { name: 'syntax: lib/modern-policy.js', argv: ['--check', 'lib/modern-policy.js'] },
   { name: 'crypto vectors (PBKDF2 / AES-GCM /信封)', argv: ['tests/crypto-vectors.cjs'] },
   { name: 'TOTP RFC 6238 向量', argv: ['tests/totp-vectors.mjs'] },
+  { name: '登录页鲸鱼美术与节奏', argv: ['node', '--test', 'tests/whale-artwork.test.mjs'] },
   { name: 'client bundle smoke', argv: ['tests/client-smoke.cjs'] },
   { name: 'host plugin smoke', argv: ['tests/host-smoke.mjs'] },
   { name: '登录页 / 注册页渲染', argv: ['tests/login-page-check.mjs'] },

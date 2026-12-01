@@ -3,6 +3,63 @@
 本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
 [CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
 
+## 0.0.11 — 登录页背景移植宿主「新会话」那只跳水鲸鱼（美术与节奏原样）
+
+**移植方式**：登录页是本插件服务端渲染的自包含 HTML，用不了宿主的 React 组件与 CSS Module，
+所以「原样移植」落实为**逐字复制美术与参数**，而不是重画或另写一套动画。
+
+- 新增 `scripts/extract-whale.mjs`，从三处事实来源抽取：
+  `ui-primitives/src/client/FishLogo.tsx`（`FISH_LOGO_VIEWBOX` = 23.16×17.04 与静止轮廓 path）、
+  `ui-conversation/src/client/skeleton/EmptyHero.tsx`（`HERO_SWIM_UP_PATH` / `HERO_SWIM_DOWN_PATH`，
+  以及 `<animate>` 的 `attributeName` / `values` / `keyTimes` / `calcMode` / `keySplines` / `dur` /
+  `repeatCount`）、`skeleton/HeroShell.module.css`（`@keyframes hero-fish-swim` 与 `.fish` 的
+  `transform-origin`）。`values` 里的模板字符串引用会展开成真实 path。生成 `src/login-whale.ts`
+  （带来源路径与 sha256 注释）入库，**插件独立构建时不需要宿主源码**；要升级鲸鱼就重跑脚本再同步哈希。
+  抽取全部走脚本：一条 path 有 3.4KB，手抄必错、而且错了要跑到浏览器里才看得出来。
+- 渲染：卡片外左侧一只 `clamp(200px, 24vw, 360px)` 的淡色鲸鱼（`position:fixed`、`pointer-events:none`、
+  在卡片之后），`fill="currentColor"`，墨色按主题分档（浅色 `rgba(31,35,41,.09)`、深色
+  `rgba(169,196,240,.12)`：同一支墨不可能两个主题都看得见）。宿主为这只鲸鱼配过的两条细节一起搬：
+  `transform-origin:50% 60%`（绕身体中心摆）与 `overflow:visible`（形变曲线会戳出 viewBox，不写就被裁角）。
+  卡片本身与品牌行那颗盾形 mark 一字未动。
+
+**与宿主不同的三处（都已确认取舍，其余参数一字未改）**：
+1. 宿主是 hover 才播（要求 pointerType 不是 touch，且 matchMedia 同时满足 hover:hover 与
+   prefers-reduced-motion: no-preference），本轮按你的选择改成**常驻循环**：`<animate>` 直接挂在
+   DOM 上，摆动常驻，周期仍 1.6s；
+2. **只加背景大鲸鱼**，不动卡片内 mark（原方案的第二个选项被否）；
+3. **保留**登录页原有的三条细波纹，鲸鱼浮在波纹之上（不做「尾流」那种联动）。
+
+**无障碍（改成常驻动画就必须补的一步）**：内联脚本里加了降级 ——
+matchMedia 查询 prefers-reduced-motion: reduce 命中时把 `.whale animate` 节点**摘掉**
+（SMIL 不受 CSS 控制，只能这么停），CSS 侧同时 `.whale{animation:none}` 关掉摆动。
+整只鲸鱼 `aria-hidden="true"`；不支持 SMIL 的浏览器自然退回静止实心轮廓。
+窄屏降级：≤1000px 移到顶部居中、缩到 150~240px 并降到 70% 不透明（避免压住标题），
+≤640px 与波纹一起隐藏。
+
+**测试**：新增 `tests/whale-artwork.test.mjs`（离线第 23 步）—— 四条 path 的 sha256 与内容自洽；
+viewBox 与轮廓起点；SMIL 六个属性逐字；`values` 必须是「静止;上扬;静止;下压;静止」五段；
+三条 path 的**命令字母序列完全相同**（宿主注释说明这是 SMIL 能插值 `d` 的前提，结构一变就退化成跳变）；
+keyframes 三个 transform 值与 35%/70% 节点；两处 1.6s 必须同步。开发机上若能读到宿主 checkout，
+再**直接与源头逐字比对**一次。`tests/login-page-check.mjs` 加 2 条（背景鲸鱼 + 常驻 SMIL；
+`hero-fish-swim` 与 reduced-motion 降级在场）；`tests/live/ui-cdp-check.mjs` 加 7 条真实浏览器断言
+（path 与 viewBox、SMIL 三属性、常驻摆动的 name/duration、声明里的 `transform-origin:50% 60%` 与
+`overflow:visible`、`pointer-events:none` + 位于卡片之后 + 不撑出横向滚动、
+用 `Emulation.setEmulatedMedia` 实测 reduced-motion 彻底静止与深浅双主题各用自己的墨色）。
+
+**过程中修掉三处自伤**（都写进注释防复发）：
+① 断言脚本里的正则字面量会被外层模板字符串吃掉反斜杠（`s`→`s`、`d`→`d`），改成 `indexOf` / `split` 写法；
+② `transform-origin` 的 computed 值会被浏览器折成实际像素，且 SMIL 形变时 svg 的边框盒还在长，
+换算回百分比会漂到 57%，因此断言查**声明值**而不是 used value；
+③ 登录页由服务端渲染，改完 CSS **必须重启实例**才会生效 —— 之前一次重跑拿的还是旧构建，
+把「改了没生效」误判成断言写错。
+
+**验收**：`tsc` 两套零错误；`npm test` **23/23**（新增一步）；`check-manifest` 78 条断言通过；
+`npm pack --dry-run` 版本 0.0.11、**37 文件**（新增 `lib/login-whale.js`；截图仍是 4 张，
+登录页那张改按 1x 拍，避免包体被 2x 满幅 PNG 撑大）；一次性真实 DSH 实例端到端 **29/29 PASS**；
+浏览器 **45/45 PASS**（`artifacts/0.0.11/`：浅色 / 深色 / reduced-motion / 手机四张证据图 + JSON）。
+
+> 登录页由服务端渲染：本轮改动**必须重启面板**才会生效（只刷新页面不够）。
+
 ## 0.0.10 — 登录页按设计稿重做（靠右卡片 + 图标内嵌输入框 + 整宽主按钮 + 波纹装饰）
 
 登录页是本插件服务端渲染的自包含 HTML（不走宿主 shell），这次整页换了版式：

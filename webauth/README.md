@@ -103,7 +103,13 @@ i18n 词典完整性、独立状态目录。
 版本号三段语义见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md)：`0.0.x` 由 agent 自增，
 第二段须用户认可才动。每轮的验收证据记在 [CHANGELOG.md](CHANGELOG.md) 对应条目。
 
-- 0.0.10：登录页按用户给的设计稿重做（服务端渲染的那张自包含页面）：浅底 + 靠右的白色卡片、
+- 0.0.11：登录页背景加上 DSH「新会话」那只跳水鲸鱼，**美术与动画参数原样移植**：
+  `scripts/extract-whale.mjs` 从宿主源码逐字抽出 viewBox（23.16×17.04）、静止轮廓与两条形变 path、
+  `<animate>` 的六个属性与 `hero-fish-swim` 关键帧，生成 `src/login-whale.ts` 入库（插件独立构建
+  因此不依赖宿主源码）。按部署方要求把宿主的「悬停才游」改成常驻 1.6s 循环，并在
+  `prefers-reduced-motion: reduce` 下摘掉 `<animate>` + 关掉摆动。新增 `tests/whale-artwork.test.mjs`
+  用 sha256、SMIL 逐属性、path 命令序列一致性与 keyframes 钉住这份快照（开发机上还直接跟宿主源码比），
+  离线门禁 22 → 23 步；浏览器断言 38 → 45 项（含 reduced-motion 与深浅双主题的实测）。（服务端渲染的那张自包含页面）：浅底 + 靠右的白色卡片、
   「mark | DeepSeek Harness」品牌行、欢迎登录 + 副标题、三个图标内嵌的输入框（用户名 / 密码 +
   SVG 眼睛切换显隐 / 6 位动态码可选）、记住账号、整宽主按钮、「或 / 使用通行密钥登录」次级按钮、
   底部分隔线 + 锁形图标的「访问受保护」一行；左侧三条细波纹是内联 SVG 装饰（不往包里加位图）。

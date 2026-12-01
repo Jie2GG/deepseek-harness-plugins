@@ -16,6 +16,17 @@
 
 Copy is bilingual (中文 / English) and follows the panel language immediately; the server-rendered login page follows the browser language.
 
+The whale in the login backdrop is lifted **verbatim from the host's own new-session hero art**:
+`scripts/extract-whale.mjs` copies the viewBox (23.16×17.04), the resting outline and both morph
+paths, the six `<animate>` attributes and the `hero-fish-swim` keyframes into the checked-in
+`src/login-whale.ts`, so an independent plugin build never needs the host checkout while
+`tests/whale-artwork.test.mjs` pins that snapshot with sha256 hashes. Only two things differ, both
+deliberate: the host animates **on hover**, this deployment loops **continuously** on the same 1.6s
+period, and under `prefers-reduced-motion: reduce` the `<animate>` node is removed and the sway is
+switched off (SMIL ignores CSS, so the node has to go). It stays pure decoration — `aria-hidden`,
+`pointer-events:none`, painted behind the card, with its own ink per colour scheme, and hidden
+below 640px together with the wave lines.
+
 ## First sign-in
 
 When the user table is empty the plugin creates the administrator account **`root` (role `admin`)** and writes its random password to two places:
@@ -99,7 +110,7 @@ Session tokens are stored only as SHA-256 hashes, and unexpired sessions survive
 
 ## Interface preview
 
-| Login page with the passkey entry | System administration · Users tab (add user + user list) |
+| Login page with the passkey entry and the official whale backdrop | System administration · Users tab (add user + user list) |
 |---|---|
 | ![Login](../assets/screenshot-login.png) | ![Users](../assets/screenshot-users.png) |
 

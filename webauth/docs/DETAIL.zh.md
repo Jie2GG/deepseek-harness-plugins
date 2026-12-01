@@ -16,6 +16,14 @@
 
 界面文案中 / English 双语，跟随面板语言即时切换（服务端渲染的登录页按浏览器语言）。
 
+登录页背景那只**跳水鲸鱼原样取自宿主「新会话」的 hero 图形**：`scripts/extract-whale.mjs` 从宿主源码
+逐字抽出 viewBox（23.16×17.04）、静止轮廓与两条形变 path、`<animate>` 的六个属性与 `hero-fish-swim`
+摆动关键帧，生成 `src/login-whale.ts` 入库（因此插件独立构建不依赖宿主源码，测试再用 sha256 钉住这份快照）。
+差别只有两处，都是明确的取舍：宿主是**悬停才游**，这里按部署方要求**常驻 1.6s 循环**；
+`prefers-reduced-motion: reduce` 时摘掉 `<animate>` 并关掉摆动（SMIL 不受 CSS 控制，只能摘节点）。
+它是纯装饰：`aria-hidden`、`pointer-events:none`、位于卡片之下，深浅两套主题各用自己的墨色，
+窄屏时先缩小、≤640px 与波纹一起隐藏。
+
 ## 首次登录
 
 用户表为空时插件会自动创建管理员账号 **`root`（角色 `admin`）**，随机密码同时写到：
@@ -97,7 +105,7 @@ dsh plugin --profile web remove @jie2gg/dsh-plugin-webauth
 
 ## 界面预览
 
-| 登录页（含通行密钥入口） | 系统管理 · 用户管理 Tab（新增用户 + 用户列表） |
+| 登录页（含通行密钥入口与官方鲸鱼背景） | 系统管理 · 用户管理 Tab（新增用户 + 用户列表） |
 |---|---|
 | ![登录页](../assets/screenshot-login.png) | ![用户管理](../assets/screenshot-users.png) |
 

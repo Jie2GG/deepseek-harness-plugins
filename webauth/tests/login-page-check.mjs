@@ -131,6 +131,14 @@ check('登录页不再宣传免密 TOTP 登录', !page.body.includes('免密') &
 
 const inline = /<script>([\s\S]*?)<\/script><\/body>/.exec(page.body)
 check('登录页存在内联脚本', inline !== null)
+// 0.0.11：登录页背景是官方「新会话」那只鲸鱼，美术与动画参数必须原样在场
+check('登录页有背景鲸鱼（内联 SVG + 常驻 SMIL 形变）',
+  page.body.includes('class="whale-wrap"') && page.body.includes('<animate attributeName="d"')
+  && page.body.includes('repeatCount="indefinite"') && page.body.includes('M22.9168 1.43018C'))
+check('登录页带宿主原样的 hero-fish-swim 摆动',
+  page.body.includes('@keyframes hero-fish-swim')
+  && page.body.includes('rotate(-4deg) translate(-0.4px, -0.9px)')
+  && page.body.includes('prefers-reduced-motion: reduce'))
 if (inline !== null) {
   let parsed = true
   let detail = ''

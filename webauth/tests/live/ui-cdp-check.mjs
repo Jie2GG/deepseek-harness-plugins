@@ -189,6 +189,108 @@ check('登录页 · 桌面：记住账号勾选框在、主按钮整宽、页面
   loginDesktop.remember === true && loginDesktop.buttonFullWidth === true && (loginDesktop.overflow ?? 99) <= 1,
   JSON.stringify({ remember: loginDesktop.remember, buttonFullWidth: loginDesktop.buttonFullWidth, overflow: loginDesktop.overflow }))
 await desktop.shot('ui-desktop-login.png')
+
+// ---------- 登录页 · 官方鲸鱼（0.0.11）：常驻循环、原样节奏、降级与主题 ----------
+const whaleState = await desktop.evaluate(`(() => {
+  const wrap = document.querySelector('.whale-wrap')
+  const svg = document.querySelector('.whale')
+  const path = document.querySelector('.whale path')
+  const animate = document.querySelector('.whale animate')
+  if (!wrap || !svg || !path) return { missing: true }
+  const style = getComputedStyle(svg)
+  const rect = wrap.getBoundingClientRect()
+  const rect2 = svg.getBoundingClientRect()
+  const card = document.querySelector('.card').getBoundingClientRect()
+  return {
+    hasPath: (path.getAttribute('d') || '').startsWith('M22.9168 1.43018C'),
+    viewBox: svg.getAttribute('viewBox'),
+    animate: !!animate,
+    animateDur: animate ? animate.getAttribute('dur') : '',
+    animateKeyTimes: animate ? animate.getAttribute('keyTimes') : '',
+    animateRepeat: animate ? animate.getAttribute('repeatCount') : '',
+    animationName: style.animationName,
+    animationDuration: style.animationDuration,
+    transformOrigin: style.transformOrigin,
+    // computed 的 transform-origin 会被折成实际像素，而 SMIL 形变时 svg 的边框盒还在长
+    // （overflow:visible 是故意的），换算回比例会抖到 57%。所以直接查**声明值**：
+    // 断言的是"宿主那两条细节没被漏掉"，不是浏览器算完的 used value。
+    // 这里刻意不用正则：这段代码要过一层模板字符串，反斜号 s 会被先吃成普通 s（实测踩过）。
+    ...(() => {
+      const styleText = [...document.querySelectorAll('style')].map(s => s.textContent || '').join(' ')
+      const at = styleText.indexOf('.whale{')
+      const rule = at < 0 ? '' : styleText.slice(at, styleText.indexOf('}', at) + 1)
+      return {
+        declaredOrigin: rule.includes('transform-origin:50% 60%'),
+        declaredOverflow: rule.includes('overflow:visible'),
+        rule: rule.slice(0, 160),
+      }
+    })(),
+    overflow: style.overflow,
+    pointerEvents: getComputedStyle(wrap).pointerEvents,
+    whaleWidth: Math.round(rect.width),
+    // 鲸鱼必须在卡片之后（不能盖住表单），且不能把页面撑出横向滚动
+    behindCard: Number(getComputedStyle(wrap).zIndex) < Number(getComputedStyle(document.querySelector('.wrap')).zIndex),
+    pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`)
+check('鲸鱼 · 美术原样：viewBox 23.16×17.04 且静止轮廓是宿主那条 path',
+  whaleState.hasPath === true && whaleState.viewBox === '0 0 23.16 17.04',
+  JSON.stringify({ hasPath: whaleState.hasPath, viewBox: whaleState.viewBox }))
+check('鲸鱼 · 节奏原样：SMIL 1.6s indefinite + keyTimes 0;0.35;0.55;0.75;1',
+  whaleState.animate === true && whaleState.animateDur === '1.6s' && whaleState.animateRepeat === 'indefinite'
+  && whaleState.animateKeyTimes === '0;0.35;0.55;0.75;1',
+  JSON.stringify({ dur: whaleState.animateDur, keyTimes: whaleState.animateKeyTimes, repeat: whaleState.animateRepeat }))
+check('鲸鱼 · 按你的选择常驻循环（不等悬停），摆动 keyframes 与宿主同名同时长',
+  whaleState.animationName === 'hero-fish-swim' && whaleState.animationDuration === '1.6s',
+  JSON.stringify({ animationName: whaleState.animationName, animationDuration: whaleState.animationDuration }))
+check('鲸鱼 · 摆动的两个必需细节没丢：绕身体中心 50% 60% 转、形变不被 viewBox 裁掉',
+  whaleState.declaredOrigin === true && whaleState.declaredOverflow === true && whaleState.overflow === 'visible',
+  JSON.stringify({ declaredOrigin: whaleState.declaredOrigin, declaredOverflow: whaleState.declaredOverflow, rule: whaleState.rule }))
+check('鲸鱼 · 只做背景：不接鼠标、在卡片之下、不撑出横向滚动',
+  whaleState.pointerEvents === 'none' && whaleState.behindCard === true && (whaleState.pageOverflow ?? 99) <= 1
+  && whaleState.whaleWidth >= 200,
+  JSON.stringify({ pointerEvents: whaleState.pointerEvents, behindCard: whaleState.behindCard, pageOverflow: whaleState.pageOverflow, whaleWidth: whaleState.whaleWidth }))
+
+/** 用 CDP 的模拟媒体特性重开一张页面，验证降级与深色主题（都是常驻动画必须兼顾的点）。 */
+async function probeEmulatedMedia(features, label) {
+  const page = await openTarget(BASE + '/auth/login')
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false })
+  await page.send('Emulation.setEmulatedMedia', { features })
+  await navigate(page, BASE + '/auth/login', 1200)
+  const result = await page.evaluate(`(() => {
+    const svg = document.querySelector('.whale')
+    if (!svg) return { missing: true }
+    return {
+      animate: !!document.querySelector('.whale animate'),
+      animationName: getComputedStyle(svg).animationName,
+      // 直接解析 rgb 通道：断言「深色用浅色墨、浅色用深色墨」，比硬记某个 rgba 字面串稳。
+      // 这里不能用正则字面量：本文件的内容会被插进一段模板字符串，\d 会先被吃成 d（实测踩过）
+      channels: (() => {
+        const raw = getComputedStyle(document.querySelector('.whale-wrap')).color
+        const inner = raw.indexOf('(') < 0 ? raw : raw.slice(raw.indexOf('(') + 1).replace(')', '')
+        const nums = inner.split(',').map(function (part) { return parseFloat(part) }).filter(function (n) { return !Number.isNaN(n) })
+        return nums.length >= 3 ? nums.slice(0, 3).join(',') : raw
+      })(),
+      pageBackground: getComputedStyle(document.body).backgroundColor,
+    }
+  })()`)
+  await page.shot('ui-login-' + label + '.png')
+  await page.close()
+  return result
+}
+
+const reduced = await probeEmulatedMedia([{ name: 'prefers-reduced-motion', value: 'reduce' }], 'reduced-motion')
+check('鲸鱼 · prefers-reduced-motion: reduce 时彻底静止（摘掉 <animate> 且 animation:none）',
+  reduced.missing !== true && reduced.animate === false && reduced.animationName === 'none',
+  JSON.stringify(reduced))
+const light = await probeEmulatedMedia([{ name: 'prefers-color-scheme', value: 'light' }], 'light')
+const dark = await probeEmulatedMedia([{ name: 'prefers-color-scheme', value: 'dark' }], 'dark')
+const firstChannel = value => Number(String(value ?? '').split(',')[0])
+check('鲸鱼 · 两个主题各用自己的墨色（深色用浅蓝灰、浅色用深墨，否则总有一边看不见）',
+  dark.missing !== true && light.missing !== true
+  && firstChannel(dark.channels) > 120 && firstChannel(light.channels) < 80,
+  JSON.stringify({ light: light.channels, dark: dark.channels }))
+
 // 「记住账号」是用户主动勾选才有副作用：先勾上，提交后才断言 localStorage 落了用户名
 await desktop.evaluate('(() => { const rc = document.getElementById("rc"); if (rc && !rc.checked) rc.click(); return !!rc })()')
 
