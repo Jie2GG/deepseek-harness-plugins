@@ -37,6 +37,30 @@ function root() {
 const BASE = `http://127.0.0.1:${String(PORT)}`
 const HOME = path.join(root(), 'home')
 const WORK = path.join(root(), 'work')
+
+/**
+ * 删掉上轮实例的 profile / 工作目录。
+ * 上一台 `--keep` 实例还活着时，Windows 会把它的当前目录锁住（rmSync 直接 EPERM），
+ * 报错看起来像脚本坏了 —— 这里有界重试，再把真凶和处置办法点名说清楚。
+ */
+function wipe(dir) {
+  const idle = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500)
+  let lastError
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+      return
+    } catch (error) {
+      if (error?.code !== 'EPERM' && error?.code !== 'EBUSY') throw error
+      lastError = error
+      idle()
+    }
+  }
+  throw new Error(
+    `清不掉一次性实例目录 ${dir}：它还被上一台服务器占着（${String(lastError?.code ?? 'EPERM')}）。`
+    + '请先停掉上一轮 --keep 留下的进程（例如 Get-NetTCPConnection -LocalPort <旧端口> 找到 PID 后 Stop-Process），'
+    + '或换一个 --port 再跑。')
+}
 const LOG = path.join(root(), 'server.log')
 
 let pass = 0
@@ -99,12 +123,10 @@ async function main() {
   // 一次性 CLI 可以复用（装一次要几分钟），但 **profile 与工作目录每轮都重开**：
   // 上一次 `dsh plugin add` 会以 pnpm link 的形式登记来源，换个来源再 add 会撞
   // ERR_PNPM_UNEXPECTED_VIRTUAL，而且插件的账号状态也会串场景。
-// 实例状态**总是**清掉重建：`--keep` 的含义是"跑完把服务器留着方便浏览器验收"，
-// 不是"保留上次的用户表"。否则第二次 --keep 会因为 e2e 用户已存在而假报 409。
-{
-  fs.rmSync(HOME, { recursive: true, force: true })
-  fs.rmSync(WORK, { recursive: true, force: true })
-}
+  // 实例状态**总是**清掉重建：`--keep` 的含义是"跑完把服务器留着方便浏览器验收"，
+  // 不是"保留上次的用户表"。否则第二次 --keep 会因为 e2e 用户已存在而假报 409。
+  wipe(HOME)
+  wipe(WORK)
   fs.mkdirSync(HOME, { recursive: true })
   fs.mkdirSync(WORK, { recursive: true })
   const cliBin = path.join(root(), 'cli', process.platform === 'win32' ? 'node_modules' : 'node_modules', '.bin', process.platform === 'win32' ? 'dsh.cmd' : 'dsh')

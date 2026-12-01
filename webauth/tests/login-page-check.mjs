@@ -137,9 +137,17 @@ check('登录页 HTML 结构完整（以 </html> 收尾且长度合理）',
   page.body.trimEnd().endsWith('</html>') && page.body.length > 8000,
   `len=${page.body.length} tail=${String(JSON.stringify(page.body.slice(-40)))}`)
 // 0.0.12：登录页背景是宿主「新会话」那只 PixelWhale（画布 + 图集帧动画），不是标题旁的小 logo
+// 0.0.13：三条装饰波纹按用户要求撤掉，只留逐帧画布鲸鱼（顺带清掉只有它在用的 --wave token）
+check('登录页不再有装饰波纹与只为它存在的 --wave token',
+  !page.body.includes('class="bg"') && !page.body.includes('--wave')
+  && !page.body.includes('preserveAspectRatio'))
 check('登录页有背景鲸图画布与匿名脚本',
-  page.body.includes('class="whale-layer"') && page.body.includes('<canvas class="whale">')
+  page.body.includes('class="whale-layer"') && page.body.includes('<canvas class="whale"')
   && page.body.includes('src="/auth/whale.js"'))
+// 触发开关写在 HTML 属性上：自动播（登录页没有可点的空白）+ 循环（部署方要求一直游），
+// 且验收脚本能把它们关掉，进而在同一页上量宿主的单次语义。
+check('登录页把播放触发开关写在画布属性上',
+  page.body.includes('data-whale-autoplay="1"') && page.body.includes('data-whale-loop="1"'))
 check('鲸图画布沿用宿主外观（.18 淡度 + 灰度 + 文字墨变量），且不再残留误移植的 SVG 那套',
   page.body.includes('opacity:.18') && page.body.includes('filter:grayscale(1)')
   && page.body.includes('--home-whale-code-ink')

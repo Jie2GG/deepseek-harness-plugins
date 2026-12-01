@@ -28,13 +28,28 @@ Rendering is frame-by-frame on a canvas: the atlas's red channel drives each dot
 green channel its alpha, and the whale alternates between the **dot matrix and code-text fill**,
 each burst lasting 5.7s before the canvas clears — the same semantics as the host.
 
-Two deliberate deviations only: the host plays **on a blank-space click**, and a login page has no
-blank space worth clicking, so ours plays once on load (a blank click still replays it); and the
-atlas ships as a data URL inside `/auth/whale.js`, because the login page is anonymous and cannot
-reach the host's post-login package-asset routes. Under `prefers-reduced-motion: reduce` the
-ported `moving()` check still applies — nothing paints, not even on click. It stays pure
-decoration: `aria-hidden`, `pointer-events:none`, `z-index:-1` (matching the measured host value),
-with inks copied from the same host aliases per theme (`rgb(97,102,107)` light, `rgb(207,211,214)` dark).
+Three deliberate deviations, all written down, and none of them touches the playback mechanics:
+
+1. The host plays **on a blank-space click**; a login page has no blank space worth clicking, so
+   ours plays once on load.
+2. The deployment asked for continuous swimming, so after each burst we wait a 1.4s breather and
+   simply call the host's own `play()` again — the 5.7s burst length, the dot-matrix ↔ code-text
+   alternation, the auto-clear and the reduced-motion refusal stay exactly as ported, with no second
+   animation invented. Both switches live on the canvas as `data-whale-autoplay` / `data-whale-loop`,
+   and the port re-reads them on every schedule tick: the acceptance script just drops the attribute,
+   the loop stops mid-page, and the host's one-shot semantics get measured on the same page — no
+   second build needed for tests.
+3. The atlas ships as a data URL inside `/auth/whale.js`, because the login page is anonymous and
+   cannot reach the host's post-login package-asset routes.
+
+Under `prefers-reduced-motion: reduce` the ported `moving()` check still applies — nothing paints,
+not even on click. The canvas is pure decoration: `aria-hidden`, `pointer-events:none`,
+`z-index:-1` (matching the measured host value), with inks copied from the same host aliases per
+theme (`rgb(97,102,107)` light, `rgb(207,211,214)` dark).
+
+The three decorative wave lines that used to sit behind the card are gone: the whale alone carries
+the backdrop now, and two overlapping faint textures (a dot matrix plus hairlines) only made the
+page read dirty. The `--wave` token that nothing else used went with them.
 
 ## First sign-in
 

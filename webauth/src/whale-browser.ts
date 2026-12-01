@@ -7,11 +7,16 @@
  * · …/home-whale/artwork.ts                                            → WHALE_ARTWORK（16 条短语、7px、24fps、5700ms）
  * · …/home-whale/PixelWhale.tsx + PixelWhale.module.css                → 空白点击判定与 .18 灰度墨色（在登录页 CSS 里）
  *
- * 与宿主的差别只有两处：
+ * 与宿主的差别只有三处，而且都不改播放机制本身：
  * 1) atlas 由构建脚本注入成 data URL（`__WHALE_ATLAS_URL__`），因为登录页是匿名页，
  *    不能依赖登录后的宿主 package assets 路由；
- * 2) 宿主要点空白处才播，登录页在加载后**自动播一次**（否则装饰永远看不见），点击空白仍可再播。
- * 播放、交替填充、淡入淡出、帧率上限、reduced-motion、可见性与尺寸联动等语义全部保持原样。
+ * 2) 宿主要点空白处才播；登录页没有可点的"空白"，所以加载后自动播一次（`data-whale-autoplay="1"`）；
+ * 3) 部署方要求"一直循环游动"，于是每次播放结束后隔一小段再播一次（`data-whale-loop="1"`）。
+ *    循环只是**再调用一次宿主的 play()**：单次时长、点阵↔代码文字交替、淡入淡出、started 守卫、
+ *    reduced-motion 拒绝这些机制全都还是宿主那套，没有自造第二种动画。
+ *    两个开关都在 canvas 的 data 属性上，且**每次 tick 重新读**：验收脚本去掉属性就能当场停住循环，
+ *    从而在同一张页面上把宿主的"单次播放"语义也量一遍，不必为测试再开一种构建。
+ * 其余（播放、交替填充、淡入淡出、帧率上限、reduced-motion、可见性与尺寸联动）语义保持原样。
  *
  * 打成 IIFE（globalName: DshWhale），见 scripts/bundle-client.mjs。
  */
@@ -341,8 +346,12 @@ export function attachPixelWhale(
   return { play, redraw: scheduleResize, dispose }
 }
 
+/** 两次播放之间的间隔：让画面先彻底清空、留一段呼吸，才像"浮出水面—沉下去"而不是无缝抖帧。 */
+const LOOP_GAP_MS = 1400
+
 /**
- * 登录页装配：canvas 铺在卡片之后、点空白处重播一次，并在加载后自动播一次。
+ * 登录页装配：canvas 铺在卡片之后，点空白处播一次（宿主的 isBlankClick 语义），
+ * 并按 data 属性决定要不要自动播 / 循环播。
  *
  * 宿主的触发条件是「点在 hero 的空白处」（PixelWhale.tsx 的 isBlankClick + CONTROLS 选择器）。
  * 登录页没有 hero，就用同样的黑名单判定：控件与卡片内部的点击不算空白。
@@ -351,6 +360,8 @@ function boot(): void {
   const canvas = document.querySelector('canvas.whale')
   if (canvas === null || !(canvas instanceof HTMLCanvasElement)) return
   const whale = attachPixelWhale(canvas, WHALE_ARTWORK, __WHALE_ATLAS_URL__)
+  const flag = (name: string) => canvas.dataset[name] === '1'
+  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
   // 照抄 PixelWhale.tsx 第 13 行的控件黑名单：这些元素上的点击属于控件，不算空白
   const CONTROLS = 'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-composer-card]'
   document.addEventListener('click', (event) => {
@@ -363,10 +374,24 @@ function boot(): void {
     if (selection !== null && !selection.isCollapsed) return
     whale.play()
   })
-  // 与宿主的唯一行为差别：装饰默认没人会去点，所以加载后自动播一次（reduced-motion 下 play 自己会拒绝）
-  const autoplay = () => whale.play()
-  if (document.readyState === 'complete') requestAnimationFrame(autoplay)
-  else window.addEventListener('load', () => requestAnimationFrame(autoplay))
+  // 自动播 + 循环：都在播放结束后隔一段再 play()，而不是改 renderer 的播放机制。
+  // 每次 tick 重读 data 属性，所以验收脚本把属性一删，循环当场停住。
+  function scheduleNext(delayMs: number): void {
+    window.setTimeout(() => {
+      if (!flag('whaleLoop') || reducedMotion()) return
+      whale.play()
+      scheduleNext(WHALE_ARTWORK.rippleDurationMs + LOOP_GAP_MS)
+    }, delayMs)
+  }
+  function start(): void {
+    if (reducedMotion()) return
+    whale.play()
+    if (flag('whaleLoop')) scheduleNext(WHALE_ARTWORK.rippleDurationMs + LOOP_GAP_MS)
+  }
+  if (flag('whaleAutoplay')) {
+    if (document.readyState === 'complete') requestAnimationFrame(start)
+    else window.addEventListener('load', () => requestAnimationFrame(start))
+  }
 }
 
 if (typeof document !== 'undefined') boot()

@@ -1350,7 +1350,7 @@ const COOKIE_NAME = 'webauth_' + (() => {
      * 登录页（服务端渲染的独立 HTML，不走宿主 shell，因此样式自带）。
      *
      * 版式按用户给的设计稿改：浅底 + 右侧白色卡片、图标内嵌的输入框、整宽主按钮、底部
-     * 「访问受保护」一行；左侧几条细波纹当装饰（内联 SVG，不往包里加位图）。
+     * 「访问受保护」一行；背景只有那只逐帧画布鲸鱼当装饰（不再有波纹那条内联 SVG）。
      * 三条硬约束没变：
      *   - 元素 id 全部保留（f / u / p / t / b / e / pe / pk），内联脚本与离线断言都靠它们；
      *   - 文案仍是中文原文，英文界面由 `translateHtml` + 短语表整页替换；
@@ -1369,8 +1369,10 @@ const COOKIE_NAME = 'webauth_' + (() => {
       // 背景鲸鱼：宿主 ui-brand-official 的 PixelWhale 移植版（canvas + 137 帧 sprite，
       // 点阵与代码文字两种填充交替、每次 5.7s）。美术参数由 scripts/extract-whale.mjs
       // 与宿主逐字对账，浏览器端实现在 src/whale-browser.ts，图集随 /auth/whale.js 匿名下发。
-      // 初始全透明：宿主就是「点空白才浮出来」，登录页另外自动播一次（见脚本里的 boot()）。
-      const whaleCanvas = '<div class="whale-layer" aria-hidden="true"><canvas class="whale"></canvas></div>'
+      // 初始全透明：宿主就是「点空白才浮出来」。两个开关走 data 属性，脚本每次 tick 重读，
+      // 所以验收时把 loop 一删就能在同一页上量宿主的「单次播放」语义。
+      const whaleCanvas = '<div class="whale-layer" aria-hidden="true">'
+        + '<canvas class="whale" data-whale-autoplay="1" data-whale-loop="1"></canvas></div>'
       const whaleScript = '<script src="/auth/whale.js"></script>'
       // 「· HTTPS」只在真的走加密通道时才写：本机面板常用 HTTP 直连，
       // 照抄设计稿无条件标 HTTPS 会变成一条不准确的安全声明。
@@ -1382,15 +1384,13 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '*{box-sizing:border-box;margin:0;padding:0}' +
         // 浅色为基准（设计稿就是浅色），深色走 prefers-color-scheme 覆写，两边都留全量配色
         ':root{--bg:#f7f9fc;--card:#fff;--line:#e6e9f0;--ink:#1f2329;--ink2:#6b7386;--ink3:#9aa2b1;' +
-        '--brand:#2b6cf5;--brand-h:#1f5de0;--err:#e5484d;--field:#fff;--wave:#c9daf6;' +
+        '--brand:#2b6cf5;--brand-h:#1f5de0;--err:#e5484d;--field:#fff;' +
         '--whale:rgb(97,102,107);--whale-code-ink:rgb(15,17,21)}' +
         'body{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;' +
         '-webkit-font-smoothing:antialiased;min-height:100vh;color:var(--ink);' +
         'background:radial-gradient(1100px 620px at 92% -10%,rgba(43,108,245,.10) 0%,rgba(43,108,245,0) 60%),' +
         'radial-gradient(880px 520px at -8% 110%,rgba(43,108,245,.07) 0%,rgba(43,108,245,0) 58%),var(--bg);' +
         'display:flex;overflow-x:hidden}' +
-        // 装饰波纹：整幅铺在内容层后面，不参与命中测试，小屏直接隐藏避免和卡片抢位
-        '.bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;color:var(--wave)}' +
         // 宿主 PixelWhale.module.css 的四条外观值原样搬：.18 不透明度、灰度滤镜、
         // 点阵用次级文字色、代码文字走 --home-whale-code-ink（脚本里 getComputedStyle 会读它）。
         // 字体必须是等宽：宿主的文字填充按 mono 量算字宽，换字体会挤成另一团。
@@ -1454,12 +1454,12 @@ const COOKIE_NAME = 'webauth_' + (() => {
         'display:flex;align-items:center;justify-content:center;gap:6px;letter-spacing:.3px}' +
         '.foot svg{width:13px;height:13px;flex:none}' +
         // 窄屏不隐藏鲸鱼（宿主动画会随容器自适应），只把文字填充那档淡度降一点避免压住正文
-        '@media (max-width:640px){.bg{display:none}.whale{opacity:.12}.wrap{padding:20px 14px}.card{padding:26px 20px 18px;border-radius:14px}' +
+        '@media (max-width:640px){.whale{opacity:.12}.wrap{padding:20px 14px}.card{padding:26px 20px 18px;border-radius:14px}' +
         'h1{font-size:24px;line-height:32px}}' +
         '@media (prefers-color-scheme:dark){' +
         ':root{--bg:#0f1115;--card:#171a21;--line:#2a2f3a;--ink:#e6e6e6;--ink2:#aab2c3;--ink3:#7b8398;' +
         // 深色那档用浅蓝灰（浅色用深墨）：同一支颜色不可能两个主题都可见，实测必须分开取
-                '--brand:#4f7cff;--brand-h:#3d6bff;--err:#ff6b6b;--field:#101318;--wave:#22304d;' +
+                '--brand:#4f7cff;--brand-h:#3d6bff;--err:#ff6b6b;--field:#101318;' +
         '--whale:rgb(207,211,214);--whale-code-ink:rgb(249,250,251)}' +
         'body{background:radial-gradient(1100px 620px at 92% -10%,rgba(79,124,255,.14) 0%,rgba(79,124,255,0) 60%),var(--bg)}' +
         '.card{box-shadow:0 18px 50px rgba(0,0,0,.45)}' +
@@ -1469,11 +1469,6 @@ const COOKIE_NAME = 'webauth_' + (() => {
         '.eye:hover{background:#20252f}' +
         '.hint.warn{color:#e0a33a}}' +
         '</style></head><body>' +
-        '<svg class="bg" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden="true">' +
-        '<path d="M-40 470 C 240 392 520 520 830 428" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="1.1"/>' +
-        '<path d="M-40 528 C 300 452 560 566 900 470" fill="none" stroke="currentColor" stroke-opacity=".42" stroke-width="1.1"/>' +
-        '<path d="M-40 590 C 250 520 620 638 980 540" fill="none" stroke="currentColor" stroke-opacity=".28" stroke-width="1.1"/>' +
-        '</svg>' +
         whaleCanvas +
         '<div class="wrap"><div class="card">' +
         '<div class="brand">' + ICON_MARK + '<span class="bar"></span><span class="name">DeepSeek Harness</span></div>' +

@@ -303,6 +303,120 @@ check('鲸鱼 · 第二次播放（代码文字填充）也画得出来（点阵
   JSON.stringify({ litFraction: whaleSecond.litFraction, litCells: whaleSecond.litCells }))
 await desktop.shot('ui-desktop-whale-code.png')
 
+
+
+
+
+// ---------- 登录页鲸鱼的触发方式（先验部署要的循环，再逐条对宿主的单次语义） ----------
+/**
+ * 宿主的触发规则（PixelWhale.tsx + renderer.ts），逐条在下面实测：
+ *   · 画布初始**全透明**；只有点在「空白处」才播（isBlankClick：button 0、目标在帧内、
+ *     不在控件黑名单里、且不是刚在帧内做完一次文本选择）；
+ *   · 一次播放 5.7s，播着时再点被 started 守卫忽略；播完自动清空；
+ *   · 每播一次在「点阵」与「代码文字」两种填充之间交替；
+ *   · prefers-reduced-motion 下 play() 直接拒绝。
+ * 部署方另外要求"一直循环游动"，实现只是**到点再调用一次宿主的 play()**（见 boot() 的 scheduleNext），
+ * 没有自造第二种动画。测完循环就把 data 属性删掉，用同一页把宿主的单次语义再量一遍。
+ */
+const MID = 1500    // 单次 5.7s 播放的中段：淡入已完成、还没开始淡出
+const AFTER = 6500  // 超过 5.7s：应当回到全透明
+
+const clickBlank = () => desktop.evaluate('(() => { const el = document.querySelector(".wrap"); if (!el) return "no-wrap"; const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, clientX: Math.max(24, r.left + 24), clientY: Math.round(window.innerHeight * 0.55) })); return "clicked-blank" })()')
+const clickInCard = () => desktop.evaluate('(() => { const el = document.querySelector(".sub") ?? document.querySelector("h1"); if (!el) return "no-target"; el.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 })); return "clicked-in-card:" + (el.tagName ?? "?") })()')
+const litNow = async () => Number((await desktop.evaluate(WHALE_SAMPLE)).litFraction)
+const stopLoop = () => desktop.evaluate('(() => { const c = document.querySelector("canvas.whale"); if (!c) return "no-canvas"; c.removeAttribute("data-whale-loop"); return c.getAttribute("data-whale-loop") === null })()')
+
+// ① 循环：不用任何点击，画面应当自己一明一暗地反复出现（这就是部署要的"一直游"）。
+// 判据必须自同步：前面那组断言已经跑掉十几秒，用"第 6.5 秒采样"这种绝对窗口会和
+// 播放相位错开（实测采到淡出尾巴上，lit=0.0001 既不算亮也不算灭）。
+// 所以改成轮询约 14s（≥2 个 7.1s 周期），数「灭→亮」的翻转次数：
+// 至少 2 次才说明循环在推进，而且期间一次点击都没有。
+const watch = []
+for (let tick = 0; tick < 35; tick += 1) {
+  watch.push(await litNow())
+  await sleep(400)
+}
+const BLANK = 0.0002
+let bursts = 0
+let awake = false
+let peak = 0
+for (const value of watch) {
+  peak = Math.max(peak, value)
+  if (value <= BLANK) { awake = false; continue }
+  if (value > 0.0005 && !awake) { awake = true; bursts += 1 }
+}
+const sawBlank = watch.some(value => value <= BLANK)
+check('触发 · 循环模式无需点击就反复自播（期间零点击，且有呼吸段不是无缝抖帧）',
+  bursts >= 2 && peak > 0.0005 && sawBlank,
+  JSON.stringify({ bursts, peak: Number(peak.toFixed(4)), sawBlank, samples: watch.length }))
+
+// ② 关掉循环：删掉 data 属性后，当前这轮（含可能刚起步的那轮）播完就该保持透明。
+// 5700 这个时长由离线测试逐字钉住（tests/whale-artwork.test.mjs 对账宿主 artwork.ts），
+// 这里等 6.5s 覆盖"最坏情况下刚被 scheduleNext 点亮的这一轮"，之后断言都在宿主的单次语义下测。
+await stopLoop()
+await sleep(AFTER)
+const afterLoopOff = await litNow()
+await sleep(1200)
+const stillBlank = await litNow()
+check('触发 · 关掉循环后回到宿主的单次语义（一轮播完就透明，不会自己再亮）',
+  afterLoopOff === 0 && stillBlank === 0,
+  JSON.stringify({ rightAfter: afterLoopOff, oneSecondLater: stillBlank }))
+
+// ③ 点空白处 → 播一次，并且 5.7s 后自行清空（不常驻）
+await clickBlank()
+await sleep(MID)
+const blankLit = await litNow()
+await sleep(AFTER - MID)
+const blankEnded = await litNow()
+check('触发 · 点空白播一次且在 5.7s 后自行清空（宿主的单次时长与收尾）',
+  blankLit > 0.0005 && blankEnded === 0,
+  JSON.stringify({ midPlay: blankLit, afterEnd: blankEnded }))
+
+// ④ 交替：连着两次「点空白」应当分别是点阵与代码文字 —— 同一进度点的画面指纹必须不同
+await clickBlank()
+await sleep(MID)
+const firstProbe = await desktop.evaluate(WHALE_SAMPLE)
+const firstFp = String(firstProbe.fingerprint)
+const firstCells = Number(firstProbe.litCells)
+const firstLitValue = Number(firstProbe.litFraction)
+const firstFpHash = firstFp.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(16)
+await sleep(AFTER - MID + 600)
+await clickBlank()
+await sleep(MID)
+const second = await desktop.evaluate(WHALE_SAMPLE)
+check('触发 · 连续两次播放交替出现点阵与代码文字（宿主每播一次翻转 fill）',
+  second.litFraction > 0.0005 && String(second.fingerprint) !== firstFp,
+  // 明细别截前 26 个字符：指纹开头本来就一串 0，截出来两条一样，等于没给证据。
+  // 给「是否不同 + 点亮格数 + 短哈希」，肉眼能判、也比长度更有信息量。
+  JSON.stringify({
+    differs: String(second.fingerprint) !== firstFp,
+    litCells: [firstCells, Number(second.litCells)],
+    litFraction: [Number(firstLitValue.toFixed(4)), Number(second.litFraction.toFixed(4))],
+    fpHash: [firstFpHash, String(second.fingerprint).split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(16)],
+  }))
+
+// ⑤ 卡片内部的点击不算空白（宿主用控件黑名单排除 composer 卡片）
+await sleep(AFTER - MID + 600)
+const cardClick = await clickInCard()
+await sleep(1400)
+const cardLit = await litNow()
+check('触发 · 点卡片内的文字不播（卡片＝宿主 composer 黑名单的等价物）',
+  cardLit === 0, JSON.stringify({ cardClick, litAfter: cardLit }))
+
+// ⑥ 播放途中重复点击被 started 守卫忽略：以"离首次点击 6.4s"为准，若被当成新播放此刻应是亮帧
+await clickBlank()
+await sleep(4800)
+await clickBlank()
+await sleep(1600)
+const guardLit = await litNow()
+check('触发 · 播放途中重复点击被忽略（宿主的 started 守卫，不会续播）',
+  guardLit === 0, JSON.stringify({ litAt6400ms: guardLit }))
+
+// 本块只做只读采样与派发点击：绝不提交登录表单——一提交就导航到应用，后面就没有画布可测了
+
+
+
+
 /** 用 CDP 模拟媒体特性另开一张页面：验证降级与主题墨色（常驻动画必须兼顾这两点）。 */
 async function probeEmulatedMedia(features, label) {
   const page = await openTarget(BASE + '/auth/login')
