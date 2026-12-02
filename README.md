@@ -1,33 +1,71 @@
 # DeepSeek Harness Plugins
 
-Jie2GG 维护的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件集合。
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 
-本仓库遵循「**一个顶层目录 = 一个独立插件**」的约定：每个插件目录自带完整的
-`package.json` 与全部元信息，可以单独安装、单独发版、单独删除；插件之间不共享
-workspace，也不互相依赖。
+[Jie2GG](https://github.com/Jie2GG) 维护的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）社区插件集合。
+仓库根下的**每个顶层目录就是一个独立插件**（DSH 把这种可安装单元叫组合包 / bundle）：目录自带完整的
+`package.json`、`cordis.patch.yml`、图标、双语元信息与文档，可以单独安装、单独发版、单独删除；
+插件之间不共享 workspace，也不互相依赖。
 
 ## 插件索引
 
-本表是全仓**权威插件地图**：每个插件都必须登记于此，新增、改名、弃用均须在同一
-commit 同步本表。「状态」列仅限 `stable` / `experimental` / `deprecated` 三个取值，
-定义见 [CONTRIBUTING.md](CONTRIBUTING.md#插件状态取值)。
+本页索引是全仓**权威插件地图**：新增、改名、弃用都要在同一 commit 同步到这里。状态取值只有
+`stable` / `experimental` / `deprecated`，定义见 [CONTRIBUTING.md](CONTRIBUTING.md#插件状态取值)。
 
-| 插件目录 | 包名（`@jie2gg/dsh-plugin-*`） | 简介 | 状态 |
-| --- | --- | --- | --- |
-| `ssh/` | `@jie2gg/dsh-plugin-ssh` | 在设置页管理命名 SSH 目标与凭据（密钥 / 密码）；`ssh_client` 工具把别名清单交给模型按对话选择，可远程执行（长任务可挂后台）、读写与精确编辑文件、scp 上传下载 | experimental |
-| `webauth/` | `@jie2gg/dsh-plugin-webauth` | 给 Web 面板加用户名 / 密码门：未登录时页面、接口与直播通道一律拦住；登录后提供用户管理、TOTP 与通行密钥（Passkey）登录（新账号由管理员创建），并按登录用户隔离会话、工作区与模型 API Key | experimental |
-| `session-manager/` | `@jie2gg/dsh-plugin-session-manager` | 在设置里新增「会话」页：搜索、按工作区 / 归档状态筛选、多选后批量归档与删除；会话列表菜单加「删除会话」——删除会先停掉正在跑的任务再把会话及其子代理落盘文件从磁盘移除，八语本地化，配色跟随主题（移植自 CoolTea 的 `dsh-cool-session`） | experimental |
+| 插件 | 主要功能 | 状态 | 版本 | DSH 兼容范围 | 详细文档 |
+| --- | --- | --- | --- | --- | --- |
+| [ssh](ssh/) | 管理具名 SSH 目标与凭据，并让会话通过 `ssh_client` 远程执行命令、读写与搬运文件 | `experimental` | `0.1.0` | `>=0.2.2-rc.1 <0.3.0` | [使用说明](ssh/docs/DETAIL.zh.md) · [开发文档](ssh/README.md) · [CHANGELOG](ssh/CHANGELOG.md) |
+| [webauth](webauth/) | 给 Web 面板加登录门，提供用户管理、TOTP 与通行密钥，并按登录用户隔离会话、工作区与模型 API Key | `experimental` | `0.1.0` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](webauth/docs/DETAIL.zh.md) · [安全说明](webauth/docs/SECURITY.md) · [开发文档](webauth/README.md) · [CHANGELOG](webauth/CHANGELOG.md) |
+| [session-manager](session-manager/) | 在【设置】里搜索、筛选、批量归档与删除会话，并在会话菜单里提供「删除会话」 | `experimental` | `0.0.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](session-manager/docs/DETAIL.zh.md) · [开发文档](session-manager/README.md) · [CHANGELOG](session-manager/CHANGELOG.md) |
 
-## 使用
+- 版本与兼容范围逐行取自各目录的 `package.json`，各插件独立计数（`session-manager` 仍在 `0.0.x`）。
+- 兼容范围只用 `engines.dsh` 表达：安装与启用都按它判定，不满足就阻塞，不会静默装成半可用；
+  本仓库不使用其他兼容性字段。`webauth` 与 `session-manager` 另外要求 Node `^22.19.0 || >=24.0.0`，
+  `ssh` 未声明，跟随所安装的 DSH 运行时。
+- 三个包**都还没发布到 npm**（`registry.npmjs.org` 查不到这三个包名），所以状态一律 `experimental`；
+  哪个真上架了才改成 `stable`。想现在装，就走下面的本地目录方式。
 
-插件可发布到 npm 后安装，也可从本仓库的对应目录直接安装（本地文件夹 / git）。
-安装后在 DSH 的「插件」管理面板中启用或禁用。
+## Quick Start
 
-## 开发
+`lib/` 不入库，所以拿到源码要先构建，再按目录安装：
 
-新增插件请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，其中定义了标准目录结构与必需字段；
-AI agent 协作与仓库导航约定见 [AGENTS.md](AGENTS.md)（`CLAUDE.md` 为其符号链接）。
+```sh
+git clone https://github.com/Jie2GG/deepseek-harness-plugins.git
+cd deepseek-harness-plugins/ssh        # 换成你要装的插件目录
+pnpm install
+pnpm run build
+```
+
+然后在 DSH 的**插件**页点**添加插件**，填这个目录的绝对路径，装完在对应行上启用。等价的命令行写法是在该目录里执行
+`dsh plugin --profile <name> add .`（需要 `dsh` 与 `pnpm` 都在 `PATH` 上）；机制见上游
+[打包与安装插件](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.zh.md)。
+
+两条限制：**按 git 地址安装**只会拉到源码，而本仓库的插件只声明了 `prepack`、没有 pnpm 在 git 安装后运行的
+`prepare`，到手缺 `lib/` 会加载失败——请先自己构建；**按 npm 包名安装**要等各插件真正上架之后才可用。
+
+
+## 开发约定
+
+- 一个顶层目录 = 一个独立插件：目录名即短名，包名 `@jie2gg/dsh-plugin-<短名>`，各自拥有独立的依赖、版本线与
+  发布生命周期，不 import 兄弟目录。
+- 新增、改名、弃用插件必须在同一 commit 同步本页索引；版本号遵循 SemVer、标记一次正式交付，AI 日常改动不递增
+  版本号而是把变更累计写进该插件 `CHANGELOG.md` 的 `Unreleased`，定版、打 Tag 与发布须用户明确授权；改完用
+  `plugin_manager` → `install_bundle` 按该目录安装，确认无 manifest 诊断、中英文文案都正常才算可用。
+- 目录结构、必需字段、展示元信息、状态枚举与验收细则见 [CONTRIBUTING.md](CONTRIBUTING.md)；
+  AI agent 协作与仓库导航约定见 [AGENTS.md](AGENTS.md)（`CLAUDE.md` 是它的符号链接，只编辑 `AGENTS.md`）。
+
+## 致谢
+
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DeepSeek 维护，其自身 LICENSE 为 MIT）——宿主项目。
+- [0QwQ0/dsh-ui-auth](https://github.com/0QwQ0/dsh-ui-auth)（MIT）——`webauth` 由它 v0.7.2 移植而来，传输层按 DSH 0.2.3 重写；
+  上游版本历史归档在 [`webauth/docs/UPSTREAM-CHANGELOG.md`](webauth/docs/UPSTREAM-CHANGELOG.md)。
+- CoolTea 的 `dsh-cool-session`（MIT）——`session-manager` 是它的忠实移植，其 UI 与图标依赖已 vendored 进插件。
 
 ## 许可证
 
-[Apache-2.0](LICENSE)
+本仓库以 [Apache-2.0](LICENSE) 许可，全文见 [LICENSE](LICENSE)。
+
+`webauth` 与 `session-manager` 含 MIT 许可上游项目的移植与 vendored 代码（包括宿主登录页的鲸鱼图集），`ssh`
+也 vendored 了宿主的一份分段控件：**这些部分各自适用其来源材料的许可，本仓库的 Apache-2.0 不改变、也不取代
+它们的条款。**逐项来源与归属写在对应插件的 README 与 `docs/` 里；上游许可以其各自项目的 LICENSE 与文档为据，
+本页不代为重新解释或担保。

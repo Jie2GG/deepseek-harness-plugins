@@ -74,12 +74,6 @@
         "@deepseek-ai/dsh-client-ui-settings-general",
         "@deepseek-ai/dsh-client-locale"
       ]
-    },
-    "compatibility": {
-      "dsh": ">=0.2.3-alpha.3 <0.3.0",
-      "profiles": [
-        "web"
-      ]
     }
   }
 }

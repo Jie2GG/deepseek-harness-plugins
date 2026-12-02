@@ -1,5 +1,6 @@
 # 依赖与构建产物（每个插件目录独立）
 node_modules/
+# 构建产物目录；注意这条匹配任意层级的 lib/，所以源码目录不要取名 lib/（见 CONTRIBUTING.md）
 lib/
 dist/
 build/
@@ -25,12 +26,17 @@ yarn-error.log*
 .vscode/
 *.swp
 .DS_Store
+Thumbs.db
 
 # 交付产物与审阅归档（见 CONTRIBUTING.md「交付产物与目录卫生」）
-# 通用防线：产物只要落进 <plugin>/artifacts/ 就被忽略，与文件名无关；npm pack 的 tarball 一律忽略
+# 通用防线：产物只要落进 <plugin>/artifacts/ 就被忽略，与文件名无关
 artifacts/
+# 散落兜底：npm pack 的 tarball 放在任何位置都不入库
 *.tgz
-# 额外兜底：仅覆盖 ssh 的历史命名（本次清理遗留），防止旧产物被重新散放回仓库
-# 注意：其他插件的产物若不进 artifacts/，不会被下面两条名字规则忽略——按位置归档才是通用做法
-SSH-PLUGIN-*.md
-SSH-PLUGIN-*.patch
+# 散落兜底：diff 导出。只匹配以 .patch 结尾的名字，故 cordis.patch.yml（bundle 入口源文件）不会被误伤
+*.patch
+# 检查脚本写在插件根的机器可读结果（webauth scripts/docs-matrix.mjs 的默认目标）
+.security-suite-result.json
+
+# harness 工作树池（enter_worktree 在此分配检出；DSH 也会自建池内 .gitignore，这里是显式声明）
+.agents/worktrees/
