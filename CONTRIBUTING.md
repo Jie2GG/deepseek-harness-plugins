@@ -6,12 +6,29 @@
 标注口径：**必须** = 违反即不合格（字段与结构类问题会表现为 manifest 诊断、安装阻塞或验收失败）；
 **推荐** = 默认照做，偏离要在交付说明里写原因；
 **可选** = 由插件复杂度决定，不做要求。DSH 自身的机制以上游官方文档为准（见文末「官方文档篇目」），
-本文只写本仓库怎么执行，不复制上游教程。
+本文只写本仓库怎么执行，不复制上游教程；那些篇目是**参考资料**，动手前还要与当前上游代码和实际
+运行行为互相核对。
+
+## 快速开始
+
+按任务类型读对应章节，不必从头通读；下表只导航，规则本身在正文里。
+
+| 任务 | 先读这些章节 | 交付前别漏 |
+| --- | --- | --- |
+| 新增插件 | 「标准目录结构」→「package.json 必需字段」→「cordis.patch.yml：bundle 入口」→「依赖怎么分」→「展示元信息（locale/*.json）」→「新增插件流程」 | 「插件状态取值」定状态；「版本与安装验证」八步门禁全跑 |
+| 修改现有插件 | 目标插件的 `README.md`，以及它的 `CODEMAP.md` / `docs/codemap/`（还没有地图就读 README 的项目结构一节与源码目录树）；再看「代码地图」的 AI 强制流程、「AI 代码编写规则」 | 「版本管理」：不 bump 版本、变更记进 `Unreleased`；「版本与安装验证」与被改插件相关的步骤 |
+| 发布插件 | 「版本管理」定版与发布段、「DSH 版本兼容」、「package.json 必需字段」的 `files` 与 `publishConfig` | 「版本与安装验证」八步门禁（打包清单、独立 profile、卸载清理、回归）；定版、打 Tag、发布须用户明确授权 |
+| 写 Web UI 插件 | 「Web UI 插件附加要求」 | 「版本与安装验证」第 6 步的界面与中英文核对 |
+| 查 DSH 自身机制 | 文末「官方文档篇目」 | 以上游当前代码与实测行为核对，别只信文档 |
+
+「仓库形态」与「交付产物与目录卫生」两节不限于某一类任务，每次改动都适用。
 
 ## 仓库形态
 
 - 一个顶层目录 = 一个独立插件（DSH 把这种可安装单元叫组合包 / bundle）：目录名即短名
   （小写字母、数字、连字符，例如 `session-peek/`），包名 `@jie2gg/dsh-plugin-<短名>`。
+- **例外**：根 `scripts/`（若存在）放仓库级检查脚本，不是插件、不参与安装与发版；隐藏目录
+  （如 `.agents/`）同样不算插件内容。
 - **必须**：插件之间不共享 workspace（仓库根没有 `pnpm-workspace.yaml`），每个目录自带
   `pnpm-lock.yaml`、自己 `pnpm install`、自己构建、自己发版；**不得** import 兄弟插件目录。
 - `.agents/worktrees/`（若存在）是 harness 管理的工作树池，不属于插件内容，已在根 `.gitignore` 列出。
@@ -229,12 +246,13 @@
    `node scripts/independent-install-check.mjs` 就是这件事，顺带用真实 subprocess provider 驱动
    `ops.list()` / `ops.probe()`）。
 5. **独立 Profile 安装与加载**：在 DSH 的**插件**页点**添加插件**、填该插件目录的绝对路径；等价的 CLI 写法
-   是在仓库根 `dsh plugin --profile <name> add ./<短名>`（填绝对路径或 `file:` 说明符同样有效）。
+   是在仓库根 `dsh plugin --profile <name> add ./<短名>`（填绝对路径或 `file:` 说明符同样有效）；
+   agent 会话里走工具入口即 `plugin_manager` → `install_bundle`，target 传同一个目录绝对路径。
    装到**没装过本插件**的 profile 上，确认启动无报错、日志无 manifest 诊断（标题、描述、图标与详情文档
    均正常显示）。
 6. **Web UI 验证（适用时）**：到设置页 / 会话区看实际渲染，切换中英文核对文案；需要真实浏览器时跑
    `webauth/tests/live/ui-cdp-check.mjs --out artifacts/<版本>` 这类脚本，截图与结果 JSON 落进 artifacts。
-7. **卸载与资源清理**：`plugin_manager` → remove，或 `dsh plugin --profile <name> remove <包名>`；
+7. **卸载与资源清理**：`plugin_manager` → `remove_bundle`，或 `dsh plugin --profile <name> remove <包名>`；
    确认插件行、客户端模块与页面入口都消失、无残留注入。**卸载不清数据**是既有行为（ssh 的
    `storages/ssh_targets.json` 与凭据记录、webauth 落在 `DSH_AUTH_DATA_DIR` 或进程 cwd 的会话与审计文件、
    以及宿主凭据里的用户与密钥记录都会留着），插件文档必须写清留什么、怎么彻底删。
@@ -419,22 +437,26 @@ AI 仍必须打开源文件核对。
 2. 复制现有插件的构建与检查脚本起步，改成本目录真实可用的命令；**推荐**同时复制
    `scripts/check-manifest.mjs`，把字段契约变成可执行检查。
 3. 更新根 `README.md` 的插件索引表——该表是全仓权威地图，新增、改名、弃用都在**同一个 commit** 同步；
-   状态按「插件状态取值」的门槛判定。
+   状态按「插件状态取值」的门槛判定。同步后跑 `node scripts/check-repo-docs.mjs`：它核对索引字段与
+   AGENTS.md 的描述一致、登记的目录真实存在、版本与 `engines.dsh` 取自 `package.json`、相对链接与
+   锚点有效、`CLAUDE.md` 仍按符号链接记录，并列出没登记的顶层目录。
 4. 跑完「版本与安装验证」的八步门禁，产物落 `artifacts/<版本>/`。
 5. commit message 前缀：插件目录改动用插件短名（如 `session-peek: add rename watcher`），
    仓库级改动用 `chore:`。
 
 ## 官方文档篇目
 
-DSH 侧的机制以这些篇目为准（上游仓库 `deepseek-ai/deepseek-harness`，`master` 分支），本文不复制它们的教程：
+DSH 侧的机制以这些篇目为准（上游仓库 `deepseek-ai/deepseek-harness`，`master` 分支），本文不复制它们的教程。
+它们是**参考资料**：下表已按 `master` 逐条核对链接可达（2026-12），但上游仍在演进，落地前要用你所用
+DSH 版本的源码与实际运行行为复核；篇目路径原样保留，便于在本地的上游检出里定位同一个文件。
 
-| 主题 | 篇目 |
+| 主题 | 篇目（链接指向上游 `master`，路径与之一致） |
 | --- | --- |
-| 插件配置与 `dsh` 字段 | `docs/user/develop/basic/config.zh.md` |
-| 打包成 bundle、安装进 profile、`engines.dsh` | `docs/user/develop/basic/publish.zh.md` |
-| 展示元信息（locale、icon、`meta.detail`） | `docs/cookbook/adding-a-package.zh.md` |
-| 设置页插件（浏览器半边与模块表） | `docs/cookbook/adding-a-settings-card.zh.md` |
-| 详情文档配图 | `docs/cookbook/adding-a-plugin-preview.zh.md` |
-| 客户端模块系统 | `docs/subsystems/client-modules.zh.md` |
-| `engines.dsh` 优先于 peer 的判定 | `docs/upgrade-guide/v0.2.1-alpha.3/plugin-engines-dsh/guide.zh.md` |
-| Profile 不自动安装 peer | `docs/upgrade-guide/v0.2.1-alpha.1/experimental-package-composition/guide.zh.md` |
+| 插件配置与 `dsh` 字段 | [`docs/user/develop/basic/config.zh.md`](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/config.zh.md) |
+| 打包成 bundle、安装进 profile、`engines.dsh` | [`docs/user/develop/basic/publish.zh.md`](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.zh.md) |
+| 展示元信息（locale、icon、`meta.detail`） | [`docs/cookbook/adding-a-package.zh.md`](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cookbook/adding-a-package.zh.md) |
+| 设置页插件（浏览器半边与模块表） | [`docs/cookbook/adding-a-settings-card.zh.md`](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cookbook/adding-a-settings-card.zh.md) |
+| 详情文档配图 | [`docs/cookbook/adding-a-plugin-preview.zh.md`](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cookbook/adding-a-plugin-preview.zh.md) |
+| 客户端模块系统 | [`docs/subsystems/client-modules.zh.md`](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/client-modules.zh.md) |
+| `engines.dsh` 优先于 peer 的判定 | [`docs/upgrade-guide/v0.2.1-alpha.3/plugin-engines-dsh/guide.zh.md`](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/upgrade-guide/v0.2.1-alpha.3/plugin-engines-dsh/guide.zh.md) |
+| Profile 不自动安装 peer | [`docs/upgrade-guide/v0.2.1-alpha.1/experimental-package-composition/guide.zh.md`](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/upgrade-guide/v0.2.1-alpha.1/experimental-package-composition/guide.zh.md) |

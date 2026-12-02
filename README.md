@@ -14,9 +14,9 @@
 
 | 插件 | 主要功能 | 状态 | 版本 | DSH 兼容范围 | 详细文档 |
 | --- | --- | --- | --- | --- | --- |
-| [ssh](ssh/) | 管理具名 SSH 目标与凭据，并让会话通过 `ssh_client` 远程执行命令、读写与搬运文件 | `experimental` | `0.1.0` | `>=0.2.2-rc.1 <0.3.0` | [使用说明](ssh/docs/DETAIL.zh.md) · [开发文档](ssh/README.md) · [CHANGELOG](ssh/CHANGELOG.md) |
-| [webauth](webauth/) | 给 Web 面板加登录门，提供用户管理、TOTP 与通行密钥，并按登录用户隔离会话、工作区与模型 API Key | `experimental` | `0.1.0` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](webauth/docs/DETAIL.zh.md) · [安全说明](webauth/docs/SECURITY.md) · [开发文档](webauth/README.md) · [CHANGELOG](webauth/CHANGELOG.md) |
-| [session-manager](session-manager/) | 在【设置】里搜索、筛选、批量归档与删除会话，并在会话菜单里提供「删除会话」 | `experimental` | `0.0.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](session-manager/docs/DETAIL.zh.md) · [开发文档](session-manager/README.md) · [CHANGELOG](session-manager/CHANGELOG.md) |
+| [ssh](ssh/) | 管理具名 SSH 目标与凭据，让会话经 `ssh_client` 远程执行命令、读写与搬运文件 | `experimental` | `0.1.0` | `>=0.2.2-rc.1 <0.3.0` | [使用说明](ssh/docs/DETAIL.zh.md) · [开发文档](ssh/README.md) · [CHANGELOG](ssh/CHANGELOG.md) |
+| [webauth](webauth/) | 给 Web 面板加登录门：用户管理与 TOTP / 通行密钥，按登录用户隔离会话、工作区与模型 API Key | `experimental` | `0.1.0` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](webauth/docs/DETAIL.zh.md) · [安全说明](webauth/docs/SECURITY.md) · [开发文档](webauth/README.md) · [CHANGELOG](webauth/CHANGELOG.md) |
+| [session-manager](session-manager/) | 在【设置】里搜索、筛选、批量归档与删除会话，并给会话菜单加「删除会话」 | `experimental` | `0.0.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](session-manager/docs/DETAIL.zh.md) · [开发文档](session-manager/README.md) · [CHANGELOG](session-manager/CHANGELOG.md) |
 
 - 版本与兼容范围逐行取自各目录的 `package.json`，各插件独立计数（`session-manager` 仍在 `0.0.x`）。
 - 兼容范围只用 `engines.dsh` 表达：安装与启用都按它判定，不满足就阻塞，不会静默装成半可用；
@@ -43,16 +43,26 @@ pnpm run build
 两条限制：**按 git 地址安装**只会拉到源码，而本仓库的插件只声明了 `prepack`、没有 pnpm 在 git 安装后运行的
 `prepare`，到手缺 `lib/` 会加载失败——请先自己构建；**按 npm 包名安装**要等各插件真正上架之后才可用。
 
+## 文档导航
+
+| 你想做什么 | 去哪读 |
+| --- | --- |
+| 看有哪些插件、各自状态与兼容性 | 本 README 的「插件索引」 |
+| 把插件装起来试跑 | 本 README 的「Quick Start」 |
+| 使用某个插件（面向使用者） | 索引「详细文档」列里的 `docs/DETAIL.zh.md`——DSH 插件详情页显示的就是它 |
+| 改某个插件的代码（面向开发者） | 该插件 `README.md`；该插件若有 `CODEMAP.md` 与 `docs/codemap/`（AI 专用代码地图）先读它们 |
+| 新增、修改或发布插件 | [CONTRIBUTING.md](CONTRIBUTING.md)：开头「快速开始」按任务类型给出必读章节 |
+| 作为 AI Agent 接手本仓库 | [AGENTS.md](AGENTS.md)（`CLAUDE.md` 是它的符号链接） |
+| 核对根目录文档有没有过时 | `node scripts/check-repo-docs.mjs`（索引字段、链接与符号链接一致性） |
 
 ## 开发约定
 
 - 一个顶层目录 = 一个独立插件：目录名即短名，包名 `@jie2gg/dsh-plugin-<短名>`，各自拥有独立的依赖、版本线与
   发布生命周期，不 import 兄弟目录。
-- 新增、改名、弃用插件必须在同一 commit 同步本页索引；版本号遵循 SemVer、标记一次正式交付，AI 日常改动不递增
-  版本号而是把变更累计写进该插件 `CHANGELOG.md` 的 `Unreleased`，定版、打 Tag 与发布须用户明确授权；改完用
-  `plugin_manager` → `install_bundle` 按该目录安装，确认无 manifest 诊断、中英文文案都正常才算可用。
-- 目录结构、必需字段、展示元信息、状态枚举与验收细则见 [CONTRIBUTING.md](CONTRIBUTING.md)；
-  AI agent 协作与仓库导航约定见 [AGENTS.md](AGENTS.md)（`CLAUDE.md` 是它的符号链接，只编辑 `AGENTS.md`）。
+- 新增、改名、弃用插件必须在**同一 commit** 同步本页索引，状态按
+  [CONTRIBUTING.md](CONTRIBUTING.md#插件状态取值)判定；目录结构、必需字段、版本与验收细则都以该文件为
+  唯一权威，本页不重述。
+- AI agent 协作与仓库导航约定见 [AGENTS.md](AGENTS.md)。
 
 ## 致谢
 
