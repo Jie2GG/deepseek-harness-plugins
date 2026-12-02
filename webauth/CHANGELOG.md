@@ -1,7 +1,16 @@
 # CHANGELOG
 
-本插件的版本三段语义（大版本 / 用户认可版本 / Agent 自动迭代）见仓库根
-[CONTRIBUTING.md](../CONTRIBUTING.md#版本号三段语义)。
+本插件的版本号遵循 SemVer，标记一次正式交付；AI 日常改动不递增版本号，变更累计写进下面的
+`Unreleased`，定版时再整理成版本条目。细则见仓库根 [CONTRIBUTING.md](../CONTRIBUTING.md#版本管理)。
+下方 `0.0.x` 与 `0.1.0` 的历史条目按**已废止**的「三段语义」编号（`patch` 逐轮递增、`0.1.0` 为用户认可
+晋级），保留原样不改写。
+
+## Unreleased
+
+- **Removed**：`package.json` 删掉 `dsh.compatibility`（`dsh` 范围与 `profiles: ["web"]`）——DSH 判定兼容性
+  只读 `engines.dsh`，这个字段不被宿主读取，只是同一范围的重复声明，留着容易被误当官方契约。
+  兼容范围本身没动，仍是 `engines.dsh` 的 `>=0.2.3-alpha.3 <0.3.0`；`README.md` 的环境要求与项目结构
+  两处描述同步改掉。
 
 ## 0.1.0 — 用户认可：登录门与工作区隔离的当前形态固化为版本线
 

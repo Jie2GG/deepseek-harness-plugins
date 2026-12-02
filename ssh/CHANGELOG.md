@@ -6,6 +6,10 @@ project uses [semantic versioning](https://semver.org/).
 
 ## Versioning scheme — synced to the repository's three-segment rule
 
+> **Retired 2026-12:** the repository moved back to plain
+> [SemVer](../CONTRIBUTING.md#版本管理) — the segment roles described below are kept as a
+> historical record of how `0.0.16` and `0.1.0` came about, not as the current rule.
+
 The repository now fixes each segment's meaning: `major` = 大版本, a breaking
 line decided by the user; `minor` = 用户认可版本, moved up only when the user
 accepts the accumulated work, with `patch` reset to zero; `patch` = Agent 自动
@@ -23,6 +27,14 @@ without touching one Host module, was accepted and became **`0.1.0`**, the first
 release line, with the patch segment reset to zero. The `## 0.1.0` heading far
 below is iteration 1's entry under the *old* numbering (the bundle scaffold) and
 shares that number only through the remapping above — nothing was released twice.
+
+## [Unreleased]
+
+- **Changed (docs only):** the README's environment section no longer names
+  `dsh.compatibility` — the repository dropped that unread field from the sibling
+  bundles, and compatibility is expressed by `engines.dsh` alone. Version guidance in
+  the README now points at the SemVer rule and the `Unreleased` flow; no code,
+  manifest field, dependency or default moved.
 
 ## 0.1.0
 

@@ -1,9 +1,17 @@
 # Changelog
 
 All notable changes to `@jie2gg/dsh-plugin-session-manager` are documented here.
-This project follows the repository's [three-segment version
-semantics](../CONTRIBUTING.md#版本号三段语义): `major` = breaking, `minor` =
-user-approved, `patch` = agent iteration.
+Versions follow [SemVer](https://semver.org/) and mark a formal delivery, per the
+repository's [version rules](../CONTRIBUTING.md#版本管理): routine agent work does not
+bump `version`, it accumulates under `Unreleased` below until a user-authorized release.
+
+## [Unreleased]
+
+- **Removed**: `package.json` no longer declares `dsh.compatibility` (the `dsh` range and
+  `profiles: ["web"]`). DSH evaluates compatibility from `engines.dsh` alone, so that field
+  was never read — it just repeated the same range and risked being mistaken for an
+  official contract. The supported range is unchanged: `engines.dsh` stays
+  `>=0.2.3-alpha.3 <0.3.0`. The README's environment and layout notes were updated to match.
 
 ## 0.0.1
 
