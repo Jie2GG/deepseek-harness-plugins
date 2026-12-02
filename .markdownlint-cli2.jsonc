@@ -1,0 +1,34 @@
+{
+  // 仓库级 Markdown 格式检查：标题层级与空行、列表格式、代码围栏、文件末尾换行等常见项。
+  // 只覆盖在维护的权威文档（根三份 + 各插件 README 与 AI 代码地图）；docs/ 与 CHANGELOG.md
+  // 属历史归档，格式已成形，不纳入本检查，免得为过检查大面积改写既有内容。
+  // CLAUDE.md 是 AGENTS.md 的符号链接（正文只是一行链接目标），不单独检查。
+  // 本仓库不装依赖：需要时运行 `npx markdownlint-cli2`（首次由 npx 临时取包），不带参数即按下方 globs 检查。
+  "globs": [
+    "README.md",
+    "CONTRIBUTING.md",
+    "AGENTS.md",
+    "*/README.md",
+    "*/CODEMAP.md"
+  ],
+  "config": {
+    "default": true,
+    // 中文技术文档一行一句、表格行天然很长，不设行长上限。
+    "MD013": false,
+    // 各插件 README 会在不同父标题下复用「许可证」「相关文档」等小节名。
+    "MD024": {
+      "siblings_only": true
+    },
+    // 必要处放行少量行内 HTML（图片、折叠块），其余仍按默认禁止。
+    "MD033": {
+      "allowed_elements": ["img", "br", "details", "summary", "kbd"]
+    },
+    // 强调符号按文件自身写法保持一致即可，不为统一去改已有文档。
+    "MD049": {
+      "style": "consistent"
+    },
+    "MD050": {
+      "style": "consistent"
+    }
+  }
+}

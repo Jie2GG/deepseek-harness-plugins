@@ -15,13 +15,16 @@ Jie2GG 的 DeepSeek Harness（DSH）插件集合仓库：**一个顶层目录 = 
 - `.agents/worktrees/`——harness 管理的 Git 工作树池，不属于插件内容，已被 git 忽略。
 - `scripts/check-repo-docs.mjs`——仓库级文档检查（除隐藏目录外，根 `scripts/` 是唯一不是插件的顶层目录）：
   动过根目录文档或插件索引就跑 `node scripts/check-repo-docs.mjs`，它核对索引字段与 README 表头一致、
-  登记目录真实存在、相对链接与锚点有效、`CLAUDE.md` 仍是符号链接。
+  登记目录真实存在、相对链接与锚点有效、`CLAUDE.md` 仍是符号链接。根 `.editorconfig` 定行尾与缩进
+  （LF / 2 空格，另为 `.md`、`.patch` 与二进制素材开了例外，按它自身注释执行），Markdown 格式检查
+  跑 `npx markdownlint-cli2`（配置 `.markdownlint-cli2.jsonc`）。
 
 ## 常设规则
 
 - 插件之间不共享 workspace、不互相依赖：每个目录可独立安装、发版、删除；不 import 兄弟目录。
-- 改插件代码前按代码地图定位，再打开源码核对（不得只凭地图改）；入口、模块、调用链、数据流、
-  状态或生命周期变了就同步更新受影响的地图（流程见 CONTRIBUTING.md「代码地图」）。
+- 改插件代码前先读 `<短名>/CODEMAP.md` 定位；该插件没有地图时，改读 `<短名>/README.md` 的「项目结构」
+  一节并列出真实源码目录核对。定位之后**必须打开源码阅读**，不得只凭地图或文档改代码；入口、模块、
+  调用链、数据流、状态或生命周期变了就同步更新受影响的地图（流程见 CONTRIBUTING.md「代码地图」）。
 - 版本：正式版本号遵循 SemVer，它标记一次正式交付而不是 agent 改了几轮；日常开发与修 Bug
   **不递增版本号**，变更累计写进 CHANGELOG 的 `Unreleased`；定版、打 Tag、发布须用户明确授权
   （细则见 CONTRIBUTING.md「版本管理」）。

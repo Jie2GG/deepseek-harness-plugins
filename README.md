@@ -43,6 +43,15 @@ pnpm run build
 两条限制：**按 git 地址安装**只会拉到源码，而本仓库的插件只声明了 `prepack`、没有 pnpm 在 git 安装后运行的
 `prepare`，到手缺 `lib/` 会加载失败——请先自己构建；**按 npm 包名安装**要等各插件真正上架之后才可用。
 
+## 阅读入口
+
+- **普通用户**：看上面的「插件索引」挑插件，按 [Quick Start](#quick-start) 装起来，具体用法读索引行里的
+  `docs/DETAIL.zh.md`（DSH 插件详情页显示的就是它）。
+- **插件开发者**：先读 [CONTRIBUTING.md](CONTRIBUTING.md) 开头的[目录](CONTRIBUTING.md#目录)与「快速开始」
+  路线，再读该插件的 `README.md`；改代码前先读它的 `CODEMAP.md`（没有就读 README 的「项目结构」一节并核对源码目录）。
+- **AI Agent**：先读 [AGENTS.md](AGENTS.md)（`CLAUDE.md` 是它的符号链接），再按任务读
+  [CONTRIBUTING.md](CONTRIBUTING.md) 与插件目录下的 `CODEMAP.md`，定位后打开真实源码核对。
+
 ## 文档导航
 
 | 你想做什么 | 去哪读 |
@@ -53,7 +62,7 @@ pnpm run build
 | 改某个插件的代码（面向开发者） | 该插件 `README.md`；该插件若有 `CODEMAP.md` 与 `docs/codemap/`（AI 专用代码地图）先读它们 |
 | 新增、修改或发布插件 | [CONTRIBUTING.md](CONTRIBUTING.md)：开头「快速开始」按任务类型给出必读章节 |
 | 作为 AI Agent 接手本仓库 | [AGENTS.md](AGENTS.md)（`CLAUDE.md` 是它的符号链接） |
-| 核对根目录文档有没有过时 | `node scripts/check-repo-docs.mjs`（索引字段、链接与符号链接一致性） |
+| 核对根目录文档有没有过时 | `node scripts/check-repo-docs.mjs`（索引字段、链接与符号链接一致性）；Markdown 格式检查：`npx markdownlint-cli2`（配置见 `.markdownlint-cli2.jsonc`，仓库不装依赖，首次由 npx 临时取包） |
 
 ## 开发约定
 

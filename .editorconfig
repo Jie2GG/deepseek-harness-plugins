@@ -1,0 +1,32 @@
+# 行尾与根 .gitattributes（text=auto eol=lf）同调；工作树里残留的 CRLF 属本机检出状态，
+# 下次保存时自然收敛，不必为它单独批量改写文件。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 2
+trim_trailing_whitespace = true
+
+# 中文技术文档：一行一句、表格行天然很长，保留行尾双空格换行的写法，也不限行长
+# （与 .markdownlint-cli2.jsonc 关掉 MD013 同一口径）
+[*.md]
+trim_trailing_whitespace = false
+max_line_length = off
+
+# 交付归档里的 diff 导出（<短名>/artifacts/**/*.patch）：行尾空格属于补丁内容，
+# 编辑器一裁就打不出好 patch。只匹配 .patch 结尾，cordis.patch.yml（bundle 入口）仍按通用规则。
+[*.patch]
+trim_trailing_whitespace = false
+
+# 图片与字体等二进制素材不参与文本排版：charset、行尾、末尾换行、裁空格都可能改动字节。
+# icon.svg 与 vendored 的 .ts / .tsx 是文本，仍走上面的通用规则。
+[*.{png,jpg,jpeg,webp,gif,ico,woff,woff2,ttf}]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+indent_style = unset
+indent_size = unset
+trim_trailing_whitespace = unset
