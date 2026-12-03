@@ -13,7 +13,8 @@
 
 ## 功能
 
-- **会话页**：【设置】→「会话管理」（`settings.section` id `session-manager.sessions`，order 12）。列表与运行
+- **会话页**：【设置】→「会话管理」（`settings.section` id `session-manager.sessions`，order 12，落在宿主
+  `models`(10) 与 `plugins`(15) 之间）。列表与运行
   状态直接读宿主的 `sessions` / `workspaces` 客户端 store（slot 注入的 `useSessions` / `useWorkspaces`），
   与侧栏看到的是同一批行；只列**顶层会话**，子代理会话不单列。
 - **搜索与筛选**：按标题搜（不区分大小写，命中的正是行里显示的文字），按工作区、按归档状态筛；
@@ -48,6 +49,9 @@
 - **profile**：`dsh.client.platform: web`，浏览器半边注入 `@deepseek-ai/dsh-client-ui-settings-general` 与
   `@deepseek-ai/dsh-client-locale` 两个宿主包，所以设置页只在 Web 面板里出现。
 - **硬依赖**：Host 半边 `inject = ['webServer']`（没有承载就没有路由）；Client 半边 `inject = ['slots','locale']`。
+- **鉴权边界**：这两条路由**自己没有登录门**，只有同源校验（跨源 403）。实例前面挂了认证插件时，
+  未登录的调用会先被那道门拦下——2026-12-03 在本机面板实测匿名 POST 回 `401 {"error":"unauthorized"}`；
+  浏览器半边是靠 `credentials: 'same-origin'` 带上登录 Cookie 才谈得通的。
 - **按需读取的宿主能力**：`sessionPersistence`、`sessions`、`agents`、`workspaceRegistry`、`sessionQuery`
   （Host，逐请求 `ctx.get` + `typeof` 守卫）与 `workspaces`、`contextMenus`、`uiWorkspace`（浏览器）。
   少一块只会削对应功能或回一条带 code 的拒绝，**不会**在装载期抛异常。
@@ -147,6 +151,13 @@ pnpm test            # = node scripts/build.mjs：本包没有 tests/，测试�
 - 入口、两半边界、调用链、状态与落点、测试位置与陷阱清单都在 [CODEMAP.md](CODEMAP.md)；
   改 `src/host/deletion.ts` 前先看它的「关键流程」与「陷阱清单」两节。
 - 宿主半边不重载：改 `src/host/**` 后必须重启 DSH 才看得到效果（浏览器半边刷新页面即可）。
+- **本目录就以 `link:` 挂在开发用 profile 上**（DSH `0.2.3-alpha.3`，
+  `profiles/web/package.json` 里 `link:D:/deepseek-harness-plugins/session-manager`）：host 行
+  `include:session-manager` active，【设置】的 `settings.section` 实测 occupants 为
+  `models 10 → session-manager.sessions 12 → plugins 15`。所以改 `src/client/**` 后
+  `pnpm run build` + 刷新页面即见效，改 `src/host/**` 要重启面板。
+  **端到端的删除行为本轮（纯文档轮次）仍未实测**：匿名请求会被宿主登录门 401 拦下（见「环境要求」），
+  只读的 inspect 又调不了业务方法——要验就得在已登录的页面里点一次。
 - 菜单行有两条注册路径（旧 Slot 行 / `contextMenus` footer action），删任何一条前先确认另一个构建形态还在用。
 - 本包的自动化断言只有构建自检那 11 条；其余验证靠真实 profile 安装 + 手工验收（见
   [../CONTRIBUTING.md](../CONTRIBUTING.md#版本与安装验证) 八步门禁）。
@@ -170,7 +181,7 @@ session-manager/
 ├── scripts/            # build.mjs（esbuild + 构建后自检）、clean-lib.mjs
 ├── docs/               # DETAIL.md 与 DETAIL.zh.md：面向使用者的说明
 ├── locale/             # en / zh 展示元信息（meta.detail 指向 docs/）
-├── assets/             # 界面截图：随包发布，被 docs/DETAIL*.md 引用
+├── assets/             # 界面截图：随移植进来的**上游环境历史捕获**（见「许可证与致谢」），随包发布，被 docs/DETAIL*.md 引用
 ├── icon.svg
 └── lib/                # 构建产物（index.js + client.js），不入库
 ```
@@ -192,11 +203,32 @@ session-manager/
 
 Apache-2.0，全文见仓库根的 [../LICENSE](../LICENSE)。
 
-- 本插件移植自 CoolTea 的 `dsh-cool-session`（**MIT**，© CoolTea）：Host 侧的删除路由与 Client 侧的会话页、
-  菜单删除、归档与导航图标都按原行为迁移，内部标识统一改名成 `session-manager`，以便与上游并存。
+- 本插件移植自 CoolTea 的 `dsh-cool-session`（**MIT**）：Host 侧的删除路由与 Client 侧的会话页、菜单删除、
+  归档与导航图标都按原行为迁移，内部标识统一改名成 `session-manager`，以便与上游并存。
+  注意「按原行为迁移」这句话本身也**无从在本仓核对**：仓里没有上游源码副本，只有
+  `CHANGELOG.md` 0.0.1 的一次性记述与 vendored 文件头部残留的上游注释；要把它当结论用，
+  得先拿到上游仓库与 commit 做一次 diff。
+  **上游仓库地址与移植时的版本号本仓没有登记**：2026-12-03 试取 `github.com/CoolTea/dsh-cool-session`
+  得 HTTP 404（作者句柄未确认，GitHub 检索页对未登录抓取只回导航壳），所以「CoolTea 的
+  `dsh-cool-session`，MIT」目前是**按根 README 的「致谢」转述、待确认**，不要当已核验的许可合同读；
+  要落实就得向作者取上游仓库地址、commit 或版本号，并把两份 MIT 原文随素材带上。
 - `src/client/vendored/` 里的 `styles-inject.ts` 与 `icons.tsx` 源自该项目的 `@dsh-cool/ui` 与
   `@dsh-cool/icons`（**MIT**），以源码形式落进本包，运行时不再有 `@dsh-cool/*` 解析。
+  [CONTRIBUTING 要求](../CONTRIBUTING.md#依赖怎么分)vendored 素材「逐项写来源、版本与许可」——
+  **版本这一项尚未满足**（本包既没有版本记录也没有 LICENSE 副本，只有源码头注释里的上游项目痕迹，
+  例如 `dsh-cool-git: styles` 这个示例串）。
+- `icon.svg` 的来历**待确认**：[CHANGELOG.md](CHANGELOG.md) 的 0.0.1 只登记了 "Added repository metadata:
+  … icon.svg"，没写它是上游图标还是另画的；它与 `src/client/vendored/icons.tsx` 那套线条字形风格不同。
+  本仓库额外要求的 `role="img"` / `aria-label` 也仍缺（见
+  [展示元信息](../CONTRIBUTING.md#展示元信息localejson)）。
 - 宿主组件（`dsh-client-ui-primitives` 的 `Button` / `Modal` / `Menu` / `MenuItemButton` / `Input` /
   `MenuEntry`）来自 DeepSeek 维护的 DSH 项目（**MIT**），由宿主模块表提供，不打包进本插件。
-- `assets/` 是本插件自己界面的截图（不是上游素材），随包发布并被 `docs/DETAIL*.md` 引用。
+- `assets/screenshot-sessions.png`（2560×1640）**不是本仓构建的截图**：它随 0.0.1 的移植提交进来，
+  截自原作者 CoolTea 的运行环境——左下角账号与工作区列表里的 `dsh-cool-plugins` / `cooltea` / `cool-skills`
+  以及 2026-11 那批会话都是他的，截图所用的 DSH 版本没有登记。宿主外壳的条目名此后已漂移成「插件管理」，
+  图里仍写「内置插件」。因此它只佐证**本插件自己画的那部分**布局，逐条口径写在
+  `docs/DETAIL{,.zh}.md` 的「界面预览」里。
+- 截图的刷新方式：本包没有 `tests/live/` 与自动化脚本，只能装进 profile、重启面板后手工截，
+  产物先落 `artifacts/<版本>/` 再替换 `assets/`（见
+  [交付产物与目录卫生](../CONTRIBUTING.md#交付产物与目录卫生)），并同步中英两份 DETAIL 的本节。
 - 上述第三方材料各自适用其来源许可，本仓库的 Apache-2.0 **不改变、也不取代**它们的条款。

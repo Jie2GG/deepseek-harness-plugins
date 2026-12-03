@@ -120,8 +120,10 @@ Host 删除序列 deletion.ts: deleteSession()
 
 ```text
 自有持久化    无。没有 storage 域、凭据、缓存或临时目录；卸载即撤干净（DETAIL 的「安装与卸载」据此写）
-磁盘影响    仅删除时：宿主会话根（默认 profile = DSH 主目录 sessions/）下核验过的会话目录，
-            <root>/<项目键>/<encodeSegment(id)>（无 cwd 的项目键是 _no-cwd），含日志与配套文件
+磁盘影响    仅删除时：宿主会话根（默认 profile = DSH 主目录 sessions/，宿主 bundle/base/cordis.patch.yml
+            的 dshHomePath('sessions')）下核验过的会话目录，<root>/<项目键>/<encodeSegment(id)>，含日志与配套文件。
+            实例实测（DSH 0.2.3-alpha.3）：项目键是把工作区路径转义成一段名字，
+            形如 --D-deepseek-harness-plugins--；无 cwd 的会话归在 _no-cwd 下
 进程内态（Host） 无跨请求缓存：headers 与目录每次 deleteSession 重算；路由 disposer 由 ctx.effect 持有
 进程内态（Client） session-menu.tsx 模块级 pendingDelete + deleteListeners + serviceOwnsRow（整页一份，
             靠 useSyncExternalStore 同步给 overlay 弹窗）；settings-section.tsx 组件态 removed / selected /
@@ -161,7 +163,7 @@ Host 删除序列 deletion.ts: deleteSession()
 | client 每请求 100 个 | `src/client/api.ts` `DELETE_BATCH_SIZE` |
 | Agent 拆除上限 3s、detach 后等 200ms、停止后复查前等 250ms | `src/host/deletion.ts` `STOP_TIMEOUT_MS` / `RETIRE_WAIT_MS` / `stopSession` 的 `sleep(250)` |
 | 下探层数 = 子代理链实际深度 | `src/host/deletion.ts` `collectDescendants` / `depthOf` |
-| 设置页 order 12 / 旧菜单行 order 500 / 服务行 order 700 | `src/client/index.ts` |
+| 设置页 order 12 / 旧菜单行 order 500 / 服务行 order 700 | `src/client/index.ts`；宿主相邻节（0.2.3-alpha.3 源码核对）：`ui-settings-account` order −10、`ui-settings-general` 0、`ui-settings-models` 10、`ui-plugin-manager` 15（zh 标签**插件管理**）、`ui-agent-preset` 20、`remote-connection` 25；未知 id 的导航字形 = 齿轮（`ui-settings-general/src/client/SettingsRoot.tsx` 的 `navIcon()`） |
 
 ## 验证与门禁位置
 
@@ -191,12 +193,6 @@ pnpm test        = node scripts/build.mjs（无独立测试目录：本包没有
 
 - **宿主半边不随页面重载**：改 `src/host/**` 后必须重启 DSH；否则 `/delete` 回 405 →
   页面显示 `error.host-stale`，`/delete-many` 回 404/405 → `api.ts` 静默降级成逐条删除。
-- **两个依赖是宿主的 TS-private 成员**（运行时可取，不在公开契约上）：
-  `sessionPersistence.locate()` / `.root`（宿主 `packages/session/session-persistence-jsonl/src/index.ts`
-  的 `private locate` / `private root`）与浏览器侧 `uiWorkspace.mainReference` / `.clearMain()`
-  （宿主 `packages/client/ui-workspace/src/client/navigation.ts`）。宿主改名 = 删除退化成
-  `delete-unsupported`、删完不回主页；`uiWorkspace` 那处已用可选链兜住。
-  快照 `SessionPersistenceSnapshot.location` 是更正当的来源，**待确认**是否每个已落盘会话都带它。
 - **三处依赖宿主的 TS-private 成员**（`private` 只是类型遮蔽，运行时方法仍在实例上）：
   `sessionPersistence.locate()` / `.root`（宿主 `packages/session/session-persistence-jsonl/src/index.ts`
   的 `private locate` / `private root`）、`workspaceRegistry.stopSessionActivity()`（宿主
@@ -205,6 +201,15 @@ pnpm test        = node scripts/build.mjs（无独立测试目录：本包没有
   `packages/client/ui-workspace/src/client/navigation.ts`，已用可选链兜住）。宿主改名 = 删除退化成
   `delete-unsupported`、删完不回主页。快照 `SessionPersistenceSnapshot.location` 是更正当的路径来源，
   **待确认**是否每个已落盘会话都带它。
+- **契约目录是摘要，别拿"没列出来"当"运行时没有"**：2026-12-03 在运行实例里查
+  `Service.listService`：`sessionPersistence` 只列 `identity / create / open / flush / stat / list`，
+  `uiWorkspace` 只列 `openSession … createDirectory`（没有 `clearMain` / `mainReference`），
+  而 `sessions` 的目录连 `ISessions` 明写的 `refresh` 都没列。所以上一条仍是**实现细节依赖**：
+  升宿主后要实测「删一个会话」与「删完不留在主页」，只跑类型检查不算验过。
+- **`contextMenus` 不在 client Service 目录里**：源码是宿主
+  `packages/client/ui-context-menu/src/client/index.ts:138` 的 `ctx.provide('contextMenus', …)`，
+  而 2026-12-03 查到的目录只有 `layout / locale / sessions / slots / theme / timer / uiWorkspace / workspaces`。
+  菜单里最终以 footer action 还是旧 Slot 行出现，只能到界面上确认——本轮没确认（**待确认**）。
 - **收尾借用 `unarchiveSession` / `unpinSession` 是安全的**：宿主这两个方法不检查会话是否存在、
   id 不在集合里就不写（幂等），所以删完拿来摘残留 id 正当；`entity.detachSession()` 同理走 try/catch 只记 warning。
 - **`warnings` 不进结果横幅**：`cleanupRegistry` 的收尾失败只在 `DeletePayload.warnings` 里，
@@ -217,3 +222,21 @@ pnpm test        = node scripts/build.mjs（无独立测试目录：本包没有
   `src/client/lib` 是历史称呼（源码目录不得叫 `lib/`，见 [CONTRIBUTING](../CONTRIBUTING.md#标准目录结构)）。
 - 图标 SVG 尚无 `role="img"` / `aria-label`（本仓库约定，[CONTRIBUTING](../CONTRIBUTING.md#展示元信息localejson)
   已记录为待补），别让检查脚本之外的人以为它已合规。
+- **别把历史素材当现势证据**：`assets/screenshot-sessions.png` 随移植提交（`29f51a6`，2026-12-01），
+  截自上游作者 CoolTea 的环境，宿主外壳文字已漂移（图里「内置插件」，0.2.3-alpha.3 已是「插件管理」），
+  截图所用 DSH 版本未登记。上游素材的仓库地址与版本号同样**待确认**（2026-12-03 试取
+  `github.com/CoolTea/dsh-cool-session` 是 404），`MIT` 只是根 README 致谢的转述。逐条口径在
+  [README.md](README.md) 的「许可证与致谢」与 [docs/DETAIL.zh.md](docs/DETAIL.zh.md) /
+  [docs/DETAIL.md](docs/DETAIL.md) 的「界面预览」。
+- **本目录就以 `link:` 挂在开发用 profile 上**（2026-12-03 核对：DSH `0.2.3-alpha.3`、home
+  `D:\deepseek-harness-home`、profile `web`，`profiles/web/package.json` 里
+  `"@jie2gg/dsh-plugin-session-manager": "link:D:/deepseek-harness-plugins/session-manager"`）：
+  host 行 `include:session-manager` 是 enabled + active，`settings.section` 的在册 occupants 是
+  `general 0 / models 10 / session-manager.sessions 12（registrant session-manager/client，active）/
+  plugins 15 / agent-presets 20 / remote-connection 25 / auth-users 30`。所以改 `src/client/**` 后
+  `pnpm run build` + 刷新页面就见效，改 `src/host/**` 必须重启面板才换。
+- **端到端删除本轮仍未实测**：路由自己没有登录门，匿名 POST 被宿主认证拦下
+  （2026-12-03 实测 `401 {"error":"unauthorized"}`），`cordis_inspect` 又只读、不能调业务方法，
+  所以 stop-then-delete 这条链目前只有源码级证据。要验就在已登录页面里点一次，或带 Cookie 打这条路由。
+  同一 profile 还留着曾用名行 `include:webauth`（`link:` 指向已改名的 `webauth/` 目录）——
+  那是宿主 profile 的卫生问题，与本插件无关。

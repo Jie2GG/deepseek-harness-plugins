@@ -7,6 +7,17 @@ bump `version`, it accumulates under `Unreleased` below until a user-authorized 
 
 ## [Unreleased]
 
+- **Changed**: the documentation was re-checked against reality instead of against its own history. The
+  interface preview is now introduced as what it actually is — a capture from the original author's environment
+  that arrived with the 0.0.1 port, whose shell labels have since drifted (the picture says 「内置插件」, the
+  current line says 「插件管理」 / **Plugins**), so only the part this plugin draws may be read as current, and
+  the way to refresh the picture is spelled out. The Settings navigation position, the persistence and workspace
+  contracts and the authentication boundary of the delete routes were checked against a running
+  DSH 0.2.3-alpha.3 instance (the plugin row mounts active, `session-manager.sessions` sits between Models and
+  Plugins, an anonymous request to the route answers 401), and the on-disk layout example was taken from that
+  instance's own directory. Provenance this repository never recorded — the upstream repository URL, the version
+  the port was cut from, and a license copy for the two vendored files — is now stated as unverified rather than
+  implied, along with the icon still lacking the repository's accessibility attributes.
 - **Changed**: the plugin's documentation was rewritten and completed — the user-facing detail pages
   (English + Chinese), the developer README, and a new AI-only `CODEMAP.md`. The Settings page is now named by
   the label it actually draws (会话管理 / **Sessions**); the delete behavior is described the way the code

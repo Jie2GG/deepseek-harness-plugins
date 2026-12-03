@@ -18,7 +18,7 @@ and do it through a bulk entry point that neither mis-deletes nor deletes half o
 
 | Where | After installing |
 | --- | --- |
-| Settings navigation | A new **Sessions** entry (ordered between Models and Built-in plugins) with an archive-box glyph instead of the default gear |
+| Settings navigation | A new **Sessions** entry (ordered after Models and before Plugins) with an archive-box glyph instead of the default gear |
 | Settings → **Sessions** | A session table: search box, two filter dropdowns, a select-all checkbox, and per-row Archive / Unarchive and Delete |
 | The workspace's session menu | A new red **Delete session** row with a trash glyph, placed after the shipped Archive row, separated by a divider |
 | Both delete paths | Both ask for confirmation; the dialogs use the shell's own modal chrome, and cancelling or closing touches nothing on disk |
@@ -133,8 +133,10 @@ directory as usual. Wiping an instance's session data means clearing the Host's 
 ## Where the data lives
 
 - The **Host owns** the session files: under the default profile they live in `sessions/` inside the DSH home
-  directory, grouped by the session's working directory (a session with none falls under `_no-cwd`), one
-  directory per session. The plugin never moves, renames, or keeps its own copy of that bookkeeping.
+  directory, grouped by the session's working directory — one escaped name per directory (this plugin's own
+  repository appears as `--D-deepseek-harness-plugins--`), and a session with no working directory falls under
+  `_no-cwd` — one directory per session. The plugin never moves, renames, or keeps its own copy of that
+  bookkeeping.
 - A delete removes exactly one **verified** session directory (its log and companion files) beneath the Host's
    session root, and only ever works inside that root; a directory that fails verification is refused rather
    than deleted "as the request asked".
@@ -149,6 +151,10 @@ directory as usual. Wiping an instance's session data means clearing the Host's 
   and batch requests are count-capped, so one page cannot pin the Host.
 - No new privilege and no wider write surface: the only destructive thing this plugin does is remove a session
   directory the Host itself owns — always confirmed, always stopped first, always verified first.
+- These routes carry **no sign-in check of their own**, only the same-origin rule. When the instance sits behind an
+  authentication plugin, an unauthenticated call is stopped by that gate first (observed on this machine on
+  2026-12-03: an anonymous POST answers `401 {"error":"unauthorized"}`); the page gets through because it sends
+  its own login cookie.
 
 ## Limits and known edges
 
@@ -169,6 +175,24 @@ two sessions selected, so **Archive selected** and **Delete selected** appear at
 title, workspace, date, state and its inline actions, and the navigation entry carries the archive-box glyph.
 
 ![Sessions page: search box, two filter dropdowns, selection with bulk actions, and the session table](../assets/screenshot-sessions.png)
+
+**Read this picture for what it actually is**: it arrived with the 0.0.1 port and was captured in the
+**original author's (CoolTea's) own environment** — the account in the bottom-left corner, those workspace names
+on the left (`dsh-cool-plugins`, `cooltea`, `cool-skills`) and the sessions dated 2026-11 are his. The DSH build
+used for the capture is not recorded in this repository (**待确认** / to be confirmed), and the shell's own
+navigation text has since drifted: the entry that reads "内置插件" in the picture is **Plugins** in the current
+0.2.3-alpha.3 line. So:
+
+- **Trustworthy**: the parts this plugin draws itself — the search box, the two filter dropdowns, "N selected"
+  with **Archive selected** / **Delete selected** on the right, the three column headers (Session / Status /
+  Actions), the per-row Archive and Delete, the date and the three state colors, and the archive-box glyph on the
+  navigation entry. Each of those matches the current implementation.
+- **Not evidence**: the rest of the shell's labels and entries (they change with the DSH release) and the session
+  data in the picture itself.
+- **To refresh it**: install the plugin into a profile, restart the panel, capture by hand (2560×1640 is the
+  scale used here), archive the result under `artifacts/<version>/`, then replace
+  `assets/screenshot-sessions.png` and update this section in both DETAIL documents — this package has no
+  `tests/live/`, so there is no scripted screenshot to run.
 
 ## Port origin and license
 
