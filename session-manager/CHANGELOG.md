@@ -7,6 +7,16 @@ bump `version`, it accumulates under `Unreleased` below until a user-authorized 
 
 ## [Unreleased]
 
+- **Changed**: the plugin's documentation was rewritten and completed — the user-facing detail pages
+  (English + Chinese), the developer README, and a new AI-only `CODEMAP.md`. The Settings page is now named by
+  the label it actually draws (会话管理 / **Sessions**); the delete behavior is described the way the code
+  performs it (the subagent tree is walked at every level rather than one generation, every directory is
+  verified before any work is stopped, and sessions forked from a session are not dragged along); what an
+  uninstall leaves behind is stated explicitly — this plugin owns no storage, credentials or cache, so removing
+  it only takes the routes and the interface away, while sessions you deleted do not come back; a table of every
+  refusal the surfaces can show, and the interface preview image, were added; and the stale-Host case is
+  described accurately — a missing batch route falls back to single deletions silently, only a 405 on the single
+  route prompts a DSH restart. The Chinese Settings description carries the same label correction.
 - **Removed**: `package.json` no longer declares `dsh.compatibility` (the `dsh` range and
   `profiles: ["web"]`). DSH evaluates compatibility from `engines.dsh` alone, so that field
   was never read — it just repeated the same range and risked being mistaken for an
