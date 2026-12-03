@@ -401,8 +401,8 @@ AI 仍必须打开源文件核对。
   而不是要求 AI 去读长篇架构说明。
 - 存量处置：`auth` 的 `docs/ARCHITECTURE.md` 保留人类阅读用途，不迁移、不改写；AI 要用的定位信息
   （入口、宿主接缝、模块 → 文件 → 测试）写进该插件的 `CODEMAP.md`，需要细节时一行指向 ARCHITECTURE。
-  ssh 与 `auth`（原 webauth）已在 2026-12 补上 `CODEMAP.md`（按规范各自保持单页，没有铺开
-  `docs/codemap/`）；session-manager 仍**推荐**在下一次涉及结构的改动时补，不必预先铺开目录。
+  ssh、`auth`（原 webauth）与 session-manager 已在 2026-12 各自补上 `CODEMAP.md`（按规范三份都保持单页，
+  没有铺开 `docs/codemap/`）；简单插件不必预先铺开目录，一份 `CODEMAP.md` 就够。
 
 ### AI 使用地图的强制流程
 
