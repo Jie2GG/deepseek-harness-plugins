@@ -208,6 +208,25 @@ test('question answering is ownership-scoped; the deployment account page stays 
     assert.equal(await policy.authorize(alice, method, { args: { sessionId: 'b' } }), false)
     assert.equal(await policy.authorize(alice, method, { args: {} }), false)
   }
+  // 计时提问的**前台接手**是一条 Remote **流**（`@Remote({ mode: 'stream' })`）：客户端在挂上作答通道
+  // 之前要先等它的首帧，所以流被拒就等于提问卡片永远答不上。它必须和一元作答走同一条归属判定。
+  const streamCases = [
+    [{ agentId: 'a' }, true], [{ agentId: 'b' }, false],
+    [{ sessionId: 'a' }, true], [{ sessionId: 'b' }, false],
+    [{}, false],
+  ]
+  for (const [args, granted] of streamCases) {
+    assert.equal(await policy.authorize(alice, 'userQuestions/attachWait', { args }, true), granted,
+      `attachWait 流按 ${JSON.stringify(args)} 归属裁决`)
+  }
+  // 位置数组形态（Typert 对纯位置方法发元组）：首参就是 agent 作用域载体 = SessionId。
+  assert.equal(await policy.authorize(alice, 'userQuestions/attachWait', { args: ['a', 'call-1'] }, true), true)
+  assert.equal(await policy.authorize(alice, 'userQuestions/attachWait', { args: ['b', 'call-1'] }, true), false)
+  assert.equal(await policy.authorize(alice, 'userQuestions/attachWait', { args: [] }, true), false)
+  assert.equal(await policy.authorize(alice, 'userQuestions/answer', { args: ['a', 'call-1', { answers: [] }] }, true), false,
+    'answer 是一元作答，不当作流开放')
+  assert.equal(await policy.authorize(alice, 'userQuestions/answer', { args: ['a', 'call-1', {}] }), true,
+    '一元作答也接受位置数组形态（首参属于自己）')
   // Q7：原生账户页读写的是部署者的 DeepSeek 账号与钱包，普通用户一律拒绝（余额走 balanceQuery）。
   for (const method of ['account/getProfile', 'account/getBalance', 'account/watch', 'account/signOut', 'account/startSignIn', 'account/ackBonusNotified']) {
     assert.equal(await policy.authorize(alice, method, { args: {} }), false)

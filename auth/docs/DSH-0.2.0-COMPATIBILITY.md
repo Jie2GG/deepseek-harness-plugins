@@ -22,7 +22,7 @@
 | DSH 版本 | 判定 | 通过 / 总数 | 证据与说明 |
 | --- | --- | --- | --- |
 | `0.2.3-alpha.3` | ✅ 实测通过 | 端到端 **31/31**；真实浏览器 **58/58** | `engines.dsh` 的下界。命令 `node tests/live/auth-live-check.mjs`（一次性 CLI + profile + 真实例）与 `node tests/live/ui-cdp-check.mjs`；结果口径见 [../CHANGELOG.md](../CHANGELOG.md) 的 `0.1.0` 验收表与 [SECURITY-VERIFICATION.md](SECURITY-VERIFICATION.md) §1 |
-| `>=0.2.3-alpha.3 <0.3.0` 其余版本 | ✅ 声明支持，按线实测 | 离线套件 **160/160** | 离线替身 `tests/helpers/host023.mjs` 复刻 0.2.3 的 waterfall → 路由 → 凭据准入 → 派发顺序；**升级宿主后仍要重跑一次真实例验收**，替身跟不住宿主内部顺序的变化 |
+| `>=0.2.3-alpha.3 <0.3.0` 其余版本 | ✅ 声明支持，按线实测 | 离线套件 **162/162** | 离线替身 `tests/helpers/host023.mjs` 复刻 0.2.3 的 waterfall → 路由 → 凭据准入 → 派发顺序；替身**不建模 Peer 身份**，提问应答的 `$events/result` 同主 Peer 判定只能靠 `tests/ask-answer-peer.test.mjs` 的真实 http + ws 链路锁；**升级宿主后仍要重跑一次真实例验收**，替身跟不住宿主内部顺序的变化 |
 | `0.2.0` / `0.2.1` / `0.2.2-rc.1` | ⚠️ 历史证据，现不支持 | 当时 38 项（上游 `live-020-check.mjs`） | 这几行是上游 0.7.0 线的记录，保留作为**端点面与威胁模型**的证据；按现在的接缝它们装不上或起不来（见 §1） |
 | `0.1.x` | ❌ | — | 双传输线时代；见 [DSH-0.1.5-COMPATIBILITY.md](DSH-0.1.5-COMPATIBILITY.md)（归档） |
 

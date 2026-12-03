@@ -990,6 +990,17 @@ check('DEPLOY', '登录失败锁定按源 IP（反向代理下聚合，README �
   check('WS-ISO', '$events/result 不接受未被投递过的事件（无形状退档）', r.status === 403, 'status=' + r.status)
   const source = readFileSync(new URL('../lib/modern-gateway.js', import.meta.url), 'utf8')
   check('WS-ISO', '退档形状校验已从源码移除', !source.includes('mine.length === 0'))
+  // 应答不仅要"被判为可答"，还要**答得出去**：0.2.3 宿主把 `$events/result` 绑到持有事件流的那个 Peer。
+  // 本插件自铸的 ownerPeer 只在"浏览器没有宿主 token Cookie"时才等于事件流属主；用过 `?token=` 入口 URL 后
+  // 属主是基线 token 插件的浏览器 Peer，用错 Peer → `gateway/interactions-forbidden` → 客户端中止事件流
+  // generation（表现就是「提交回答 → 断线重新连接 → 回答丢失」）。端到端锁在 tests/ask-answer-peer.test.mjs。
+  const policySource = readFileSync(new URL('../lib/modern-policy.js', import.meta.url), 'utf8')
+  check('WS-ISO', '应答与代答都骑宿主为该连接准入的 Peer（handleUpgrade 收 admittedPeer → correlation.peer）',
+    source.includes('admittedPeer') && source.includes('correlation.peer')
+    && source.includes('handler.fetch(request, dispatchPeer)') && source.includes('releaseWaterfall(correlation.clientId')
+    && /releaseWaterfall\([^)]*correlation\.peer/.test(source))
+  check('WS-ISO', '计时提问的前台接手流按会话归属开放（漏登记会让提问卡片答不上）',
+    policySource.includes("'userQuestions/attachWait'"))
 }
 
 const failed = results.filter((r) => !r.pass)

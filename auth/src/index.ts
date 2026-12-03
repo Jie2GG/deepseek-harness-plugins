@@ -3095,7 +3095,7 @@ const COOKIE_NAME = 'auth_' + (() => {
     // 0.2.3 的 `webserver/upgrade` 是**五元** waterfall：宿主先准入，再把 admittedPeer 与
     // `next` 一起交给监听器。签名少一个参数就会把 peer 当成 next 传给网关，
     // 表现为直通分支同步抛错、socket 被销毁、mux 客户端只看到「closed early」（0.2.3-alpha.3 实测踩过）。
-    const gateUp = (req: IncomingMessage, socket: Duplex, head: Buffer, _admittedPeer: unknown, next: () => Promise<void>): void => {
+    const gateUp = (req: IncomingMessage, socket: Duplex, head: Buffer, admittedPeer: unknown, next: () => Promise<void>): void => {
       try {
         const pathname = pathnameOf(req.url)
         if (pathname === '/auth' || pathname.startsWith('/auth/') || !state.ready) {
@@ -3111,7 +3111,9 @@ const COOKIE_NAME = 'auth_' + (() => {
         //     必须被识别并直通宿主，`DSH_AUTH_MUX_PROXY=0` 为排障退避（退避后泄漏会重现）。
         //   - 其他升级路径 → 按 `upgrade` 策略裁决（默认仅管理员，`uiAuth.registerPolicy()` 可逐条放开），
         //     并在连接存续期内监视登录态失效后主动断开。
-        modern.handleUpgrade(req, socket, head, next)
+        // 宿主的 admittedPeer 必须一起交给网关：mux 代理要把它记进相关性，`$events/result`
+        // 的提问/审批应答才会以宿主认可的同一个 Peer 派发（否则宿主拒收，界面「提交 → 断线重连」）。
+        modern.handleUpgrade(req, socket, head, next, admittedPeer)
         return
       } catch (err) {
         try { socket.destroy() } catch (e) { /* ignore */ }

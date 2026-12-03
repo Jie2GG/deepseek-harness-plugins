@@ -43,6 +43,12 @@ export interface StreamCorrelation {
   clientId?: string
   /** Login-token hash of the generation that owns this stream (set by the gateway). */
   login?: string
+  /**
+   * The Peer the **host** admitted for this connection's upgrade. Opaque to the policy layer
+   * (the gateway owns it): DSH 0.2.3 binds a `$events/result` reply to the Peer that holds the
+   * event stream, so the gateway must dispatch the answer with this Peer and not with its own.
+   */
+  peer?: unknown
   events: Set<string>
 }
 
@@ -158,6 +164,17 @@ export function createModernPolicy(owners: OwnershipLookup, options: ModernPolic
   }
   /** An agent-scoped verb is authorized by the Session that owns the agent. */
   const agent = (principal: Principal, args: JsonObject): boolean => session(principal, args.agentId)
+  /**
+   * 交互式提问（作答 `answer`、计时前台接手 `attachWait`）按会话归属放行。线上证据取任一即可：
+   * 命名 `agentId`（agent 作用域载体就是 SessionId）、命名 `sessionId`，或**位置数组首参**
+   * （Typert 对纯位置方法发的是元组）；拿不出可核对的 id 仍然是被拒的（fail-closed）。
+   */
+  const interactive = (principal: Principal, args: JsonObject, raw: unknown): boolean => {
+    const request = requestOf(args)
+    const positional = Array.isArray(raw) ? raw[0] : undefined
+    return [args.agentId, request.sessionId, args.sessionId, positional]
+      .some(id => session(principal, id))
+  }
 
   function authorizeSession(args: JsonObject, principal: Principal): boolean {
     const request = requestOf(args)
@@ -199,6 +216,10 @@ export function createModernPolicy(owners: OwnershipLookup, options: ModernPolic
         if (endpoint === 'session/follow') return authorizeSession(args, principal)
         if (endpoint === 'workspace/follow') return true
         if (endpoint === 'workspaceFiles/changes') return session(principal, args.workspaceFileScopeId)
+        // 计时提问的前台接手是 **agent 作用域的流**，早先只登记了一元作答，于是普通用户一开这条流
+        // 就被拒（实测：`auth/forbidden`）——客户端 `answerQuestion` 在**挂上作答通道之前**要先等这条流
+        // 的首帧，所以提问卡片出现了却永远答不上，监听器直接 reject。归属与一元作答同一条规则。
+        if (endpoint === 'userQuestions/attachWait') return interactive(principal, args, raw)
         return false
       }
       if (endpoint === '$events/result') {
@@ -216,7 +237,7 @@ export function createModernPolicy(owners: OwnershipLookup, options: ModernPolic
       if (endpoint === 'permissionPresets/catalog') return true
       // 交互式提问（作答 / 等待）本质属于某个会话：agentId 或 sessionId 任一属于请求者即放行。
       if (SESSION_INTERACTIVE.has(endpoint)) {
-        return agent(principal, args) || session(principal, request.sessionId ?? args.sessionId)
+        return interactive(principal, args, raw)
       }
       // 文档预览（Q8：用户 + 会话 + 工作区三重归属）。宿主以 workspaceFileScope（SessionId）
       // 解析路径，所以该 scope 必须属于请求者；入参若另给 workspaceId，其归属也必须一致。

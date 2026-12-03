@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | 登录门（页面 302 / 接口 401 / 升级销毁 / 初始化期 503） | ✅ | `tests/security-suite.mjs` HTTP / DEPLOY 分类 |
 | 口令 + TOTP + 通行密钥三条登录路径、登录矩阵定稿 | ✅ | AUTH / TOTP / SESSION 分类；`tests/live/live-passkey-check.mjs` |
-| 按登录用户的会话、工作区、审批与实时事件隔离 | ✅ | AUTHZ / WS-ISO 分类（逐帧归属 20 项） |
+| 按登录用户的会话、工作区、审批与实时事件隔离 | ✅ | AUTHZ / WS-ISO 分类（逐帧归属 22 项）+ `tests/ask-answer-peer.test.mjs`（应答按宿主准入的 Peer 派发） |
 | 私有模型配置与 API Key 的信封加密、按用户 provider 路由、目录裁剪 | ✅ | PROFILE 分类 + `tests/profile-*.test.mjs`、`tests/user-routes.test.mjs` |
 | 审计（JSONL）与中英双语文案 | ✅ | INFO / I18N 分类、`tests/i18n.test.mjs` |
 | 自助注册 / 邀请码 / 模型分享 / 邮箱字段下线（含不可逆清理） | ✅ | REG / SHARE 分类（404 断言） |

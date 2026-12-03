@@ -45,6 +45,7 @@ const STEPS = [
   { name: 'profile 键表单测', argv: ['node', '--test', 'tests/profile-keys.test.mjs'] },
   { name: 'user routes 单测', argv: ['node', '--test', 'tests/user-routes.test.mjs'] },
   { name: 'gateway 响应桥单测', argv: ['node', '--test', 'tests/modern-gateway-response.test.mjs'] },
+  { name: '提问应答的 Peer 归属（mux 代理端到端）', argv: ['node', '--test', 'tests/ask-answer-peer.test.mjs'] },
   { name: 'i18n 词典与替换单测', argv: ['node', '--test', 'tests/i18n.test.mjs'] },
   { name: '独立状态目录（0.7.2 行为）', argv: ['node', '--test', 'tests/state-directory.test.mjs'] },
   { name: '更名迁移（webauth → auth）回归', argv: ['node', '--test', 'tests/namespace-migration.test.mjs'] },

@@ -7,6 +7,34 @@
 
 ## Unreleased
 
+- **Fixed**（提问 / 审批应答「提交 → 断线重新连接 → 回答丢失」）：宿主 0.2.3 把一次 `$events/result` 应答绑到
+  **持有该事件流的同一个 Peer**（`api/gateway`：`client.peer !== peer` → `gateway/interactions-forbidden`），
+  而它给一次连接选 Peer 走的是**凭据校验器链**（按登记顺序取第一个 live peer）：基线
+  `host-authentication-token` 比本插件先登记，浏览器只要打开过服务打印的 `?token=` 入口 URL，它的
+  `dsh-auth-*` Cookie 就先命中，事件流的属主 Peer 就是宿主自己的浏览器 Peer；本插件却始终把拦下来的应答
+  用自铸的 ownerPeer 进程内派发，于是宿主一律拒收，客户端 `ClientRemoteEvents.answer()` 随即抛错中止
+  `$events` generation —— 界面表现就是"大模型提问 → 用户点提交 → 断线重新连接 → 回答丢失"，
+  提问、沙箱审批、计划审阅三条路共用这一条链，全部中招。现在 `webserver/upgrade` 的第 4 元 `admittedPeer`
+  会被记进该连接的 mux 相关性（`StreamCorrelation.peer`），`$events/result` 与"替被隐藏的接收方释放 `next`"
+  都照它派发；宿主不给 `admittedPeer`（旧签名）时退回 ownerPeer，行为不变。**严格相关性闸门没有被放宽**：
+  未被投递过的 eventId 仍然 403 且不触达宿主。
+  同一条链上还有第二个坑：计时提问的**前台接手** `userQuestions/attachWait` 本体是一条 Remote **流**，
+  流那侧的白名单却只登记了 `$events` / `session/control` / `session/follow` / `workspace/follow` /
+  `workspaceFiles/changes`（原单测只断言了一元分支，所以看着像覆盖过了）——客户端在挂上作答通道之前要先等
+  这条流的首帧，普通用户一开流就被拒（`auth/forbidden`），提问卡片出现了却永远答不上。现按会话归属放行
+  （命名 `agentId` / `sessionId` 与位置数组首参三种线上形态都认，拿不出证据仍然拒绝），并抽出 `interactive()`
+  让一元作答与接手流共用同一条归属判定。
+  回归锁：新增 `tests/ask-answer-peer.test.mjs`（真实 http + ws 复刻宿主凭据链与「同主 Peer」判定，6 例，
+  **在未修复的构建上 4 例红**；另 2 例是"仅插件 Cookie"与"旧宿主不给 `admittedPeer`"的向后兼容对照，
+  修复前后都绿）并登记进 `scripts/test.mjs`；`tests/modern-policy.test.mjs` 补 attachWait 的**流**判定
+  （未修复时随 `attachWait 流按 {"agentId":"a"} 归属裁决` 转红）与位置数组用例；`tests/security-suite.mjs`
+  WS-ISO 补 2 条接线契约。本轮验证：`npm run check` 两套 tsconfig 零错误、`npm test` **25/25 步全绿**
+  （安全套件 **162/162、17 分类**、新套件 6/6），`node scripts/check-manifest.mjs` **78 条通过**、
+  `node scripts/check-repo-docs.mjs` 通过（仅本机 `core.symlinks=false` 的 CLAUDE.md WARN）、
+  `npx markdownlint-cli2` 9 文件 0 issue，`node scripts/docs-matrix.mjs` 已按套件导出的 JSON 重建
+  [docs/SECURITY-VERIFICATION.md](docs/SECURITY-VERIFICATION.md) §2。
+  文档同步：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §3 的派发口径、[docs/SECURITY.md](docs/SECURITY.md) §6
+  的两行白名单与 §10 的"Peer 由谁铸"、[../CODEMAP.md](CODEMAP.md) 的关键流程 / 测试位置 / 两条陷阱。
 - **Added**（补文档轮）：`docs/` 在 `webauth → auth` 改名后整目录是空的（详情文档、架构、安全、运维全缺，
   插件详情页因此开不出正文），本轮按仓库规范补齐 **14 份**：现势 10 份（`INDEX.md` 角色导航、
   `DETAIL.md` / `DETAIL.zh.md` 详情页正文、`ARCHITECTURE.md`、`SECURITY.md`、`SECURITY-VERIFICATION.md`、

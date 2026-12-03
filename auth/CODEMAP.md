@@ -72,16 +72,20 @@
 | mux 逐帧隔离 | `webserver/upgrade` → 代理 → `policy.frame()`（上行订阅 / 下行裁剪，`DSH_AUTH_MUX_PROXY=0` 退避） | [docs/SECURITY.md](docs/SECURITY.md) |
 | 私有 Key 解锁与重包裹 | `profileUnlock` → `KekRegistry` → `ProfileService.changePassword` → `sealUnder/openUnder` | [docs/RBAC-MODEL-PROFILES.md](docs/RBAC-MODEL-PROFILES.md) |
 | 按用户模型路由 | `ctx.inject(['llm'])` → `user-routes.createDeepSeekRegistrar` → 每用户一条 provider 路由 | 同上 + `src/user-routes.ts` |
+| 提问 / 审批应答（waterfall 回答） | `policy.frame()` 投递 `waterfall` 时登记 eventId，相关性另存宿主升级给的 `admittedPeer` → 客户端 POST `/api/$events/result` → `handleHttp` 严格相关性 → **以该相关性的 Peer** 经 `createSharedFetchHandler('/api')` 进程内派发；被隐藏的接收方由 `releaseWaterfall()` 代答 `next`（同一个 Peer） | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §3、[docs/SECURITY.md](docs/SECURITY.md) §6 与 §10 |
 
 ## 测试与门禁位置
 
 - 门禁清单：`scripts/test.mjs`（先 `npm run build`，再语法检查 + 全套离线回归，首个失败即停）。
 - 离线主力：`tests/host-smoke.mjs`（闸门/用户/会话/审计/改名/清理器）、`tests/security-suite.mjs`
-  （分类矩阵 160 项）、`tests/login-page-check.mjs`（登录页与 passkey 面）、`tests/namespace-migration.test.mjs`
-  （更名迁移）、`tests/state-directory.test.mjs`（状态目录隔离）、`tests/*profile*`、`tests/modern-*`、
+  （分类矩阵 162 项）、`tests/login-page-check.mjs`（登录页与 passkey 面）、`tests/namespace-migration.test.mjs`
+  （更名迁移）、`tests/state-directory.test.mjs`（状态目录隔离）、`tests/ask-answer-peer.test.mjs`
+  （**真实 http + ws** 驱动 mux 代理：应答必须按宿主准入的 Peer 派发、未投递过的 eventId 仍 403、
+  旧宿主不给 `admittedPeer` 时退回 ownerPeer）、`tests/*profile*`、`tests/modern-*`、
   `tests/i18n.test.mjs`、`tests/whale-artwork.test.mjs`（美术快照 sha256 钉住）。
 - 替身：`tests/helpers/host023.mjs` 复刻 0.2.3 宿主的 waterfall → 路由 → 凭据准入 → 派发顺序；
   假 credentials / 假 fs 就在各测试文件顶部。
+  替身不建模 Peer 身份，**提问应答只能靠 `tests/ask-answer-peer.test.mjs` 那条真实链路**才锁得住。
 - 真实环境（不进门禁，按风险抽跑）：`tests/live/auth-live-check.mjs`（一次性 CLI + profile + 真实例，
   环境变量 `AUTH_LIVE_PORT` / `AUTH_LIVE_ROOT`）、`tests/live/ui-cdp-check.mjs`。
 - 契约核对：`node scripts/check-manifest.mjs`（78 条：字段、locale 元信息、detail 文档与配图、icon、files、engines）。
@@ -89,6 +93,16 @@
 ## 陷阱清单
 
 - 客户端只挂在**说明符恰为裸包名**的那一行上；把包拆成多行会让设置页随根行关闭而消失。
+- **应答要用对 Peer**：0.2.3 宿主对 `$events/result` 有"必须来自持有该事件流的同一个 Peer"的硬判定
+  （`api/gateway` 里 `client.peer !== peer` → `gateway/interactions-forbidden`），而它给一次连接选 Peer 走的是
+  **凭据校验器链**：基线 `host-authentication-token` 比本插件先登记，浏览器只要用过服务打印的 `?token=` 入口
+  URL，`dsh-auth-*` Cookie 就先命中，事件流的属主就是宿主的浏览器 Peer 而不是本插件自铸的 ownerPeer。
+  所以 `handleUpgrade` 的第 4 元 `admittedPeer` 必须一路传进相关性，应答与代答都照它派发；用错 Peer 的后果是
+  宿主拒收 → 客户端中止 `$events` generation → 界面「提交回答 → 断线重新连接 → 回答丢失」（提问 / 沙箱审批 /
+  计划审阅共用这一条路）。动派发点之前先跑 `tests/ask-answer-peer.test.mjs`。
+- **一元白名单不等于流白名单**：`authorize(..., stream=true)` 走的是另一条分支。`SESSION_INTERACTIVE` 里的
+  `userQuestions/attachWait` 本体是 Remote **流**，只有再登记进流那侧才真的放行；漏登记的后果是普通用户一开
+  这条流就被拒（`auth/forbidden`），而客户端在挂上作答通道之前要先等它的首帧 —— 提问卡片出现了却永远答不上。
 - `SCOPE` 同时决定凭据键前缀与 `RESERVED_RECORDS`（`ownership` / `invites` / `retired-users` /
   `profile-*` 都是保留用户名），改键名必须同时改 `model-profiles.ts` 的两个 scope 常量与迁移测试。
 - `KekRegistry` 只属于本次挂载：跨挂载不共享，改密必须重包裹，否则该用户私有配置永久解不开。

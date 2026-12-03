@@ -9,7 +9,7 @@
 | --- | --- |
 | 被验对象 | `@jie2gg/dsh-plugin-auth`（目录短名 `auth`，中文名「认证」），版本线 `0.1.0` + `Unreleased` 累计 |
 | 宿主线 | DSH `>=0.2.3-alpha.3 <0.3.0`（`engines.dsh` 是唯一准绳）；Node `^22.19.0 \|\| >=24.0.0` |
-| 主要证据 | 离线安全套件 `tests/security-suite.mjs`：**17 个分类、160 项断言**（§2 由脚本按 JSON 结果生成） |
+| 主要证据 | 离线安全套件 `tests/security-suite.mjs`：**17 个分类、162 项断言**（§2 由脚本按 JSON 结果生成） |
 | 运行环境 | `tests/helpers/host023.mjs` 复刻真实宿主的 waterfall → 路由匹配 → 凭据准入 → 派发顺序，配假的 `webServer` / `connection` / `fs` 与**真实密码学**（PBKDF2 / AES-GCM / TOTP 走 RFC 向量） |
 | 真机证据 | 最近一次完整记录在 [../CHANGELOG.md](../CHANGELOG.md) 的 `0.1.0` 验收表：真实浏览器核对 **58/58 PASS**（登录页 15 条 + 设置页 43 条，`tests/live/ui-cdp-check.mjs`）；端到端 `tests/live/auth-live-check.mjs` 与泄漏 A/B `tests/live/live-mux-leak.mjs` 另计 |
 | 本轮（文档重写）跑了什么 | 离线套件与打包契约**重跑**（§2 的数字就是这次的结果）；`tests/live/*` **未重跑**——本轮只改文档与截图落位，没有触碰运行时代码 |
@@ -17,11 +17,11 @@
 **读法**：§2 的每一行是一条**可执行的断言**，不是叙述性结论。判定口径是 fail-closed——
 断言"未登记即拒绝"的用例（AUTHZ / AVAIL / DEPLOY / RPC）通过，才说明新端点不会被默认放行。
 
-## 2. 测试矩阵与结果（160/160 通过）
+## 2. 测试矩阵与结果（162/162 通过）
 
 > 本节由 `node scripts/docs-matrix.mjs` 生成（内部：套件导出 `DSH_SUITE_JSON` → 本脚本重建），**以 JSON 结果为准**，
 > 不解析 stdout —— 逐项 dump 会混入插件日志，统计不可靠（曾因此得到错误总数与假 FAIL）。
-> 共 160 项，覆盖 17 个分类。
+> 共 162 项，覆盖 17 个分类。
 ### AUTH 路 AUTH（9 项，9/9 通过）
 
 | 用例 | 结果 |
@@ -242,7 +242,7 @@
 | Accept-Language: en 不改变鉴权结果（仍 401） | PASS |
 | 登录页（英文）不泄露密钥材料或存储键 | PASS |
 
-### WS-ISO 路 WebSocket 逐帧归属隔离（Issue #6）（20 项，20/20 通过）
+### WS-ISO 路 WebSocket 逐帧归属隔离（Issue #6）（22 项，22/22 通过）
 
 | 用例 | 结果 |
 |---|---|
@@ -266,10 +266,21 @@
 | PolicyRules 的五个 section 都有查询点（http/rpc/remote/stream/upgrade） | PASS |
 | $events/result 不接受未被投递过的事件（无形状退档） | PASS |
 | 退档形状校验已从源码移除 | PASS |
+| 应答与代答都骑宿主为该连接准入的 Peer（handleUpgrade 收 admittedPeer → correlation.peer） | PASS |
+| 计时提问的前台接手流按会话归属开放（漏登记会让提问卡片答不上） | PASS |
 
 ## 3. 验证过程中发现并修正的问题
 
-### 本轮（文档与地图以代码为准）
+### 本轮（提问 / 审批应答：提交即断线重连）
+
+| 项 | 现场表现 | 代码事实与处置 |
+| --- | --- | --- |
+| 应答派发用的 Peer | 大模型提问 → 用户点提交 → 界面「断线重新连接」，回答丢失（沙箱审批、计划审阅同受影响） | 宿主 0.2.3 把 `$events/result` 绑到**持有该事件流的同一个 Peer**（`client.peer !== peer` → `gateway/interactions-forbidden`），而宿主为一次连接选 Peer 走**凭据校验器链**：基线 `host-authentication-token` 先登记，浏览器用过 `?token=` 入口 URL 后其 `dsh-auth-*` Cookie 先命中，事件流属主就是宿主的浏览器 Peer。本插件却始终把应答用自铸的 ownerPeer 进程内派发 → 宿主必拒 → 客户端 `ClientRemoteEvents.answer()` 抛错中止 `$events` generation。现在把 `webserver/upgrade` 的 `admittedPeer` 记进 mux 相关性，应答与"替被隐藏的接收方释放 `next`"都照它派发（旧宿主不给该参数时退回 ownerPeer） |
+| 相关性闸门是否被放宽 | —— | 没有：判定仍是"本次登录确实被投递过那个 eventId"，只是**派发对象**换了；`ev-never-delivered` 仍然 403 且不触达宿主（新套件第 4 例） |
+| 计时提问的前台接手 | 普通用户能看到提问卡片，却永远答不上 | `userQuestions/attachWait` 本体是 Remote **流**，而流那侧的白名单只登记了 `$events` / `session/*` / `workspace/follow` / `workspaceFiles/changes`——客户端在挂上作答通道之前要先等这条流的首帧，开流被拒（`auth/forbidden`）就直接 reject。现按会话归属放行，命名 `agentId` / `sessionId` 与位置数组首参三种线上形态都认，拿不出证据仍拒绝 |
+| 为什么原先的测试没拦住 | `tests/modern-policy.test.mjs` 里那条"question answering is ownership-scoped"看着同时覆盖了 answer 与 attachWait | 它只调了**一元**分支（`authorize(...)` 不传 `stream`），流分支从未被断言；替身 `host023.mjs` 也不校验 Peer 身份。故新增 `tests/ask-answer-peer.test.mjs`（真实 http + ws 驱动 mux 代理）并在流侧补断言：在未修复的构建上新套件 **6 例中 4 例红**（另 2 例是"仅插件 Cookie"与"旧宿主不给 `admittedPeer`"的兼容对照，修复前后都绿），策略单测也随 `attachWait` 的流判定转红 |
+
+### 文档与地图以代码为准那一轮
 
 | 项 | 原说法 | 代码事实 |
 | --- | --- | --- |
@@ -286,8 +297,10 @@
 - **`$events/result` 的相关性判定**（Issue #2）：早期实现比对永不相等的 `clientId`，审批与提问必然 403，
   界面陷入「点击 → 重连 → 再点击」；一度放宽成"形状非空即放行"，又给了跨会话应答注入面。
   现在的口径是**严格属主绑定**：拿不出本次登录被投递过的 eventId 就拒绝（WS-ISO 分类覆盖）。
+  属主绑定之外还有**同主 Peer** 这一半：应答只有来自持有事件流的那个 Peer 才被宿主接受，
+  见上面「本轮」表的第一行与 `tests/ask-answer-peer.test.mjs`。
 - **mux 跨用户泄漏**（Issue #6）：宿主把所有工作区与会话推给每条连接，只在响应层过滤不够；
-  改为本插件透明代理 + 上行先授权、下行按归属裁帧（WS-ISO 20 项 + 真机 A/B `live-mux-leak.mjs`）。
+  改为本插件透明代理 + 上行先授权、下行按归属裁帧（WS-ISO 22 项 + 真机 A/B `live-mux-leak.mjs`）。
 - **第三方插件自带 HTTP 载体的非标准信封**（Issue #3）：曾因"信封畸形"在管理员放行**之前**被拒，
   导致其管理页整页不可达；现按形状泛化识别，只对管理员放行，普通用户仍走默认拒绝（HTTP / AUTHZ 分类）。
 - **宿主包解析**：`@deepseek-ai/dsh-llm-deepseek` 只存在于宿主进程的 `node_modules`，直接字面量动态导入

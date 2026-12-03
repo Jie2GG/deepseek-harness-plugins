@@ -81,8 +81,11 @@
 | 文件 | `workspaceFiles/*`、`officeToPdf/*`、`session/workspacePathApplications` | 按 `workspaceFileScopeId`（一个 SessionId）归属；`officeToPdf` 若另给 `workspaceId` 也要一致 |
 | 交互 | `userQuestions/answer`、`userQuestions/attachWait` | 带 agent 或会话的归属证据之一 |
 | 上下文 | `skills/list`、`fileReferences/list`、`sessionReferenceResolver/candidates`、`fileUploads/upload`、`commands/list`、`goals/*`、`messageFeedback/*`、`sessionFeedback/record` | 分别按 sessionId 或 agentId（agentId 本质是它的会话）裁决 |
-| 流 | `$events`、`session/control`、`workspace/follow`、`workspaceFiles/changes`、`session/follow` | 打开按 §3 的升级规则；内容按帧逐条裁（全局注册表类事件不下发） |
-| 应答 | `$events/result` | **严格相关性**：只有本次登录确实被投递过那个 eventId 才允许；没有任何"形状非空即放行"的退档 |
+| 流 | `$events`、`session/control`、`workspace/follow`、`workspaceFiles/changes`、`session/follow`、`userQuestions/attachWait` | 打开按 §3 的升级规则；内容按帧逐条裁（全局注册表类事件不下发） |
+| 应答 | `$events/result` | **严格相关性**：只有本次登录确实被投递过那个 eventId 才允许；没有任何"形状非空即放行"的退档。裁决通过后还要**以宿主为该连接准入的那个 Peer 派发**——0.2.3 的宿主把应答绑到持有事件流的同一个 Peer（见 §10），用错 Peer 会被宿主拒收 `gateway/interactions-forbidden` |
+
+> 「交互」行的 `userQuestions/attachWait`（计时提问的前台接手）本体是一条 Remote **流**，所以它也登记在
+> 上面的「流」行：客户端在挂上作答通道之前要先等这条流的首帧，开流被拒就等于提问卡片出现了却永远答不上。
 
 一律拒绝（默认管理员专属）：`account/*`（读的是部署者的账号与钱包）、`settings/mutate` 与 `settings/update`、
 `credentials/*`、插件安装 / 卸载 / 启停与 `pluginRegistryProbe/*`、`agentPresets/copy` 与 `deletePreset`、
@@ -109,7 +112,8 @@
 
 ## 8. 验收与证据
 
-- **离线**：`npm test`（`scripts/test.mjs` 的 24 步），其中安全套件 **17 个分类、160 项断言**全通过；
+- **离线**：`npm test`（`scripts/test.mjs` 的 25 步），其中安全套件 **17 个分类、162 项断言**全通过；
+  提问 / 审批应答的 Peer 归属另有端到端套件 `tests/ask-answer-peer.test.mjs`（真实 http + ws 复刻宿主凭据链）；
   逐项结果与复现见 [SECURITY-VERIFICATION.md](SECURITY-VERIFICATION.md)。
 - **真实实例**：`node tests/live/auth-live-check.mjs`（一次性 CLI + profile + 端到端）、
   `node tests/live/live-mux-leak.mjs`（双身份真实浏览器 A/B：`NO-LEAK` 退出 0、`LEAK` 与 `VOID` 退出 1）、
@@ -132,8 +136,13 @@ node tests/live/live-im-envelope-check.mjs  # 非标准信封第三方插件的 
 
 ## 10. 残余风险与加固建议
 
-1. **宿主 principal 是单机的**：所有登录共用一个 owner Peer，宿主自己"看得见"的总量仍是一份；
-   用户之间的可见性由本插件的裁决与投影保证。要真正多租户，需要宿主提供 per-user principal。
+1. **宿主 principal 是单机的**：宿主自己"看得见"的总量仍是一份，用户之间的可见性由本插件的裁决与投影保证。
+   要真正多租户，需要宿主提供 per-user principal。此外要注意 **Peer 由谁铸**：宿主给一次连接选 Peer 走的是
+   凭据校验器链（按登记顺序取第一个命中），基线 `host-authentication-token` 比本插件先登记——浏览器只要用过
+   服务打印的 `?token=` 入口 URL，它的 `dsh-auth-*` Cookie 就先命中，该连接的属主 Peer 就是宿主自己的浏览器
+   Peer 而不是本插件自铸的 ownerPeer。宿主对 `$events/result` 有"必须与事件流同主 Peer"的硬判定，
+   所以本插件把升级时拿到的 `admittedPeer` 记进该连接的 mux 相关性，应答与代答都照它派发
+   （端到端锁在 `tests/ask-answer-peer.test.mjs`）。
 2. **`stream` 段策略只在 mux 被代理时生效**：`DSH_AUTH_MUX_PROXY=0` 只用于排障，退避期间跨用户泄漏会重现。
 3. **TOTP 密钥明文存在凭据记录里**：拿到凭据存储的人可直接使用别人的动态码。请收紧宿主凭据文件与
    状态目录的权限；这是把宿主存储当信任根的必然结果。

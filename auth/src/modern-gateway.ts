@@ -19,6 +19,10 @@ import type { JsonObject, ModernPolicy, Principal, StreamCorrelation } from './m
  *   host by calling `next`; nothing reaches a host route without our decision;
  * - a plugin-authenticated request is bridged to the host in-process with a Peer created
  *   for the signed-in user, so the browser never holds the process launch token;
+ * - a `$events/result` answer is bridged with the Peer the **host** admitted for that login's
+ *   mux connection, because the 0.2.3 gateway binds an answer to the Peer holding the event
+ *   stream; answering with the plugin's own minted Peer is refused and the Client then tears
+ *   its event generation down (the「提交 → 断线重新连接」failure mode);
  * - unknown endpoints and unknown events fail closed for ordinary users;
  * - ownership is re-checked on every stream delivery and on logout/role change;
  * - a hidden waterfall recipient is released with `next` so an owner's
@@ -156,7 +160,19 @@ export interface ModernGateway {
    * - 其他升级路径 → 按 `upgrade` 策略裁决（默认仅管理员，可用 `registerPolicy` 逐条放开），
    *   并在连接存续期内监视登录态失效后主动断开。
    */
-  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, pass: () => void | Promise<void>): void
+  handleUpgrade(
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    pass: () => void | Promise<void>,
+    /**
+     * DSH 0.2.3 broadcasts `webserver/upgrade` **after** admitting the request, so this is the
+     * Peer the host picked for that connection (first live provider in the credential chain).
+     * The mux proxy must remember it: a `$events/result` answer only lands when it rides the
+     * same Peer that holds the event stream.
+     */
+    admittedPeer?: unknown,
+  ): void
   /**
    * 透明代理一次 mux 升级（Issue #6 根因修复）：帧原样转发，但丢弃非本人会话的帧，
    * 并登记已投递的事件 id（用于 `$events/result` 的严格属主绑定）。
@@ -165,7 +181,7 @@ export interface ModernGateway {
     req: IncomingMessage,
     socket: Duplex,
     head: Buffer,
-    info: { host: string; cookie: string | undefined; who: Principal },
+    info: { host: string; cookie: string | undefined; who: Principal; peer?: HostPeer },
   ): void
   /** 是否为我们自己代理上游连接（递归防护判定）。 */
   isOwnMuxProxyRequest(req: IncomingMessage): boolean
@@ -325,6 +341,7 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
     const admitted = prepare(req)
     if (admitted.status !== undefined) { json(res, admitted.status, { error: 'Access denied' }); return true }
     const who = admitted.who
+    let dispatchPeer: HostPeer = admitted.peer
     const url = new URL(req.url as string, 'http://local')
     const pathname = url.pathname
     const rule = extension('http', { pathname, method: req.method })
@@ -374,6 +391,8 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
     }
     if (endpoint === '$events/result') {
       const args = remoteArgs(envelope.payload)
+      const eventId = object(args) ? (args as JsonObject).eventId : undefined
+      const clientId = object(args) ? (args as JsonObject).clientId : undefined
       // 严格属主绑定：只有**本登录确实被投递过该事件**时才允许应答。相关性由 mux 代理在转发
       // waterfall 帧时填充（`policy.frame` 记录 eventId），因此这里不再有"看不到帧"的档位。
       // 历史教训：旧实现的 `correlation.clientId === args.clientId` 永远不可能成立（相关性对象里
@@ -382,17 +401,33 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
       // （不需要任何被投递的事件，只要填两个字符串）。现在帧观察是必然存在的（升级被本插件代理），
       // 所以退档已删除：拿不出被投递过的 eventId 就拒绝，fail-closed。
       const mine = [...correlations].filter(correlation => correlation.login === auth.loginKey(req))
-      allowed = object(args)
-        && nonempty((args as JsonObject).eventId)
-        && mine.some(correlation => correlation.events.has((args as JsonObject).eventId as string))
+      // `clientId` 只用来**认领是哪条连接在作答**（同一登录开着多个标签页时才有意义）：ready 帧之后
+      // 相关性里确实有 clientId 了，但它是偏好而不是条件——Issue #2 就是把这种认领当成了硬要求，
+      // 才把应答全判成 403。放行与否仍只看"本登录被投递过这个 eventId"。
+      const delivered = nonempty(eventId)
+        ? (nonempty(clientId)
+          ? mine.find(correlation => correlation.clientId === clientId && correlation.events.has(eventId))
+          : undefined) ?? mine.find(correlation => correlation.events.has(eventId))
+        : undefined
+      allowed = delivered !== undefined
+      // 判"能不能答"之后还得"答得出去"：0.2.3 宿主把一次 `$events/result` 绑到**持有该事件流的 Peer**
+      // （`api/gateway` 里 `client.peer !== peer` → `gateway/interactions-forbidden`）。宿主给一次连接
+      // 选 Peer 走的是**凭据校验器链**——基线 bundle 的 `host-authentication-token` 比本插件先登记，
+      // 浏览器只要用过 `?token=` 入口 URL，它的 `dsh-auth-*` Cookie 就先命中并给出宿主自己的浏览器 Peer，
+      // 于是事件流的属主 Peer 并不是本插件自铸的 ownerPeer。仍以 ownerPeer 派发这次应答会被宿主拒收，
+      // 客户端 `ClientRemoteEvents.answer()` 随即抛错中止 `$events` generation：表现为「提交提问回答 →
+      // 断线重新连接 → 回答丢失」，提问 / 审批 / 计划审阅全走这一条路。故改用**该连接被准入的 Peer**派发。
+      if (delivered?.peer !== undefined) dispatchPeer = delivered.peer as HostPeer
     } else {
       const rule = extension('rpc', endpoint)
       allowed = rule ? await rule.authorize(who, envelope.payload) : await policy.authorize(who, endpoint, envelope.payload)
     }
     if (!allowed) { json(res, 403, { error: 'Access denied' }); return true }
-    // Dispatch in-process with this user's Peer, exactly as the host's own `/api` route would
-    // after admitting the request. The response is parsed and re-serialized for ownership
-    // projection, so the host must hand back identity bytes: a compressed body cannot project.
+    // Dispatch in-process with a Peer, exactly as the host's own `/api` route would after
+    // admitting the request: normally the one minted for this signed-in user, except an event
+    // answer, which rides the Peer the host admitted for the answering connection (see above).
+    // The response is parsed and re-serialized for ownership projection, so the host must hand
+    // back identity bytes: a compressed body cannot project.
     const connection = ctx.get('connection') as NativeConnection
     const handler = connection.createSharedFetchHandler('/api')
     const headers: Record<string, string> = {}
@@ -407,7 +442,7 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
       const request = new Request(new URL(req.url as string, 'http://dsh.internal'), {
         method: 'POST', headers, body, signal: abort.signal,
       })
-      const response = await handler.fetch(request, admitted.peer)
+      const response = await handler.fetch(request, dispatchPeer)
       await respond(res, response, endpoint, async (value, attachments) => {
           const rule = endpoint === '$events/result' ? undefined : extension('rpc', endpoint)
           // A custom JSON projector cannot promise that detached byte attachments were
@@ -431,6 +466,7 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
     socket: Duplex,
     head: Buffer,
     pass: () => void | Promise<void>,
+    admittedPeer?: unknown,
   ): void {
     const admitted = prepare(req)
     const reject = (status: number): void => { socket.end(`HTTP/1.1 ${status} Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`) }
@@ -442,7 +478,10 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
       // 例外两条都必须直通宿主：① 我们自己的上游连接（带 nonce 头，否则自我递归）；
       // ② `DSH_AUTH_MUX_PROXY=0` 的排障退避（退避后跨用户泄漏会重现）。
       if (process.env.DSH_AUTH_MUX_PROXY === '0' || isOwnMuxProxyRequest(req)) { void pass(); return }
-      proxyMuxUpgrade(req, socket, head, { host: req.headers.host ?? '', cookie: req.headers.cookie, who })
+      proxyMuxUpgrade(req, socket, head, {
+        host: req.headers.host ?? '', cookie: req.headers.cookie, who,
+        ...(admittedPeer === undefined ? {} : { peer: admittedPeer as HostPeer }),
+      })
       return
     }
     const rule = extension('upgrade', { pathname })
@@ -514,18 +553,25 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
    * 被**隐藏**的 waterfall 接收方必须代替自己释放投递，否则属主的 `next` 会永远挂住
    * （宿主按扇出收齐应答）。这是旧自研 mux 路径的语义，代理路径同样需要，故在此保活。
    */
-  const releaseWaterfall = async (clientId: string | undefined, eventId: string, who: Principal): Promise<void> => {
+  const releaseWaterfall = async (
+    clientId: string | undefined,
+    eventId: string,
+    who: Principal,
+    peer?: HostPeer,
+  ): Promise<void> => {
     if (clientId === undefined || clientId === '' || eventId === '') return
     const connection = ctx.get('connection') as NativeConnection | undefined
     if (connection?.createSharedFetchHandler === undefined) return
     try {
-      const peer = auth.peer(who)
+      // 释放被隐藏的接收方同样要骑**宿主为该连接准入的 Peer**：用本插件自铸的 ownerPeer 去答一个
+      // 属于别人事件流的 `next`，宿主会以 `gateway/interactions-forbidden` 拒掉，扇出就永远收不齐。
+      const dispatch = peer ?? auth.peer(who)
       const response = await connection.createSharedFetchHandler('/api').fetch(new Request('http://dsh.internal/api/$events/result', {
         method: 'POST', headers: { 'content-type': 'application/json', 'accept-encoding': 'identity' },
         body: JSON.stringify({ type: 'client-request', rpcId: eventId, method: '$events/result', payload: { args: {
           clientId, eventId, outcome: { kind: 'next' },
         } } }),
-      }), (peer ?? connection.browserPeer) as HostPeer)
+      }), (dispatch ?? connection.browserPeer) as HostPeer)
       const settled = await response.json() as { result?: { ok?: boolean } }
       if (settled.result?.ok !== true) console.error('[auth] 释放被隐藏的 waterfall 投递未被宿主确认')
     } catch (error) {
@@ -539,11 +585,12 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
    */
   function proxyMuxUpgrade(
     req: IncomingMessage, socket: Duplex, head: Buffer,
-    info: { host: string; cookie: string | undefined; who: Principal },
+    info: { host: string; cookie: string | undefined; who: Principal; peer?: HostPeer },
   ): void {
     try {
       muxSockets.handleUpgrade(req, socket, head, (client: WebSocket) => {
       const correlation: StreamCorrelation = { login: auth.loginKey(req), events: new Set<string>() }
+      if (info.peer !== undefined) correlation.peer = info.peer
       correlations.add(correlation)
       let upstream: WebSocket
       try {
@@ -667,7 +714,8 @@ export function createModernGateway(ctx: ModernGatewayContext, auth: ModernAuth)
         if (output === null) {
           if (endpoint === '$events' && object(value) && (value as JsonObject).type === 'waterfall') {
             const eventId = (value as JsonObject).eventId
-            void releaseWaterfall(correlation.clientId, typeof eventId === 'string' ? eventId : '', info.who)
+            void releaseWaterfall(correlation.clientId, typeof eventId === 'string' ? eventId : '', info.who,
+              correlation.peer as HostPeer | undefined)
           }
           debugStream(`丢弃帧 who=${info.who.username}/${info.who.role} endpoint=${endpoint} frame=${raw.slice(0, 160)}`)
           return

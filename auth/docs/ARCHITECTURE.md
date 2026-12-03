@@ -54,15 +54,19 @@ HTTP：webserver/request waterfall
        ├─ 非 POST 的 /api 与宿主自有路径           → 仅管理员；未登记一律 403
        └─ POST /api/<endpoint>                    → 信封校验（type=client-request、method==endpoint、rpcId 非空）
                                                   → remote 扩展 → `$events/result` 严格相关性 → policy.authorize
-                                                  → 用**该登录用户的 Peer** 进程内派发宿主 handler
+                                                  → 进程内派发宿主 handler：普通端点用**该登录用户的 Peer**；
+                                                    `$events/result`（提问 / 审批 / 计划审阅的应答）改用
+                                                    **宿主为准许这条连接铸造的 Peer**（相关性里记着的 admittedPeer）
                                                   → policy.result 投影响应（归属过滤 / 模型裁剪 / claim 新会话）
                                                   → 派发或投影失败：502（绝不转发未过滤的前缀）
 
 升级：webserver/upgrade waterfall（0.2.3 是五元：宿主先准入，再给 admittedPeer 与 next）
   → /auth/* 或 !state.ready 或 无会话            → socket.destroy()
-  → /api/remote.mux                              → 本插件透明代理（上行先 authorize、下行按归属裁帧）
+  → /api/remote.mux                              → 本插件透明代理（上行先 authorize、下行按归属裁帧；
+                                                   宿主给的 admittedPeer 记进该连接的相关性，供 `$events/result`
+                                                   与"替被隐藏的接收方释放 next"按同主 Peer 派发）
        例外两条直通宿主：① 自己拨的上游连接（带 `x-auth-mux-proxy` nonce 头，防自我递归）
-                        ② `DSH_AUTH_MUX_PROXY=0` 的排障退避
+                         ② `DSH_AUTH_MUX_PROXY=0` 的排障退避
   → 其他升级路径                                  → 仅管理员，或命中 `upgrade` 扩展策略
   → 放行后每秒复核登录态，登录一失效就销毁该 socket
 ```
@@ -196,7 +200,8 @@ RPC 面共 **32** 个方法（`src/index.ts` 的 `switch (method)`）：
 - `npm run check` 分别跑 host 与 client 两套 tsconfig；`npm test` 走 `scripts/test.mjs`
   （构建 + 语法检查 + 全套离线回归，首个失败即停）。
 - 离线替身在 `tests/helpers/host023.mjs`：按真实宿主的顺序复刻 waterfall → 路由匹配 → 凭据准入 → 派发，
-  配假的 `webServer` / `connection` / `fs` 与真加密，因此 160 项安全断言不需要装 DSH、开浏览器或联网。
+  配假的 `webServer` / `connection` / `fs` 与真加密，因此 162 项安全断言不需要装 DSH、开浏览器或联网；
+  唯一用到真实网络的是提问应答的 Peer 归属套件 `tests/ask-answer-peer.test.mjs`（本机回环的 http + ws）。
 - 需要真实实例的检查在 `tests/live/`：`auth-live-check.mjs`（一次性 CLI + profile + 端到端）、
   `ui-cdp-check.mjs`（Chrome DevTools Protocol 界面核对）。两者不在离线门禁里。
 - 打包与安装口径见仓库 [CONTRIBUTING.md](../../CONTRIBUTING.md#版本与安装验证)；

@@ -141,7 +141,7 @@ auth/profile-default-<uid>   { v, profileId }：默认指向（0.0.4 起不再�
 | --- | --- | --- |
 | INV-1 / INV-3 / INV-6 / INV-7 | `node tests/profile-service.test.mjs`、`tests/profile-keys.test.mjs` | 进 `scripts/test.mjs` 门禁 |
 | INV-2 / INV-4 | `node tests/profile-crypto.test.mjs`、`tests/profile-envelope.test.mjs`、`tests/crypto-vectors.cjs` | 同上 |
-| INV-5 与投影 | `node tests/modern-policy.test.mjs`、`node tests/security-suite.mjs` | 同上（安全套件 17 分类 160 项） |
+| INV-5 与投影 | `node tests/modern-policy.test.mjs`、`node tests/security-suite.mjs` | 同上（安全套件 17 分类 162 项） |
 | 路由注册形状 | `node tests/user-routes.test.mjs` | 同上 |
 | 更名后密文仍可解 | `node tests/namespace-migration.test.mjs` | 同上 |
 | 真实实例端到端 | `node tests/live/auth-live-check.mjs` | 不进门禁，按风险抽跑 |

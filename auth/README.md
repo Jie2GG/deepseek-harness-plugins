@@ -112,7 +112,7 @@ node tests/live/auth-live-check.mjs [--port 3231] [--version 0.2.3-alpha.3] [--k
 
 - **离线套件**不依赖 DSH 安装、浏览器或网络：`tests/helpers/host023.mjs` 按宿主 webserver 的顺序复刻
   waterfall → 路由匹配 → auth 策略 → provider 准入 → handler，覆盖 PBKDF2 / AES-GCM / TOTP 向量、登录页渲染与
-  注册面 404、安全套件的 17 个分类（160 项）、策略矩阵、profile 加密与信封、user routes、响应桥契约、
+  注册面 404、安全套件的 17 个分类（162 项）、策略矩阵、profile 加密与信封、user routes、响应桥契约、
   i18n 词典完整性、独立状态目录、登录页美术快照，以及**更名迁移**（`webauth/*` → `auth/*`）。
 - **live check** 会自己安装一份一次性 CLI 与 profile 并起真实实例端到端验收；`--keep` 的含义只是「跑完把服务器
   留着方便浏览器验收」，实例状态每次都重建。`tests/live/` 里其余的 `live-*` 与 `shot*` 是从上游带来的，
