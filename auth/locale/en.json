@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Auth",
+    "description": "Puts a username and password door in front of the Web UI: every page, API call and live channel stays closed until someone signs in, and Settings gains user management, TOTP two-factor codes and passkey (WebAuthn) sign-in — new accounts come from an administrator, and sessions and workspaces stay separated per signed-in user.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -84,11 +84,11 @@
 └── artifacts/<版本>/      # 可选：交付归档，已被根 .gitignore 忽略
 ```
 
-- **必须**：`src/` 的划分按插件自身复杂度决定——`src/index.ts` + `src/client.ts`（ssh、webauth）
+- **必须**：`src/` 的划分按插件自身复杂度决定——`src/index.ts` + `src/client.ts`（ssh、`auth`）
   或 `src/host/` + `src/client/` + `src/shared/`（session-manager）都合规，不强行统一。
 - **推荐**：插件 README 的小节顺序沿用现有三个插件：功能 / 环境要求 / 安装 / 使用 / 开发 /
   项目结构 / 相关文档 / 许可证与致谢。
-- **推荐**：`docs/` 下文档超过三份时补一份 `docs/INDEX.md` 按读者角色导航（webauth 已有），
+- **推荐**：`docs/` 下文档超过三份时补一份 `docs/INDEX.md` 按读者角色导航（auth 已有），
   新增文档必须在同一改动里登记进那张表；每份文档开头一行标明「面向」谁。
 - **必须**：源码目录不要取名 `lib/`——根 `.gitignore` 的 `lib/` 匹配**任意层级**的 `lib/`，
   只有作为构建产物的 `lib/` 是刻意被忽略的。vendored 源码放 `src/client/vendored/`
@@ -96,7 +96,7 @@
 
 ## package.json 必需字段
 
-`webauth/scripts/check-manifest.mjs` 已把下列字段编成可执行断言（78 条），它读的就是 Plugin Manager
+`auth/scripts/check-manifest.mjs` 已把下列字段编成可执行断言（78 条），它读的就是 Plugin Manager
 与设置页会读的东西；其它插件**推荐**补一份同构脚本当自己的门禁。
 
 - **必须** `"name": "@jie2gg/dsh-plugin-<短名>"`，短名与目录名一致。
@@ -130,15 +130,15 @@
 
 | 位置 | 装什么 | 规则 |
 | --- | --- | --- |
-| `dependencies` | 插件自带、随包发布的第三方运行时库（如 webauth 的 `@simplewebauthn/server`、`qrcode`、`ws`） | 只写确实需要的；不要把宿主已提供的包钉在这里 |
+| `dependencies` | 插件自带、随包发布的第三方运行时库（如 `auth` 的 `@simplewebauthn/server`、`qrcode`、`ws`） | 只写确实需要的；不要把宿主已提供的包钉在这里 |
 | `peerDependencies` | 由运行中的 DSH 提供的核心与宿主客户端包（`@deepseek-ai/cordis`、`@deepseek-ai/dsh-client-*`） | **必须**给范围；**profile 不自动安装 peer**，验收时缺哪个就按包名一并按需装进该 profile |
 | `devDependencies` | 只在构建与检查期用：`typescript`、`esbuild`、`@types/*`，以及为了类型而钉的那份精确版本 | 不会进入用户安装 |
 
-- **必须**：同一个宿主包既要在运行时由宿主解析、又要在本地做类型检查时，按 webauth 与
+- **必须**：同一个宿主包既要在运行时由宿主解析、又要在本地做类型检查时，按 `auth` 与
   session-manager 的写法分工：`peerDependencies` 给范围、`devDependencies` 钉具体版本。
 - 存量例外：ssh 把 `@deepseek-ai/dsh-credentials` 等宿主包钉进了 `dependencies`（0.2.2-rc.1 线的历史做法，
   随包发布自己的副本）。**推荐**新插件走 peer；存量不强制迁移，若要迁移就一次迁彻底，并作为独立改动。
-- **必须**：从 npm 解析不到的上游代码（session-manager 的 `@dsh-cool/*`、webauth 的宿主鲸鱼图集）以
+- **必须**：从 npm 解析不到的上游代码（session-manager 的 `@dsh-cool/*`、`auth` 的宿主鲸鱼图集）以
   vendored 形式落进 `src/` 或 `vendor/`，并在插件 README 的「许可证与致谢」逐项写来源、版本与许可。
 - **必须**：宿主页面已经提供的模块（`react`、`react-dom`、`@deepseek-ai/dsh-client-ui-primitives`）
   在 client 构建里保持外部 `require`，不要 inline 进 bundle，否则用户页面里出现第二份 React。
@@ -152,12 +152,12 @@
 - 预发布版本参与范围匹配，所以 `>=0.2.3-alpha.3 <0.3.0` 是合法写法；范围不满足时 DSH 会**阻塞安装与
   启用**并指名被拒的依赖，不会静默装成半可用。
 - **推荐**把范围写成当前实测通过的那条线，升级宿主后同步收紧，不要凭猜测放宽上界。
-- `engines.node` **可选**，它不是 DSH 的兼容性准绳（DSH 只读 `engines.dsh`）：webauth 与
+- `engines.node` **可选**，它不是 DSH 的兼容性准绳（DSH 只读 `engines.dsh`）：`auth` 与
   session-manager 声明了 `^22.19.0 || >=24.0.0`，ssh 没写。
 - **不得**使用 `dsh.compatibility`：DSH 从不读取它，声明了也不参与任何判定，留着只会让人误以为是官方契约
-  （本仓库曾在 webauth 与 session-manager 里用它备注范围与 profile，2026-12 已删除）。兼容性只用
+  （本仓库曾在 `auth`（当时叫 webauth）与 session-manager 里用它备注范围与 profile，2026-12 已删除）。兼容性只用
   `engines.dsh` 表达；「只在 Web 面板出现」这类信息用 `dsh.client.platform` 与 `inject` 说明。
-  历史文档（如 webauth 的 `docs/PUBLISHING.md`、`docs/STORE-EVIDENCE.md`、`docs/UPSTREAM-CHANGELOG.md`）
+  历史文档（如 `auth` 的 `docs/PUBLISHING.md`、`docs/STORE-EVIDENCE.md`、`docs/UPSTREAM-CHANGELOG.md`）
   里仍会出现这个名字，那是上架证据归档，不代表当前 manifest。
 
 ## Web UI 插件附加要求
@@ -251,7 +251,7 @@
   CHANGELOG 顶部重新留空的 `Unreleased`。
 - **必须**：新插件从 `0.0.1` 起步。`0.x` 阶段允许破坏性变更，但每次都要在 CHANGELOG 写清影响与迁移。
 - 历史遗留：本仓库曾规定「`major` = 大版本 / `minor` = 用户认可版本 / `patch` = Agent 自动迭代」，
-  agent 每轮改动递增 `patch`。该制度**已废止**。存量插件的 `0.1.0`（ssh、webauth）与 `0.0.1`
+  agent 每轮改动递增 `patch`。该制度**已废止**。存量插件的 `0.1.0`（ssh、`auth`）与 `0.0.1`
   （session-manager）保留原样，各插件 CHANGELOG 顶部的折算说明与旧编号条目也保留原样——
   **不得**为了迁就新规范批量改写历史条目或版本号；要做这次迁移就单独一次改动、由用户授权。
 
@@ -260,10 +260,10 @@
 以下是验收门禁。日常提交至少跑与被改插件相关的静态检查与测试；**定版或交付前必须走完八步**。
 命令一律以各插件 `package.json` 的 `scripts` 为准，先在插件目录里 `pnpm install`（各目录独立安装）。
 
-1. **静态检查**：`pnpm run check`（webauth 会分别跑 host 与 client 两套 tsconfig）；该插件若有
+1. **静态检查**：`pnpm run check`（auth 会分别跑 host 与 client 两套 tsconfig）；该插件若有
    manifest 契约脚本，一并跑 `node scripts/check-manifest.mjs`。
 2. **类型检查与测试**：`pnpm test`。ssh = 先 build 再 `node --test tests/*.test.mjs`；
-   webauth = `node scripts/test.mjs`（离线套件：假的 `webServer` / `connection` + 真加密，不碰真实
+   auth = `node scripts/test.mjs`（离线套件：假的 `webServer` / `connection` + 真加密，不碰真实
    DSH、浏览器与网络）；session-manager = `node scripts/build.mjs` 的构建后自检
    （包装形状、primitives 外部化、无 `@dsh-cool/*` 残留、两条删除路由在册）。
 3. **构建**：`pnpm run build`（各插件都是 `scripts/clean-lib.mjs` 起头，产物落 `lib/`；`build/` 同样被忽略）。
@@ -277,14 +277,14 @@
    装到**没装过本插件**的 profile 上，确认启动无报错、日志无 manifest 诊断（标题、描述、图标与详情文档
    均正常显示）。
 6. **Web UI 验证（适用时）**：到设置页 / 会话区看实际渲染，切换中英文核对文案；需要真实浏览器时跑
-   `webauth/tests/live/ui-cdp-check.mjs --out artifacts/<版本>` 这类脚本，截图与结果 JSON 落进 artifacts。
+   `auth/tests/live/ui-cdp-check.mjs --out artifacts/<版本>` 这类脚本，截图与结果 JSON 落进 artifacts。
 7. **卸载与资源清理**：`plugin_manager` → `remove_bundle`，或 `dsh plugin --profile <name> remove <包名>`；
    确认插件行、客户端模块与页面入口都消失、无残留注入。**卸载不清数据**是既有行为（ssh 的
-   `storages/ssh_targets.json` 与凭据记录、webauth 落在 `DSH_AUTH_DATA_DIR` 或进程 cwd 的会话与审计文件、
+   `storages/ssh_targets.json` 与凭据记录、auth 落在 `DSH_AUTH_DATA_DIR` 或进程 cwd 的会话与审计文件、
    以及宿主凭据里的用户与密钥记录都会留着），插件文档必须写清留什么、怎么彻底删。
 8. **关键功能回归**：被改动的调用链至少各跑一次离线用例与一次真实安装后的手工验证；
    需要真实环境的脚本（`ssh/scripts/live-check.mjs`、`ssh/scripts/t10-approval-check.mjs`、
-   `webauth/tests/live/*`）不在离线门禁里，按改动风险抽跑。
+   `auth/tests/live/*`）不在离线门禁里，按改动风险抽跑。
 
 - **必须**：交付说明里逐条写实际跑了什么、结果如何；**没跑过的检查不得写成通过**，没跑的真实环境脚本
   要写明原因。
@@ -395,13 +395,14 @@ AI 仍必须打开源文件核对。
 | `README.md` | 人类 | 项目介绍、功能、使用与开发入口 | 塞符号级索引 |
 
 - **必须**：AI 专用地图不兼顾人类阅读；人类架构文档不直接充当代码地图；两类文档**不得互相复制大段内容**。
-- **必须**：职责划分是推荐口径，实际文件名可按各插件既有约定调整（例如 webauth 用
+- **必须**：职责划分是推荐口径，实际文件名可按各插件既有约定调整（例如 `auth` 用
   `docs/ARCHITECTURE.md` 承载人类架构说明）；本仓库**不要求**任何插件创建人类架构文档。
 - **必须**：AI 需要人类文档里的信息时，把**结构化定位信息**摘进地图并回指原文，
   而不是要求 AI 去读长篇架构说明。
-- 存量处置：webauth 的 `docs/ARCHITECTURE.md` 保留人类阅读用途，不迁移、不改写；AI 要用的定位信息
+- 存量处置：`auth` 的 `docs/ARCHITECTURE.md` 保留人类阅读用途，不迁移、不改写；AI 要用的定位信息
   （入口、宿主接缝、模块 → 文件 → 测试）写进该插件的 `CODEMAP.md`，需要细节时一行指向 ARCHITECTURE。
-  ssh 与 session-manager **推荐**在下一次涉及结构的改动时补 `CODEMAP.md`，不必预先铺开目录。
+  ssh 与 `auth`（原 webauth）已在 2026-12 补上 `CODEMAP.md`（按规范各自保持单页，没有铺开
+  `docs/codemap/`）；session-manager 仍**推荐**在下一次涉及结构的改动时补，不必预先铺开目录。
 
 ### AI 使用地图的强制流程
 

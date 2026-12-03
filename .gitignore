@@ -35,7 +35,7 @@ artifacts/
 *.tgz
 # 散落兜底：diff 导出。只匹配以 .patch 结尾的名字，故 cordis.patch.yml（bundle 入口源文件）不会被误伤
 *.patch
-# 检查脚本写在插件根的机器可读结果（webauth scripts/docs-matrix.mjs 的默认目标）
+# 检查脚本写在插件根的机器可读结果（auth scripts/docs-matrix.mjs 的默认目标）
 .security-suite-result.json
 
 # harness 工作树池（enter_worktree 在此分配检出；DSH 也会自建池内 .gitignore，这里是显式声明）

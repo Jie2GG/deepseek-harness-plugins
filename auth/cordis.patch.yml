@@ -1,0 +1,12 @@
+# Auth bundle patch — the single Host row that mounts the authentication gateway.
+#
+# package.json declares this file as `dsh.bundle.patch`, so `dsh plugin add` mounts it as a
+# profile bundle layer at startup. The row loads `lib/index.js` (the Host half: HTTP/WebSocket
+# gate, users, TOTP, passkeys, per-user model profiles) and, through the `dsh.client`
+# declaration in package.json, discovers `lib/client.js` (the browser half: the
+# 「用户管理 / Users」 settings section with 【用户管理】/【我的账号】 tabs, plus the per-user
+# 「模型 / Models」 section registered for non-administrators).
+- insert:
+    - id: auth
+      name: '@jie2gg/dsh-plugin-auth'
+      config: {}
