@@ -30,6 +30,39 @@ shares that number only through the remapping above — nothing was released twi
 
 ## [Unreleased]
 
+- **Added (docs only):** `CODEMAP.md`, the AI-only code map the repository rule
+  asks for before an agent touches a plugin: the two entry points, the boundary
+  between the Host half and the browser half, one row per module with its
+  symbols and its test file, the cross-module flows (page read, save, probe,
+  tool gate, run with hand-over, transfer, edit, activation and teardown), the
+  constraints not to break, and a task → where-to-read table. No
+  `docs/codemap/` tree was created — the plugin's modules are flat in `src/`,
+  and one map page covers them.
+- **Changed (docs only):** the developer README was rewritten against the
+  shipped code. It now states what the code actually requires and does — the
+  seven hard `inject` services with `jobs` / `approval` read optionally, the
+  POSIX shape (a `/bin/sh` askpass helper, an AF_UNIX control path bounded at
+  100 bytes), the `PATH`-then-usual-locations search for `ssh` and `scp`, the
+  dependency split with this plugin's pinned-host-package exception named, the
+  build's classic-script assertion and why `lib/` is cleared first, and the
+  project tree with every real module given a one-line role. It also says the
+  plugin has no `check-manifest.mjs` of its own, and which three offline suites
+  skip themselves when no POSIX shell exists — so a green run on Windows is
+  known to be missing that evidence.
+- **Changed (docs only):** the two user documents (`docs/DETAIL.md` and
+  `docs/DETAIL.zh.md`) were rewritten from the implemented behavior and kept in
+  sync. Added the parts a reader needs that were missing: the seven actions and
+  what each answers, the resolution order and what gets remembered per
+  conversation, the fallback tool name when `ssh_client` is taken, the
+  elevation/stdin conflicts, the hand-over (`promoted`) and job-lane numbers,
+  the output/spill budget rules, the edit's version-plus-digest chain and its
+  `verdict` meanings, the two ceiling kinds for transfers, the per-child reading
+  of `timeoutMs`, and — required by the repository rule — what an uninstall
+  leaves on disk and how to delete it for good.
+- **Removed (docs only):** the per-release narrative (the 0.0.35 → 0.0.38
+  before/after stories, measured timings and counterexamples) is out of the
+  user documents. Those facts stay where they belong, in this file; a user
+  document now says what the current release does, not how it got here.
 - **Changed (docs only):** the README's environment section no longer names
   `dsh.compatibility` — the repository dropped that unread field from the sibling
   bundles, and compatibility is expressed by `engines.dsh` alone. Version guidance in
