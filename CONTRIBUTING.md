@@ -85,14 +85,14 @@
 ```
 
 - **必须**：`src/` 的划分按插件自身复杂度决定——`src/index.ts` + `src/client.ts`（ssh、`auth`）
-  或 `src/host/` + `src/client/` + `src/shared/`（session-manager）都合规，不强行统一。
-- **推荐**：插件 README 的小节顺序沿用现有三个插件：功能 / 环境要求 / 安装 / 使用 / 开发 /
+  或 `src/host/` + `src/client/` + `src/shared/` 都合规，不强行统一。
+- **推荐**：插件 README 的小节顺序沿用现有两个插件：功能 / 环境要求 / 安装 / 使用 / 开发 /
   项目结构 / 相关文档 / 许可证与致谢。
 - **推荐**：`docs/` 下文档超过三份时补一份 `docs/INDEX.md` 按读者角色导航（auth 已有），
   新增文档必须在同一改动里登记进那张表；每份文档开头一行标明「面向」谁。
 - **必须**：源码目录不要取名 `lib/`——根 `.gitignore` 的 `lib/` 匹配**任意层级**的 `lib/`，
   只有作为构建产物的 `lib/` 是刻意被忽略的。vendored 源码放 `src/client/vendored/`
-  （session-manager 的写法）或包根 `vendor/`，否则源码会被静默漏掉、进不了提交。
+  或包根 `vendor/`，否则源码会被静默漏掉、进不了提交。
 
 ## package.json 必需字段
 
@@ -116,7 +116,7 @@
   配图时，把配图所在的顶层目录（`assets`）紧随语言资源之后列入——漏了它，本地看着正常，
   `npm pack` 装出去就是空洞。每次新增模块或资源都同步 `files`，发布前核对实际打包清单。
 - **必须**（计划发布时）`"publishConfig": { "access": "public" }` 且不残留 `"private": true`。
-  当前三个插件都已去掉 `private`、都还没上架 npm，所以状态仍是 `experimental`（见「插件状态取值」）。
+  当前两个插件都已去掉 `private`、都还没上架 npm，所以状态仍是 `experimental`（见「插件状态取值」）。
 - **推荐** `keywords` 含 `dsh`、`dsh-bundle`。
 
 ## cordis.patch.yml：bundle 入口
@@ -134,12 +134,12 @@
 | `peerDependencies` | 由运行中的 DSH 提供的核心与宿主客户端包（`@deepseek-ai/cordis`、`@deepseek-ai/dsh-client-*`） | **必须**给范围；**profile 不自动安装 peer**，验收时缺哪个就按包名一并按需装进该 profile |
 | `devDependencies` | 只在构建与检查期用：`typescript`、`esbuild`、`@types/*`，以及为了类型而钉的那份精确版本 | 不会进入用户安装 |
 
-- **必须**：同一个宿主包既要在运行时由宿主解析、又要在本地做类型检查时，按 `auth` 与
-  session-manager 的写法分工：`peerDependencies` 给范围、`devDependencies` 钉具体版本。
+- **必须**：同一个宿主包既要在运行时由宿主解析、又要在本地做类型检查时，按 `auth` 的写法分工：
+  `peerDependencies` 给范围、`devDependencies` 钉具体版本。
 - 存量例外：ssh 把 `@deepseek-ai/dsh-credentials` 等宿主包钉进了 `dependencies`（0.2.2-rc.1 线的历史做法，
   随包发布自己的副本）。**推荐**新插件走 peer；存量不强制迁移，若要迁移就一次迁彻底，并作为独立改动。
-- **必须**：从 npm 解析不到的上游代码（session-manager 的 `@dsh-cool/*`、`auth` 的宿主鲸鱼图集）以
-  vendored 形式落进 `src/` 或 `vendor/`，并在插件 README 的「许可证与致谢」逐项写来源、版本与许可。
+- **必须**：从 npm 解析不到的上游代码（`auth` 的宿主鲸鱼图集）以 vendored 形式落进 `src/` 或
+  `vendor/`，并在插件 README 的「许可证与致谢」逐项写来源、版本与许可。
 - **必须**：宿主页面已经提供的模块（`react`、`react-dom`、`@deepseek-ai/dsh-client-ui-primitives`）
   在 client 构建里保持外部 `require`，不要 inline 进 bundle，否则用户页面里出现第二份 React。
 - **不得**跨目录 import 兄弟插件；需要共用的代码要么 vendored、要么提给上游成为宿主包。
@@ -152,8 +152,8 @@
 - 预发布版本参与范围匹配，所以 `>=0.2.3-alpha.3 <0.3.0` 是合法写法；范围不满足时 DSH 会**阻塞安装与
   启用**并指名被拒的依赖，不会静默装成半可用。
 - **推荐**把范围写成当前实测通过的那条线，升级宿主后同步收紧，不要凭猜测放宽上界。
-- `engines.node` **可选**，它不是 DSH 的兼容性准绳（DSH 只读 `engines.dsh`）：`auth` 与
-  session-manager 声明了 `^22.19.0 || >=24.0.0`，ssh 没写。
+- `engines.node` **可选**，它不是 DSH 的兼容性准绳（DSH 只读 `engines.dsh`）：`auth` 声明了
+  `^22.19.0 || >=24.0.0`，ssh 没写。
 - **不得**使用 `dsh.compatibility`：DSH 从不读取它，声明了也不参与任何判定，留着只会让人误以为是官方契约
   （本仓库曾在 `auth`（当时叫 webauth）与 session-manager 里用它备注范围与 profile，2026-12 已删除）。兼容性只用
   `engines.dsh` 表达；「只在 Web 面板出现」这类信息用 `dsh.client.platform` 与 `inject` 说明。
@@ -210,12 +210,12 @@
 - 详情页按界面语言取文件：`zh` 指 `docs/DETAIL.zh.md`、`en` 指 `docs/DETAIL.md`；正文面向使用者，
   图片用相对该文档的路径引用，两种语言的同名文档由评审保持同步。
 - 语言数量由插件自行决定：本仓库只强制 `en` + `zh`。DSH 上游对自家第一方包要求另外六种 locale，
-  那是它的仓库门禁，不适用于这里的插件。UI 里真正给用户看的文案字典另放 `src/`（session-manager
-  已覆盖 8 语），不与 `locale/*.json` 的展示元信息混写。
+  那是它的仓库门禁，不适用于这里的插件。UI 里真正给用户看的文案字典另放 `src/`，
+  不与 `locale/*.json` 的展示元信息混写。
 - **必须**：图标是声明格式下真实有效的图片——SVG / PNG / JPEG / WebP，≤ 256 KiB，自包含
   （不引远程资源、不含 `<script>`），留在包内；绝对路径、URL、越出包根的路径与解析到包外的符号链接
   都会被拒绝，Host 不激活插件即可读取它。本仓库额外要求 SVG 图标带 `role="img"` 与 `aria-label`。
-  （无障碍属性是 DSH 不检查、只由 `check-manifest.mjs` 把关的本仓库约定；session-manager 的图标尚未补。）
+  （无障碍属性是 DSH 不检查、只由 `check-manifest.mjs` 把关的本仓库约定。）
 
 ## 插件状态取值
 
@@ -251,8 +251,8 @@
   CHANGELOG 顶部重新留空的 `Unreleased`。
 - **必须**：新插件从 `0.0.1` 起步。`0.x` 阶段允许破坏性变更，但每次都要在 CHANGELOG 写清影响与迁移。
 - 历史遗留：本仓库曾规定「`major` = 大版本 / `minor` = 用户认可版本 / `patch` = Agent 自动迭代」，
-  agent 每轮改动递增 `patch`。该制度**已废止**。存量插件的 `0.1.0`（ssh、`auth`）与 `0.0.1`
-  （session-manager）保留原样，各插件 CHANGELOG 顶部的折算说明与旧编号条目也保留原样——
+  agent 每轮改动递增 `patch`。该制度**已废止**。存量插件的 `0.1.0`（ssh、`auth`）保留原样，
+  各插件 CHANGELOG 顶部的折算说明与旧编号条目也保留原样——
   **不得**为了迁就新规范批量改写历史条目或版本号；要做这次迁移就单独一次改动、由用户授权。
 
 ## 版本与安装验证
@@ -264,8 +264,7 @@
    manifest 契约脚本，一并跑 `node scripts/check-manifest.mjs`。
 2. **类型检查与测试**：`pnpm test`。ssh = 先 build 再 `node --test tests/*.test.mjs`；
    auth = `node scripts/test.mjs`（离线套件：假的 `webServer` / `connection` + 真加密，不碰真实
-   DSH、浏览器与网络）；session-manager = `node scripts/build.mjs` 的构建后自检
-   （包装形状、primitives 外部化、无 `@dsh-cool/*` 残留、两条删除路由在册）。
+   DSH、浏览器与网络）。
 3. **构建**：`pnpm run build`（各插件都是 `scripts/clean-lib.mjs` 起头，产物落 `lib/`；`build/` 同样被忽略）。
 4. **打包内容检查**：`npm pack --dry-run`，核对版本号、文件清单与 `files` 覆盖一致、无越界路径；
    需要更强证据时在别处解包重装并逐文件哈希比对 `lib/*`（ssh 的
@@ -401,7 +400,7 @@ AI 仍必须打开源文件核对。
   而不是要求 AI 去读长篇架构说明。
 - 存量处置：`auth` 的 `docs/ARCHITECTURE.md` 保留人类阅读用途，不迁移、不改写；AI 要用的定位信息
   （入口、宿主接缝、模块 → 文件 → 测试）写进该插件的 `CODEMAP.md`，需要细节时一行指向 ARCHITECTURE。
-  ssh、`auth`（原 webauth）与 session-manager 已在 2026-12 各自补上 `CODEMAP.md`（按规范三份都保持单页，
+  ssh 与 `auth`（原 webauth）已在 2026-12 各自补上 `CODEMAP.md`（按规范两份都保持单页，
   没有铺开 `docs/codemap/`）；简单插件不必预先铺开目录，一份 `CODEMAP.md` 就够。
 
 ### AI 使用地图的强制流程

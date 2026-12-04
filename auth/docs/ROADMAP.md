@@ -32,8 +32,6 @@
 3. **矩阵脚本的默认版本表仍写着 0.1.x**：`live-compat-matrix.mjs` 不带参数时跑的是上游时代的
    `DEFAULT_VERSIONS`。跑当前线要显式传版本（见 [DSH-0.2.0-COMPATIBILITY.md](DSH-0.2.0-COMPATIBILITY.md) §4），
    或者直接改那个常量。
-4. **`session-manager` 与本插件的界面重叠**（设置页里的会话清单与删除）：目前没有联动，
-   两边各自工作；若要做，先确认归属过滤由谁负责（本插件的投影层已经会裁 `session/list`）。
 
 ## 有意不做（非目标）
 

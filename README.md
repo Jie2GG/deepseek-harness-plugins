@@ -16,13 +16,12 @@
 | --- | --- | --- | --- | --- | --- |
 | [ssh](ssh/) | 管理具名 SSH 目标与凭据，让会话经 `ssh_client` 远程执行命令、读写与搬运文件 | `experimental` | `0.1.0` | `>=0.2.2-rc.1 <0.3.0` | [使用说明](ssh/docs/DETAIL.zh.md) · [开发文档](ssh/README.md) · [CHANGELOG](ssh/CHANGELOG.md) |
 | [auth](auth/) | 给 Web 面板加登录门：用户管理与 TOTP / 通行密钥，按登录用户隔离会话、工作区与模型 API Key（中文名「认证」，曾用名 webauth） | `experimental` | `0.1.0` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](auth/docs/DETAIL.zh.md) · [安全说明](auth/docs/SECURITY.md) · [开发文档](auth/README.md) · [CHANGELOG](auth/CHANGELOG.md) |
-| [session-manager](session-manager/) | 在【设置】里搜索、筛选、批量归档与删除会话，并给会话菜单加「删除会话」 | `experimental` | `0.0.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](session-manager/docs/DETAIL.zh.md) · [开发文档](session-manager/README.md) · [CHANGELOG](session-manager/CHANGELOG.md) |
 
-- 版本与兼容范围逐行取自各目录的 `package.json`，各插件独立计数（`session-manager` 仍在 `0.0.x`）。
+- 版本与兼容范围逐行取自各目录的 `package.json`，各插件独立计数。
 - 兼容范围只用 `engines.dsh` 表达：安装与启用都按它判定，不满足就阻塞，不会静默装成半可用；
-  本仓库不使用其他兼容性字段。`auth` 与 `session-manager` 另外要求 Node `^22.19.0 || >=24.0.0`，
+  本仓库不使用其他兼容性字段。`auth` 另外要求 Node `^22.19.0 || >=24.0.0`，
   `ssh` 未声明，跟随所安装的 DSH 运行时。
-- 三个包**都还没发布到 npm**（`registry.npmjs.org` 查不到这三个包名），所以状态一律 `experimental`；
+- 两个包**都还没发布到 npm**（`registry.npmjs.org` 查不到这两个包名），所以状态一律 `experimental`；
   哪个真上架了才改成 `stable`。想现在装，就走下面的本地目录方式。
 
 ## Quick Start
@@ -78,13 +77,12 @@ pnpm run build
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DeepSeek 维护，其自身 LICENSE 为 MIT）——宿主项目。
 - [0QwQ0/dsh-ui-auth](https://github.com/0QwQ0/dsh-ui-auth)（MIT）——`auth` 由它 v0.7.2 移植而来，传输层按 DSH 0.2.3 重写；
   上游版本历史归档在 [`auth/docs/UPSTREAM-CHANGELOG.md`](auth/docs/UPSTREAM-CHANGELOG.md)。
-- CoolTea 的 `dsh-cool-session`（MIT）——`session-manager` 是它的忠实移植，其 UI 与图标依赖已 vendored 进插件。
 
 ## 许可证
 
 本仓库以 [Apache-2.0](LICENSE) 许可，全文见 [LICENSE](LICENSE)。
 
-`auth` 与 `session-manager` 含 MIT 许可上游项目的移植与 vendored 代码（包括宿主登录页的鲸鱼图集），`ssh`
-也 vendored 了宿主的一份分段控件：**这些部分各自适用其来源材料的许可，本仓库的 Apache-2.0 不改变、也不取代
+`auth` 含 MIT 许可上游项目的移植与 vendored 代码（包括宿主登录页的鲸鱼图集），`ssh` 也 vendored
+了宿主的一份分段控件：**这些部分各自适用其来源材料的许可，本仓库的 Apache-2.0 不改变、也不取代
 它们的条款。**逐项来源与归属写在对应插件的 README 与 `docs/` 里；上游许可以其各自项目的 LICENSE 与文档为据，
 本页不代为重新解释或担保。
