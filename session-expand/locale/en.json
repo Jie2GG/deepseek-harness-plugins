@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session Expand",
+    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point.",
+    "detail": "docs/DETAIL.md"
+  }
+}

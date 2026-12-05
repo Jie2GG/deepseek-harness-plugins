@@ -16,12 +16,13 @@
 | --- | --- | --- | --- | --- | --- |
 | [ssh](ssh/) | 管理具名 SSH 目标与凭据，让会话经 `ssh_client` 远程执行命令、读写与搬运文件 | `experimental` | `0.1.0` | `>=0.2.2-rc.1 <0.3.0` | [使用说明](ssh/docs/DETAIL.zh.md) · [开发文档](ssh/README.md) · [CHANGELOG](ssh/CHANGELOG.md) |
 | [auth](auth/) | 给 Web 面板加登录门：用户管理与 TOTP / 通行密钥，按登录用户隔离会话、工作区与模型 API Key（中文名「认证」，曾用名 webauth） | `experimental` | `0.1.0` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](auth/docs/DETAIL.zh.md) · [安全说明](auth/docs/SECURITY.md) · [开发文档](auth/README.md) · [CHANGELOG](auth/CHANGELOG.md) |
+| [session-expand](session-expand/) | 编辑已经发出去的用户消息：改后的内容顶替原消息的位置，它之后的内容退出当前有效会话，模型从新内容重新回答（中文名「会话增强」，英文名 Session Expand；短名不取 `session` 是因为宿主基础包已有同名插件行，即会话存储本体） | `experimental` | `0.0.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](session-expand/docs/DETAIL.zh.md) · [开发文档](session-expand/README.md) · [CHANGELOG](session-expand/CHANGELOG.md) |
 
 - 版本与兼容范围逐行取自各目录的 `package.json`，各插件独立计数。
 - 兼容范围只用 `engines.dsh` 表达：安装与启用都按它判定，不满足就阻塞，不会静默装成半可用；
   本仓库不使用其他兼容性字段。`auth` 另外要求 Node `^22.19.0 || >=24.0.0`，
   `ssh` 未声明，跟随所安装的 DSH 运行时。
-- 两个包**都还没发布到 npm**（`registry.npmjs.org` 查不到这两个包名），所以状态一律 `experimental`；
+- 三个包**都还没发布到 npm**（`registry.npmjs.org` 查不到这些包名），所以状态一律 `experimental`；
   哪个真上架了才改成 `stable`。想现在装，就走下面的本地目录方式。
 
 ## Quick Start
