@@ -60,14 +60,43 @@ test('样式只用宿主主题变量，不写死颜色', () => {
   const cssStart = source.indexOf('const CSS = `')
   const cssEnd = source.indexOf('`', cssStart + 'const CSS = `'.length)
   const css = source.slice(cssStart, cssEnd)
+  // 注释里讲的是宿主的出处行号与口径，那里出现色值字样、!important、hex 都不算违规：
+  // 只钉真正的声明。
+  const cssCode = css.replace(/\/\*[\s\S]*?\*\//gu, '')
   assert.ok(css.includes('var(--dsw-alias-'), '样式应引用宿主主题变量')
-  const literals = [...css.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\(/gu)]
+  const literals = [...cssCode.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\(/gu)]
   assert.deepEqual(literals.map((match) => match[0]), [], '插件样式里不写死颜色值')
-  // 白名单：宿主公开的色板别名、圆角刻度与内容字号轴。官方行动条的尺寸就长在这几族变量上，
-  // 所以插件既不能自造变量名，也不能把尺寸写成死数字。
+  // 白名单：宿主公开的色板别名、圆角刻度、内容字号轴，加上宿主给输入框定的口径变量。
+  // 编辑器搬到宿主发送框之后，插件自己的样式只剩行动条、切换器、那颗红色取消与弹窗预览；
+  // --dsh-composer-* 先留着允许（宿主把输入框滚动上限定义在会话根上，
+  // 见 packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css:431），
+  // 万一将来还要在行内画输入件，也不必回来改白名单。--dsw-specific-* 也放行：宿主发送框那颗加号
+  // 的底色就定在这一族（InputBar.module.css:342 用 --dsw-specific-selector），我们要跟它同一颗。
   const used = new Set([...css.matchAll(/var\((--[a-z0-9-]+)/gu)].map((match) => match[1] ?? ''))
   assert.ok(used.size >= 6, `插件样式引用的宿主变量过少：${String(used.size)}`)
   const offList = [...used].filter((name) =>
-    !name.startsWith('--dsw-alias-') && !name.startsWith('--dsw-radius-') && !name.startsWith('--dsh-content-font-'))
+    !name.startsWith('--dsw-alias-') && !name.startsWith('--dsw-radius-') && !name.startsWith('--dsw-specific-')
+    && !name.startsWith('--dsh-content-font-') && !name.startsWith('--dsh-composer-'))
   assert.deepEqual(offList, [], `引用了宿主公开口径之外的 CSS 变量：${offList.join(', ')}`)
+  // 取消那颗整颗照宿主发送框自己那颗加号（.add：32px 圆钮、无边框、满圆角、灰底、悬停换一档灰），
+  // 红色只用在笔画上，而且必须是宿主主题的错误色（深色模式下要跟着变档）。
+  assert.match(css, /button\.dshsession-cancel \{[^}]*background: var\(--dsw-specific-selector\)/u,
+    '取消那颗的底色要跟宿主那颗加号同一个 token')
+  assert.match(css, /button\.dshsession-cancel \{[^}]*color: var\(--dsw-alias-state-error-primary\)/u,
+    '取消那颗的红要用宿主错误色 token')
+  assert.match(css, /button\.dshsession-cancel:hover:not\(:disabled\) \{ background: var\(--dsw-alias-interactive-bg-hover-solid\)/u,
+    '悬停也要用宿主那颗加号的同一档底色')
+  // 落位：order 排到模型选择框之后；margin-right 补掉宿主那一行里那个宽 0 的 activity 壳多吃的一道 gap。
+  assert.match(css, /button\.dshsession-cancel \{ order: 1; margin-right: -12px;[^}]*width: 32px; height: 32px;[^}]*border: none; border-radius: 999px/u,
+    '取消那颗要跟加号同尺寸同形状，并用 order + 补 gap 落到模型框右侧、发送键左侧')
+  // ✕ 是把官方加号转 45° 得到的（不是自绘字形、也不是换图标集）：转只看插件样式，宿主字形不动。
+  assert.match(css, /button\.dshsession-cancel svg \{[^}]*transform: rotate\(45deg\)/u,
+    '那颗的 ✕ 要用官方加号转 45°，转动写在插件样式里')
+  // 压过宿主官方 Button 的样式靠选择器多一个元素名，不靠 !important 硬压。
+  assert.ok(!cssCode.includes('!important'), '插件样式不该用 !important 压宿主')
+  // 弹窗预览的字号要跟随设置里的字号偏好，别写死 14px。
+  assert.match(css, /\.dshsession-dialog-text \{[^}]*font-size: var\(--dsh-content-font-size/u,
+    '弹窗正文字号要用宿主内容字号变量')
+  assert.match(css, /\.dshsession-action\[data-dshsession-state="active"\] \{ color: var\(--dsw-alias-brand-primary\)/u,
+    '正在编辑那条要点亮，颜色用宿主品牌色')
 })

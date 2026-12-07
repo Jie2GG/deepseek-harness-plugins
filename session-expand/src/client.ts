@@ -1,5 +1,5 @@
 /**
- * session-expand（会话增强）— 浏览器半区：用户消息行的版本切换与就地编辑。
+ * session-expand（会话增强）— 浏览器半区：用户消息行的版本切换 + 把编辑交给 DSH 官方发送框。
  *
  * 为什么要插件自己画这一行：要在原位显示改后的正文就必须接管 —— `conversation.chat.node` 是
  * keyed 座位，人看的对话记录又只画 append-origin 事件（宿主声明见
@@ -10,7 +10,7 @@
  * 1. 正文交回宿主的 `conversation.chat.user.content` 工厂渲染 —— 气泡本体是宿主画的。
  * 2. 行动条按宿主官方尺寸口径拼（`chat/MessageItem.module.css:3-21` 与
  *    `chat/MessageIconActions.module.css:5-108`），零件取自宿主通用组件包（官方图标、
- *    `Tooltip`、`Button`、`useClipboardCopy`）。官方行动条组件本身没导出，只能照口径拼。
+ *    `Tooltip`、`Button`、`Modal`、`useClipboardCopy`）。官方行动条组件本身没导出，只能照口径拼。
  * 3. 版本切换器 `< i/n >` 在行动条**时间左侧**：一条消息被改过几版就有几版，第 1 版是原文。
  *    切换是纯视图：不写日志、不改会话，模型看到的仍是最新版。
  * 4. 切换时下方历史同步切换。机制分两条，都不动宿主实现：
@@ -26,10 +26,48 @@
  *      命令行没有 `data-chat-turn`（实测），按轮次盖不住；而按类别批量隐藏又会把别人的
  *      `/goal`、`/compact` 留痕一起吃掉，所以改成按宿主挂在行上的 `data-chat-node-key`
  *      **逐行点名**（身份清单来自读数 `quiet`，里面只有我们自己的 id）。
- * 5. 就地编辑：点编辑后这条气泡原地变成编辑框（官方 `UserMessageBubble` 外壳 + 通宽 textarea +
- *    说明文字 + 官方 `Button` 的取消 / 发送）。不再挂 `conversation.input.overlay` —— 那是宿主的
- *    零高自定位弹层锚（`ui-conversation/src/client/skeleton/InputBar.module.css:134-140`），
- *    常驻面板放进去会被输入卡片自己的图层盖住：状态变了、界面看不见（实测踩过）。
+ * 5. 编辑：点「编辑」不再原地换编辑框，而是把这条提问**送进 DSH 官方发送框** ——
+ *    行首一枚宿主渲染的「编辑」芯片（宿主的命令认领机制），后面是消息正文，
+ *    发送框照常能补 `/`、`@`、加图片文件，位置也不用插件管（菜单本来就长在发送框上方）。
+ * 6. 为什么必须有那枚芯片：宿主只在「行首是某个补全源的触发字符」时才把这行交给源裁决
+ *    （packages/client/ui-input-trigger/src/client/controller.ts:386-393：
+ *    `if (src.matchEnter === undefined || !line.startsWith(src.trigger)) continue`），
+ *    而它自己的默认发言 `session.prompt(content, mode, signal, requestId)` 不带 surfaceOp
+ *    （packages/api/session-controller/src/client/sessions/session.ts:271-324）。
+ *    所以纯正文草稿拦不住"再发一条新消息"，只有事后改写日志一条满是竞态的退路。
+ *    芯片占了行首，发送就走我们认领的 `claim.submit`：一次编辑只落一条替换记录。
+ * 7. 编辑模式的一切状态都跟着宿主的事实走，插件不私藏判断：
+ *    - 载入：`ctx.conversation.input.for(会话作用域 ctx)` 取 `SessionInput`（公开门面），
+ *      先问 `requestDraftInitialization(binding, { prompt, whenDraftExists: 'keep' })`
+ *      ——'applied' 就是空框、宿主已把正文写进去；'preserved' 就是框里已有内容（先弹窗问）；
+ *      'blocked' 就是上一条正在发送（提示一下，不进编辑态）。见 facade.ts:357-376。
+ *    - 成芯片：`setDraft` 走的是宿主的离散更新，正文和修订号是**同步**发布的
+ *      （facade.ts:272 → runtime.ts:222-226 discrete → facade.ts:252-255 rev+1 → 770-773 publish），
+ *      所以紧接着读 `state.getSnapshot().draftRev` 就是宿主此刻认的号，
+ *      `beginCommand(claim, { start: 0, end: token 长度, draftRev })` 当场能过 CAS
+ *      （facade.ts:602-623）。没接上也不影响正确性：正文前的字面 token 在发送时会被
+ *      我们自己的 `matchEnter` 认领，语义一致，只是那一秒少个芯片外观。
+ *    - 正文里的 `@` 文件/目录引用：预填走 `setDraft`，而宿主对这个动词的定义就是
+ *      「换成纯文本，抹掉行内引用芯片」（contract/input.ts:194-195），所以引用会先变成
+ *      一长段 `@绝对路径` 的文本引用。插件随后用公开的 `insertReference`（同文件 178-181，
+ *      门槛 facade.ts:633-638）把这些位置原地换回宿主自己的引用芯片，外观就跟初次发送
+ *      那一行一致。只有宿主确认路径还存在的引用才换（判定口径照
+ *      ui-reference/src/client/path-presence.ts:69-79）；芯片的剪贴板文本就是原来那段
+ *      `@路径`，所以换与不换**都不改正文一个字**，发出去的消息与模型输入完全相同。
+ *    - 发送：宿主提交机把「芯片后面的正文 + 发送框里的附件」交给 `claim.submit`
+ *      （facade.ts:918-924：声明了 `attachments: true` 才序列化附件），我们在里面调
+ *      `/edit-message` 命令；成功由宿主自己清空发送框（`commit-draft`）。
+ *    - 取消：发送按钮**左侧**那颗红色 ✕ —— 座位 `conversation.input.right`，
+ *      宿主自己的定义就是"Compact controls before the composer submit action"
+ *      （contract/slots.ts:320-325）。用户直接把芯片删掉也算取消：提交机会把相位从
+ *      `claimed` 退回 `plain`（machine.ts:99-104），我们订阅到这个事实就清掉编辑态。
+ *      被我们覆盖掉的发送框草稿备份一份，取消时原样还回去。
+ *      这颗排到模型选择框**右边**、发送键左边（宿主没有那个座位，靠 flex `order` 实现，
+ *      还要补掉宿主那一行里多出来的一道 gap，见下面 CSS 里的 `button.dshsession-cancel`）；
+ *      整颗照宿主自己那颗加号（同一枚官方字形、同一颗 32px 灰底圆钮），只是转了 45° 当 ✕、
+ *      笔画用宿主主题的错误色。
+ *    - 刷新：宿主的草稿留存会把芯片带回来，`resolveClaim` 问到我们的 `matchClaim`，
+ *      按 token 里的序号重新认领，编辑态照旧（备份丢了，取消就只剩清空）。
  *
  * 状态从宿主来：版本清单、有效成员、轮数与退出条数都读宿主投影 `sessionEdit` 的读数
  * （`useProjection`），浏览器不自己折叠事件。
@@ -57,16 +95,25 @@ window.__ModuleLoader__.load({
      */
     const {
       Button, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular,
-      IconCopyOutlineRegular, IconEditOutlineRegular, Tooltip, UserMessageBubble, useClipboardCopy,
+      IconCloseOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular, IconPlusOutlineMedium,
+      Modal, Tooltip, useClipboardCopy,
+      FileTypeIcon, fileExtension, fileSizeText,
     } = require('@deepseek-ai/dsh-client-ui-primitives/client') as {
       Button: any
+      /** 取消那颗的笔画：就用宿主那颗加号的同一枚官方字形，转 45° 当 ✕（推导见 CSS 那一大段）。 */
+      IconPlusOutlineMedium: any
       IconCheckOutlineRegular: any
       IconChevronLeftOutlineRegular: any
       IconChevronRightOutlineRegular: any
+      IconCloseOutlineRegular: any
       IconCopyOutlineRegular: any
       IconEditOutlineRegular: any
+      /** 宿主的文件图标与"文件卡"那套口径参数（附件联动清单照宿主 UserContent 的画法）。 */
+      FileTypeIcon: any
+      fileExtension: (path: string) => string
+      fileSizeText: (bytes: number) => string
+      Modal: any
       Tooltip: any
-      UserMessageBubble: any
       useClipboardCopy: (text: string) => { readonly copied: boolean; readonly onCopy: () => void }
     }
 
@@ -78,6 +125,48 @@ window.__ModuleLoader__.load({
     const COMMAND_LINE = '/edit-message '
     /** 最后一版的窗口上界：与 src/types.ts 的 OPEN_WINDOW 一致（读数走 JSON，这里本地复制）。 */
     const OPEN_WINDOW = Number.MAX_SAFE_INTEGER
+    /**
+     * 「编辑」芯片的身份。`name` 沿用本插件那条宿主命令的名字（同一件事，两个面共用）：
+     * 界面据此认出"现在这枚芯片是我们的编辑模式"，芯片被删、被别的命令顶掉都算退出编辑。
+     */
+    const EDIT_CLAIM_NAME = 'edit-message'
+    /**
+     * 芯片 token 的字面主干**兜底值**：行首 `<主干><提问序号>`，序号就是那条提问的记录序号。
+     * 中文界面用的是语言字典里的 `tokenBase`（显示成 `/编辑#8`）；这一份是字典取不到时的兜底，
+     * 也是英文界面用的那一份。解析时两种主干都认（见 `EDIT_TOKEN_BASES`）。
+     */
+    const EDIT_TOKEN_BASE = '/edit#'
+    /** token 与正文之间的参数分隔（宿主口径：命令 spelling 后跟一个分隔空格，见 CommandClaim.token）。 */
+    const ARG_SEPARATOR = ' '
+    /** 宿主的 detect 坐标里一枚芯片只算一个 U+FFFC（src/client/input/editor/projection.ts:3-4「the opaque-reference invariant」）。 */
+    const CHIP_DETECT_WIDTH = 1
+    /**
+     * 贴芯片之后还要再核对几轮：宿主的"换正文"是异步落地的，晚到的那次写入可能把刚贴上的芯片顶掉。
+     * 盯的表是**递增**的：头两轮贴着写入的节拍走（宿主落地那一帧之后立刻补芯片，别让"编辑态在、
+     * 芯片还没上"的空档拉长），后面几轮兜住更慢的情况；有界，过完就收手的 —— 那时行首留着字面
+     * token，发送语义仍然对（宿主的 `matchEnter` 认它），只是界面上不显示编辑态。
+     */
+    const CHIP_SETTLE_DELAYS_MS: readonly number[] = [0, 0, 20, 40, 80]
+    /**
+     * `@` 文件/目录引用的字面语法。宿主把正文里的引用认成芯片的规则在
+     * packages/client/ui-reference/src/client/user-text-rules.ts:28-41：`@` 前面不能紧跟非空白，
+     * 要么 `@"带空格的路径"` 整段引号，要么 `@` 一路到空白为止，句尾读点不算进引用，
+     * 以 `/` 结尾的是目录。这两个规则值宿主**没有导出**（同包 client 入口只有
+     * `export type {} from './user-text-rules.ts'`，见 src/client/index.ts:37），
+     * 所以这里照同一口径实现一份，判定结果跟界面里那枚芯片一致。
+     */
+    const MENTION_TOKEN_SOURCE = '(?<!\\S)(@"[^"\\n]+"|@[^\\s]+)'
+    /** 引用后面紧跟的句读不算引用本身（宿主同一份名单）。 */
+    const MENTION_TAIL_PUNCT = /[.,;:!?，。；：！？]+$/u
+    /** 补全源的名字；宿主按「trigger + name」去重，重名会直接抛错，所以带上插件前缀。 */
+    const EDIT_SOURCE_NAME = 'session-expand.edit'
+    /** 发送框里这几个相位表示草稿正被提交事务占着，别去动它。口径同宿主 facade.ts:106-108。 */
+    const FROZEN_PHASES: readonly string[] = ['adjudicating', 'submitting', 'sending']
+    /** 取消按钮与弹窗在各自座位里的格子键（宿主：list 座位按 id 定位条目）。 */
+    const CANCEL_CELL_ID = 'session-expand.cancel'
+    const DIALOG_CELL_ID = 'session-expand.overwrite-dialog'
+    /** 发送框上方那条附件联动清单在 `conversation.input.dock` 里的格子键（宿主的 TodoDock 坐在 order 0）。 */
+    const ATTACHMENT_CELL_ID = 'session-expand.attachments'
     /**
      * 允许被"按轮次隐藏"的行类别：都是一次分支里专属的内容行。
      * 宿主的系统提示、继承历史不在这个名单里，不按轮次批量收起，
@@ -121,16 +210,28 @@ window.__ModuleLoader__.load({
         stepperLabel: '第 {current} 版，共 {total} 版',
         clockMd: '{m}月{d}日',
         clockYmd: '{y}年{m}月{d}日',
-        editorHint: '保存后会替换原消息，它后面的 {count} 条记录退出当前会话，模型从新内容重新回答。',
-        editorHintLast: '保存后会替换原消息，模型从新内容重新回答。',
-        editorTurns: '当前有效提问：{count} 轮',
-        editorViewingOld: '你正在看第 {version} 版；保存会替换最新的第 {total} 版。',
         historyBlocked: '正在回看第 {version} 版历史：点 > 回到最新一版后才能继续发消息。',
-        editorBusy: '正在提交…',
-        editorSend: '发送',
-        editorCancel: '取消',
-        editorEmpty: '正文不能为空：第一期只改文字。',
-        editorFailed: '编辑没有生效：{reason}',
+        cancelEdit: '取消编辑',
+        claimHint: '发送即替换这条提问，并让它后面 {count} 条记录退出当前会话，模型从新内容重新回答。',
+        claimHintPlain: '发送即替换这条提问，它后面的内容退出当前会话，模型从新内容重新回答。',
+        tokenBase: '/编辑#',
+        tokenLabel: '编辑这条提问 {seq}',
+        tokenDescription: '这条提问正在发送框里编辑；选它重新贴上编辑标记。',
+        menuSection: '会话增强',
+        overwriteTitle: '发送框里已经有内容',
+        overwriteBody: '编辑会把这条提问放进发送框，下面那份内容会被替换掉。要编辑就覆盖，想留着原文就取消。',
+        overwriteReplace: '覆盖',
+        overwriteKeep: '取消',
+        overwriteEditingLabel: '要编辑的提问',
+        overwriteDraftLabel: '将被替换的内容',
+        dockTitle: '搬不进发送框的附件',
+        dockHint: '这条提问自带的附件本来都该待在发送框里（跟初次发送同一个位置、同一副卡片）；只有下面这些没能搬进去，只能列在这里——这次编辑仍会按原样带上它们，关掉的那件就不带。',
+        dockDrop: '这次不带它',
+        dockKeep: '这次带上它',
+        stageSkipped: '这个附件（{name}）没能放进发送框，这次编辑仍会按原样带上它。',
+        sendBusy: '上一条正在发送，等它发完再编辑。',
+        editFailed: '这次编辑没有生效。',
+        commandUnresolved: '编辑命令没有执行（可能被别的操作抢先，或这条提问已经不在了）。',
       },
       en: {
         edit: 'Edit',
@@ -141,18 +242,42 @@ window.__ModuleLoader__.load({
         stepperLabel: 'Version {current} of {total}',
         clockMd: '{m}/{d}',
         clockYmd: '{y}/{m}/{d}',
-        editorHint: 'Saving replaces the original message, moves its {count} later records out of the live conversation, and lets the model answer again.',
-        editorHintLast: 'Saving replaces the original message and lets the model answer again.',
-        editorTurns: 'Active prompts now: {count}',
-        editorViewingOld: 'You are viewing version {version}; saving replaces the newest version {total}.',
         historyBlocked: 'Viewing version {version} of the history: press > to return to the newest version before sending.',
-        editorBusy: 'Saving…',
-        editorSend: 'Send',
-        editorCancel: 'Cancel',
-        editorEmpty: 'The text cannot be empty: phase one edits text only.',
-        editorFailed: 'The edit did not land: {reason}',
+        cancelEdit: 'Cancel editing',
+        claimHint: 'Sending replaces this prompt, moves its {count} later records out of the live conversation, and lets the model answer again.',
+        claimHintPlain: 'Sending replaces this prompt, moves its later records out of the live conversation, and lets the model answer again.',
+        tokenBase: '/edit#',
+        tokenLabel: 'Edit this prompt {seq}',
+        tokenDescription: 'This prompt is being edited in the composer; pick it to attach the edit marker again.',
+        menuSection: 'Session expand',
+        overwriteTitle: 'The composer already has a draft',
+        overwriteBody: 'Editing puts this prompt into the composer and replaces the draft below. Choose Replace to edit, or Cancel to keep your draft.',
+        overwriteReplace: 'Replace',
+        overwriteKeep: 'Cancel',
+        overwriteEditingLabel: 'Prompt to edit',
+        overwriteDraftLabel: 'Draft it replaces',
+        dockTitle: 'Attachments that could not move into the send box',
+        dockHint: 'Every attachment this prompt carried belongs in the send box (same place, same cards as the first send); only the ones below failed to get there, so they are listed here — this edit still keeps them as they were, and a dropped one leaves.',
+        dockDrop: 'Leave this out',
+        dockKeep: 'Include this',
+        stageSkipped: 'That attachment ({name}) could not be placed into the send box; this edit still keeps it as it was.',
+        sendBusy: 'A message is still being sent — wait for it before editing.',
+        editFailed: 'The edit did not land.',
+        commandUnresolved: 'The edit command did not run (it may have been superseded, or the prompt is gone).',
       },
     }
+
+    /**
+     * 认 token 时接受**所有语言的合法主干**：那枚芯片的字形就写在草稿文本里，换语言、刷新恢复、
+     * 复制粘贴回来都可能带着另一种写法；只认当前语言会把上一次的编辑当成一条普通新消息发出去。
+     * 清单直接从字典取（模块作用域没有 `t`，也不该依赖运行时的语言）。
+     */
+    const EDIT_TOKEN_BASES: readonly string[] = [
+      ...new Set([
+        EDIT_TOKEN_BASE,
+        ...Object.values(DICT).map((entry) => String(entry.tokenBase ?? EDIT_TOKEN_BASE)),
+      ]),
+    ]
 
     /** 两位补零，与宿主官方时钟同口径。 */
     function pad2(value: number): string {
@@ -182,7 +307,7 @@ window.__ModuleLoader__.load({
       return `${md} ${clock}`
     }
 
-    /** 插件自己的样式：行动条与切换器按宿主官方口径摆尺寸；隐藏规则另外按会话生成。 */
+    /** 插件自己的样式：行动条、切换器与发送框那颗取消按钮按宿主官方口径摆；隐藏规则另外按会话生成。 */
     const CSS = `
 .dshsession-row { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .dshsession-actions { display: flex; align-items: center; gap: 8px; height: calc(28px + var(--dsh-content-font-delta, 0px)); }
@@ -192,22 +317,65 @@ window.__ModuleLoader__.load({
 .dshsession-action { display: inline-flex; align-items: center; justify-content: center; width: calc(28px + var(--dsh-content-font-delta, 0px)); height: calc(28px + var(--dsh-content-font-delta, 0px)); padding: 6px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; }
 .dshsession-action svg { width: calc(15px + var(--dsh-content-font-delta, 0px)); height: calc(15px + var(--dsh-content-font-delta, 0px)); }
 .dshsession-action:disabled { cursor: default; opacity: 0.4; }
+/* 正在发送框里编辑的那条：把「编辑」这颗点亮，让人知道视线该往发送框看。 */
+.dshsession-action[data-dshsession-state="active"] { color: var(--dsw-alias-brand-primary); }
+/* 发送框上方那条附件联动清单：只在编辑这条提问、且它原本带附件时出现。
+   一排走通（标题 + 说明 + 卡片 + 开关），左边对齐这一排的起点，不会因为父容器给发送卡片留白
+   而出现"标题在左、卡片在右"的错缝；关掉的那张压暗加删除线。颜色与字号只用宿主主题变量。 */
+.dshsession-dock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px 0; font-size: var(--dsh-content-font-size-secondary, 13px); color: var(--dsw-alias-label-secondary); }
+.dshsession-dock-head { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.dshsession-dock-title { font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dshsession-dock-hint { color: var(--dsw-alias-label-tertiary); }
+.dshsession-dock-items { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dshsession-attach { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 4px 6px; border: 1px solid var(--dsw-alias-border-secondary); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-primary); }
+.dshsession-attach-thumb { display: block; width: 32px; height: 32px; border-radius: var(--dsw-radius-xs); object-fit: cover; }
+.dshsession-attach-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; color: var(--dsw-alias-label-tertiary); }
+.dshsession-attach-icon svg { width: 18px; height: 18px; }
+.dshsession-attach-text { display: flex; flex-direction: column; min-width: 0; }
+.dshsession-attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); }
+.dshsession-attach-meta { color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.dshsession-attach[data-dshsession-state="dropped"] { border-color: var(--dsw-alias-border-primary); opacity: 0.55; }
+.dshsession-attach[data-dshsession-state="dropped"] .dshsession-attach-name { text-decoration: line-through; }
 @media (hover: hover) {
   .dshsession-action:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
-  /* 官方口径：后面还跟着别的用户消息时，操作条要悬停或聚焦才显形（编辑态不画操作条，不受这条影响）。 */
+  /* 官方口径：后面还跟着别的用户消息时，操作条要悬停或聚焦才显形。 */
   :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])) .dshsession-actions { opacity: 0; transition: opacity 80ms ease; }
   :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])):hover .dshsession-actions,
   :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])):focus-within .dshsession-actions { opacity: 1; }
 }
-/* 编辑态：这一条气泡原地变成编辑框。通宽靠 align-self: stretch —— 官方正文那一列有 70% 上限，
-   编辑态要铺满对话列才改得动，所以不套宿主的内容工厂，只借它的官方气泡外壳。 */
-.dshsession-edit { align-self: stretch; display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%; box-sizing: border-box; }
-.dshsession-edit-bubble { align-self: stretch; }
-.dshsession-edit textarea { display: block; box-sizing: border-box; width: 100%; min-height: calc(24px + var(--dsh-content-font-delta, 0px)); max-height: 40vh; overflow-y: auto; padding: 0; border: none; background: transparent; color: inherit; font: inherit; line-height: inherit; resize: none; }
-.dshsession-edit textarea:focus { outline: none; }
-.dshsession-edit-note { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1.5; }
-.dshsession-edit-note[data-dshsession-tone="error"] { color: var(--dsw-alias-state-error-primary); }
-.dshsession-edit-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+/* 发送框里的取消按钮：整颗照宿主自己那颗**加号**（skeleton/InputBar.tsx:511-524 用的 .add，样式在
+   skeleton/InputBar.module.css:333-356：32px 圆钮、无边框、满圆角、底色 --dsw-specific-selector、
+   悬停 --dsw-alias-interactive-bg-hover-solid、禁用 0.5），连图标都用同一枚官方字形
+   IconPlusOutlineMedium size 14（InputBar.tsx:522）—— 只是**转 45°**，加号就成了 ✕，
+   笔画换成宿主主题的错误色 --dsw-alias-state-error-primary（深色模式自己换一档红，
+   design-platform.css:291,446）。既不写死色值，也不去碰宿主的图标集。
+   为什么不"把官方叉叉调粗到跟发送键一样"：官方 close 只有 regular 1px / medium 1.3px 两档，
+   而发送键那颗箭头实测墨宽 2px（它是宿主自己内联画的实心 path，InputBar.tsx:592-594）；
+   官方图标都走 sprite（<svg><use href="#dsw-icon-…">，stroke-width 挂在 symbol 根的表现属性上），
+   现场把四种写法各栅格化量过：在外层 <svg> 上写 stroke-width、甚至再加 !important，
+   都穿不过 <use> 的影子实例，改不动粗细。转 45° 也不会改粗细：宿主字形带
+   vector-effect="non-scaling-stroke"，描边在任何缩放下都恒定。
+   位置：order 排到模型选择框**之后**、发送键之前（宿主把 right 与 model 渲染进同一个 flex 行且 right
+   在前，InputBar.tsx:543-548 + InputBar.module.css:458；座位外壳是 display:contents，
+   ui-renderer/src/client/scoped-slots.tsx:1357，按钮本身就是那一行的弹性子项）。
+   margin-right 补掉一道 gap：那一行 .trailing 的 gap 是 12px（InputBar.module.css:312-321），
+   而 standardControls 与发送键之间还夹着一个宽 0 的 activity 壳（里面永远挂着一个空 data-slot 锚，
+   宿主自己的 .activity:empty 因此不成立），两道 gap 叠起来实测 24px，比行内节奏大一倍。
+   不去 display:none 那个壳 —— 那会把宿主默认状态下"模型框到发送键"的间距一起改掉。
+   选择器写成 button.dshsession-cancel：宿主的官方 Button 用单类 .button / .sm / .toolbar 定形定色
+   （ui-primitives/src/client/Button.module.css:2-34、68-76），只写一个类名同优先级、结果看插入顺序，
+   真浏览器里实测被宿主盖掉过。加元素名提高一级，顺序怎样都生效，也不需要 !important。 */
+button.dshsession-cancel { order: 1; margin-right: -12px; display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: none; border-radius: 999px; corner-shape: round; background: var(--dsw-specific-selector); color: var(--dsw-alias-state-error-primary); cursor: pointer; }
+@media (hover: hover) {
+  button.dshsession-cancel:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-solid); }
+}
+button.dshsession-cancel:disabled { opacity: 0.5; cursor: default; }
+/* 官方加号转 45° 就是 ✕：笔画仍是宿主那 1.3px（non-scaling-stroke，转与不转一样粗），颜色跟按钮走。 */
+button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
+.dshsession-dialog { display: flex; flex-direction: column; gap: 10px; }
+.dshsession-dialog-row { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.dshsession-dialog-label { color: var(--dsw-alias-label-tertiary); font-size: var(--dsh-content-font-size-secondary, 13px); }
+.dshsession-dialog-text { color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); overflow-wrap: anywhere; white-space: pre-wrap; }
 `
 
     /** 宿主用户行的内容拆分口径一致：正文块拼成文本，图片/文件交给宿主的图片工厂渲染。 */
@@ -229,6 +397,92 @@ window.__ModuleLoader__.load({
         } else extraBlocks.push(item)
       }
       return { text: texts.join(''), attachments, extraBlocks }
+    }
+
+    /**
+     * 从内容块里挑出这次编辑可以管理的原附件（图片与文件）。
+     * 认不出 durable id 的一律跳过：清单靠 id 点名要保留哪几件，点不出名就不该上这张清单。
+     * `ref` 留着宿主块里那份引用对象原样，取缩略图时整个交回宿主的加载接口，不自己拼字段。
+     */
+    function armAttachments(blocks: readonly unknown[]): ArmAttachment[] {
+      const found: ArmAttachment[] = []
+      for (const item of blocks) {
+        const block = item as BlockLike
+        if (block.type !== 'image' && block.type !== 'file') continue
+        const ref = block.attachment as {
+          readonly attachmentId?: unknown
+          readonly name?: unknown
+          readonly mediaType?: unknown
+          readonly bytes?: unknown
+          readonly width?: unknown
+          readonly height?: unknown
+        } | undefined
+        const id = typeof ref?.attachmentId === 'string' ? ref.attachmentId : ''
+        if (id === '') continue
+        const fallback = block.type === 'image' ? 'image' : 'file'
+        found.push({
+          id,
+          kind: block.type === 'image' ? 'image' : 'file',
+          name: typeof ref?.name === 'string' && ref.name !== '' ? ref.name : fallback,
+          ...(typeof ref?.mediaType === 'string' ? { mediaType: ref.mediaType } : {}),
+          ...(typeof ref?.bytes === 'number' ? { bytes: ref.bytes } : {}),
+          ...(typeof ref?.width === 'number' ? { width: ref.width } : {}),
+          ...(typeof ref?.height === 'number' ? { height: ref.height } : {}),
+          ref: block.attachment,
+        })
+      }
+      return found
+    }
+
+    /** 这次 arm 带过来的原附件清单：没带就是空数组（不列清单也就不给命令送保留名单）。 */
+    function armListOf(input: ArmInput): ArmAttachment[] {
+      return Array.isArray(input.attachments) ? [...input.attachments] : []
+    }
+
+    /**
+     * 发送框上方那一排该显示哪些附件：**只列没能搬进宿主附件栏的那些**。
+     *
+     * 正常情况下这条提问自带的图片与文件都会搬进 DSH 发送框自己的附件栏（图片字节走公开的
+     * `binding.session.readAttachment`，已入库文件字节走本插件那条只读路由
+     * `/session-expand/attachment`，两边都交给宿主自己那个隐藏 `input[type=file]` 走它的
+     * 选文件流程），卡片、上传状态、删除按钮全是宿主的，这一排因此不出现。
+     * 只有取不回字节、或宿主那一刻没受理（超出图片限制、发送框被锁）的才留下点名，
+     * 而且**不画退化作图**：那件仍会从替换记录里原样带上，只用宿主的通知条说明一句。
+     */
+    function dockItems(mode: EditMode): ArmAttachment[] {
+      const off = new Set(mode.unstaged)
+      return mode.items.filter((item) => off.has(item.id))
+    }
+
+    /** 附件条目第二行的说明：扩展名 + 体积，字段与算法都照宿主官方文件卡（UserContent.tsx:38-41）。 */
+    function attachmentMeta(item: ArmAttachment): string {
+      const ext = fileExtension(item.name).toUpperCase().slice(0, 8)
+      const size = typeof item.bytes === 'number' ? fileSizeText(item.bytes) : ''
+      return [ext, size].filter((part) => part !== '').join(' ')
+    }
+
+    /**
+     * 提交给 `/edit-message` 的 JSON：这次编辑要从**记录里**留下哪些原附件。
+     *
+     * 一条原附件只有三种下场：已经搬进宿主附件栏（随提交作为新附件交回，记录里就不再带，
+     * 免得同一张图出现两份）、留在清单上且用户没关掉（照 durable 引用继续带上）、
+     * 被用户从栏里点掉或在清单上关掉（这次就不带）。
+     *
+     * 只在"这次 arm 确实接管过原附件"（`owned` 非空）时才送这个字段：刷新恢复、菜单里重新贴
+     * 标记、直接敲命令这些入口没接管过任何东西，这时不送字段，命令侧的口径就是"原附件一律保留"。
+     */
+    function editPayload(
+      seq: number,
+      text: string,
+      current: EditMode | null,
+      moved: readonly string[],
+    ): Record<string, unknown> {
+      const payload: Record<string, unknown> = { seq, text }
+      if (current !== null && current.seq === seq && current.owned.length > 0) {
+        const off = new Set([...moved, ...current.dropped])
+        payload['keepAttachments'] = current.owned.filter((id) => !off.has(id))
+      }
+      return payload
     }
 
     /** 版本清单里的一版（宿主投影 `sessionEdit` 的 positions.versions 项）。 */
@@ -353,32 +607,312 @@ window.__ModuleLoader__.load({
       })
       // 行键由宿主拼出，字符集只有数字、字母、冒号、连字符（命令 id 与 uuid），内插进属性选择器安全。
       const byKey = nodeKeys.map((key) => `${scope} [data-chat-node-key="${key}"] { display: none; }`)
-      const css = [...byTurn, ...byKey].join('\n')
-      const marker = `data-dshsession-style`
-      let el = document.head.querySelector(`style[${marker}="${String(sessionId)}"]`) as HTMLElement | null
-      if (el === null) {
-        el = document.createElement('style')
-        el.setAttribute(marker, String(sessionId))
-        document.head.appendChild(el)
-      }
-      if (el.textContent !== css) el.textContent = css
+      writeSessionStyle(STYLE_HIDE, sessionId, [...byTurn, ...byKey].join('\n'))
     }
 
-    /** 一条会话的编辑器状态：草稿对象不可变替换，配合 useSyncExternalStore。 */
-    interface Draft {
+    /** 会话级样式元素的标记：点名隐藏那些行。 */
+    const STYLE_HIDE = 'data-dshsession-style'
+
+    /**
+     * 按「标记 + 会话 id」写一份会话级样式：文本没变就不碰 DOM，空串表示撤掉这份样式。
+     * 插件卸载时这个标记的样式元素会被扫走。
+     */
+    function writeSessionStyle(marker: string, sessionId: unknown, css: string): void {
+      if (typeof document === 'undefined') return
+      const el = document.head.querySelector(`style[${marker}="${String(sessionId)}"]`) as HTMLElement | null
+      if (css === '') {
+        el?.remove()
+        return
+      }
+      const target = el ?? document.createElement('style')
+      if (el === null) {
+        target.setAttribute(marker, String(sessionId))
+        document.head.appendChild(target)
+      }
+      if (target.textContent !== css) target.textContent = css
+    }
+
+    /* ------------------------------------------------------------------ *
+     * 宿主发送框与补全源的接缝（结构声明）
+     *
+     * 宿主没把这些类型发到 npm 上（`@deepseek-ai/dsh-client-ui-conversation` 只到 0.0.1-rc.1，
+     * 缺这一轮要用的门面），所以按源码逐条声明，来源写在各处：
+     *
+     * - `SessionInput`（`setDraft` / `beginCommand` / `addAttachments` / `focus` / `notify` / `state`）：
+     *   packages/client/ui-conversation/src/client/contract/input.ts:185-238
+     * - `InputTarget.beginCommand(claim, span)`：同文件 177-182；应用侧的相位与 CAS 门槛见
+     *   src/client/input/facade.ts:602-623
+     * - `SessionInputResolver.for(actx)` 与 `requestDraftInitialization`：同文件 241-269，
+     *   实现与三种结果见 facade.ts:357-376
+     * - `InputState`（`draft` / `attachmentIds` / `draftRev` / `phase` / `claim` / `occurrences`）：
+     *   同文件 319-339，发布点 facade.ts:958-979
+     * - `CommandClaim`（`name` / `token` / `hint` / `attachments` / `submit`）：同文件 40-55；
+     *   `SubmitAttachment`：同文件 19-26；提交时怎么把附件交给认领方：facade.ts:918-924
+     * - `TokenSpan {start,end,draftRev}`：同目录 contract/draft-editor.ts:8-12
+     * - `insertReference(ref, span)` 与 `canInsertReferences()`：同文件 contract/input.ts:178-181、
+     *   204-210；宿主侧门槛（相位只许 plain/claimed、`span.draftRev` 必须等于当前 rev、
+     *   坐标是 detectText）见 src/client/input/facade.ts:633-638 与
+     *   src/client/input/editor/projection.ts:3-4
+     * - `ReferenceInsert {source,ref,label,appearance?,clipboardText}`：contract/draft-editor.ts:15-21；
+     *   宿主自己怎么造这份数据：ui-conversation/src/client/apply.ts:529-535（把文件拖进发送框）、
+     *   ui-reference/src/client/context-menu.ts:40-47（右键「加入对话」调 `addReferences`）
+     * - `Occurrence {source,ref,label,offset,length,clipboardText,invalid?}`：同文件 137-156，
+     *   `InputState.occurrences` 给的就是它（只投影芯片节点，文本引用不算芯片）
+     * - `ctx.remote.workspaceFiles.stat(scope, path, signal)`：插件可见 API 目录
+     *   packages/extensions/cordis-host-runner/src/api-catalog.ts:5822；宿主自带的客户端插件
+     *   同款调用见 packages/client/ui-reference/src/client/index.ts:70，注入路径写法
+     *   `'remote.workspaceFiles'` 见同文件 56-59 的 inject 清单
+     * - 触发源契约（`trigger` / `name` / `order` / `candidates` / `onPick` / `matchSpace` /
+     *   `matchEnter` / `matchClaim`）：packages/client/ui-input-trigger/src/types.ts:160-242；
+     *   注册面 `ctx.inputTriggers.registerSource`：同目录 src/client/contract.ts:12-24
+     * - `ctx.conversation.input` / `ctx.conversation.blocks` 门面：
+     *   packages/client/ui-conversation/src/client/service.ts:40-71
+     * ------------------------------------------------------------------ */
+
+    /** 宿主给补全结果做" revision 换后写"CAS 的坐标。 */
+    interface TokenSpanLike {
+      readonly start: number
+      readonly end: number
+      readonly draftRev: number
+    }
+
+    /** 一段正文里的 `@` 文件/目录引用：偏移按**正文自己**算，不是发送框整行的偏移。 */
+    interface MentionRef {
+      readonly start: number
+      readonly end: number
+      /** 引用字面（`@路径` 或 `@"带空格的路径"`）：宿主写回正文与芯片剪贴板用的都是它。 */
+      readonly ref: string
+      /** 去掉 `@` 与引号后的路径。 */
+      readonly path: string
+      /** 芯片上显示的名字：宿主口径是路径最后一段，目录再补一个 `/`（apply.ts:531-535）。 */
+      readonly label: string
+      readonly appearance: 'file' | 'folder'
+    }
+
+    /** 要贴进发送框的一枚引用芯片（宿主 `ReferenceInsert`）。 */
+    interface ReferenceInsertLike {
+      readonly source: string
+      readonly ref: string
+      readonly label: string
+      readonly appearance?: 'file' | 'folder' | 'session'
+      readonly clipboardText: string
+    }
+
+    /** 发送框里已经存在的引用芯片（宿主 `Occurrence`；偏移是剪贴板文本坐标）。 */
+    interface OccurrenceLike {
+      readonly source: string
+      readonly ref: string
+      readonly label: string
+      readonly appearance?: 'file' | 'folder' | 'session'
+      readonly clipboardText: string
+      readonly offset: number
+      readonly length: number
+      readonly invalid?: boolean
+    }
+
+    /** 随这次编辑提交的附件：图片或 base64 图片，或已上传的文件回执。 */
+    interface SubmitAttachmentLike {
+      readonly type: 'image' | 'file'
+      readonly mediaType?: string
+      readonly data?: string
+      readonly name?: string
+      readonly receiptId?: string
+    }
+
+    /** 本插件造出来的那枚「编辑」认领：宿主把它存进芯片，发送时调 `submit`。 */
+    interface ClaimLike {
+      readonly name: string
+      readonly token: string
+      readonly hint: string
+      readonly attachments: true
+      submit(
+        args: string,
+        actx: unknown,
+        attachments: readonly SubmitAttachmentLike[],
+      ): Promise<{ readonly kind: 'success' | 'error'; readonly text?: string }>
+    }
+
+    /** 补全源被问到时给的结果：认领这行、插入内容、handled，或者不接。 */
+    type PickOutcomeLike =
+      | { readonly claim: ClaimLike }
+      | { readonly insert: unknown }
+      | { readonly text: string }
+      | 'handled'
+      | undefined
+
+    /** 补全菜单里的一行候选（纯展示数据，行为在 `onPick`）。 */
+    interface CandidateLike {
+      readonly name: string
+      readonly label?: string
+      readonly description?: string
+      readonly section?: string
+    }
+
+    /** 补全源被调用时拿到的会话投影与选中信息。 */
+    interface TriggerSessionLike {
+      readonly sessionId: unknown
+    }
+
+    interface TriggerPickLike {
+      readonly candidate: { readonly name: string }
+      readonly session: TriggerSessionLike
+    }
+
+    /** 本插件注册的 `/` 源。方法都用属性写法（可选成员要能整体当值传递）。 */
+    interface TriggerSourceLike {
+      readonly trigger: '/'
+      readonly name: string
+      readonly order: number
+      candidates: (session: TriggerSessionLike) => Promise<readonly CandidateLike[]>
+      onPick: (pick: TriggerPickLike) => PickOutcomeLike
+      matchSpace?: (session: TriggerSessionLike, token: string) => PickOutcomeLike
+      matchEnter?: (
+        session: TriggerSessionLike,
+        line: string,
+        signal: AbortSignal,
+        envelope: { readonly attachments: number },
+      ) => Promise<PickOutcomeLike>
+      matchClaim?: (session: TriggerSessionLike, token: string, signal: AbortSignal) => Promise<ClaimLike | undefined>
+    }
+
+    /** 发送框此刻的状态（只声明本插件读的那几项）。 */
+    interface InputStateLike {
+      readonly draft: string
+      readonly attachmentIds: readonly unknown[]
+      readonly draftRev: number
+      readonly phase: string
+      readonly claim?: { readonly name: string; readonly token: string }
+      readonly occurrences: readonly OccurrenceLike[]
+    }
+
+    /** `ctx.conversation.input.for(actx)` 给的发送框控制面。 */
+    interface SessionInputLike {
+      setDraft: (text: string) => void
+      beginCommand: (claim: ClaimLike, span: TokenSpanLike) => boolean
+      /** 把一段区间原地换成一枚引用芯片（相位 plain/claimed + span CAS；见 facade.ts:633-638）。 */
+      insertReference: (ref: ReferenceInsertLike, span: TokenSpanLike) => boolean
+      /** 这一刻能不能插引用：门面释放、提交相位、会话不许插入、发送框被挡住时都给 false。 */
+      canInsertReferences: () => boolean
+      addAttachments: (ids: readonly unknown[]) => boolean
+      /** 从草稿里摘掉一枚附件（不销毁浏览器那侧的对象）：还草稿时要先摘干净。 */
+      removeAttachment: (id: unknown) => boolean
+      focus: () => void
+      notify: (level: 'info' | 'error', text: string) => void
+      readonly state: {
+        getSnapshot: () => InputStateLike
+        subscribe: (listener: () => void) => () => void
+      }
+    }
+
+    /** 会话作用域 ctx 上本插件用到的一项（cordis 客户端上下文的不透明句柄）。 */
+    interface ScopedContextLike {
+      readonly ctx: unknown
+    }
+
+    /** 宿主浏览器侧 `ctx.conversation` 与 `ctx.sessions` 里本插件用到的成员。 */
+    interface ConversationLike {
+      readonly input: {
+        for: (actx: unknown) => SessionInputLike
+        requestDraftInitialization: (
+          binding: unknown,
+          options: { readonly prompt?: string; readonly clearPreviousDraft?: boolean; readonly whenDraftExists?: 'replace' | 'append' | 'keep' },
+        ) => 'applied' | 'preserved' | 'blocked'
+      }
+      readonly blocks: {
+        set: (sessionId: unknown, block: { reason: string } | undefined) => void
+      }
+    }
+
+    interface ClientSessionsLike {
+      binding: (id: unknown) => ScopedContextLike | undefined
+    }
+
+    /**
+     * 宿主会话服务上本插件用到的两项：把一条 durable 图片引用换成浏览器能显示的地址。
+     * 声明见 packages/client/ui-conversation/src/client/conversation/assembly.ts:390-413
+     * （`imageUrl` / `peekImageUrl`，地址的生命周期归宿主，随会话绑定释放，插件不自己 revoke）；
+     * 宿主自带的客户端插件同款用法见 packages/client/ui-reference/src/client/index.ts:58 的 inject 清单。
+     */
+    interface UiConversationLike {
+      imageUrl: (sessionId: unknown, attachment: unknown) => Promise<string>
+      peekImageUrl: (sessionId: unknown, attachment: unknown) => string | undefined
+    }
+
+    /**
+     * 会话绑定上本插件多用到的一项：把 durable 图片引用读成浏览器可用的字节。
+     * 声明见 packages/api/session-controller/src/client/contract/session.ts:104-111
+     * （`readAttachment(attachment: ImageAttachmentRef)` → `{ok, value:{attachment,data}}`）。
+     * 参数类型写死只收图片引用（同包 `types.ts:337`；宿主实现 `commands.ts:451-464` 走的是
+     * `attachments.readImage`）—— 已入库的**文件**没有公开的取回接口，所以搬不进发送框。
+     */
+    interface SessionBindingLike extends ScopedContextLike {
+      readonly session?: {
+        readAttachment: (
+          ref: unknown,
+        ) => Promise<{ readonly ok: boolean; readonly value?: { readonly data?: Uint8Array } }>
+      }
+    }
+
+    /** 宿主发送框里那个隐藏文件入口用到的三个成员（`InputBar.tsx:525-533`）。 */
+    interface ComposerFileInputLike {
+      files: unknown
+      dispatchEvent: (event: unknown) => unknown
+    }
+
+    interface InputTriggerServiceLike {
+      registerSource: (source: TriggerSourceLike) => () => void
+    }
+
+    /** 这条提问自带的一件原附件（发送框上方那条联动清单上的一项）。 */
+    interface ArmAttachment {
+      /** durable 附件 id：命令那边靠它点名这次要不要保留。 */
+      readonly id: string
+      readonly kind: 'image' | 'file'
+      readonly name: string
+      readonly mediaType?: string
+      readonly bytes?: number
+      readonly width?: number
+      readonly height?: number
+      /** 宿主块里那份引用对象原样（取缩略图整个交回宿主的加载接口）。 */
+      readonly ref: unknown
+    }
+
+    /** 点「编辑」时那一行给的信息：改哪条、正文、保存会退回几条、这条原来带了哪些附件。 */
+    interface ArmInput {
       readonly seq: number
-      readonly messageId: string
       readonly text: string
-      readonly originalText: string
       readonly rolledBack: number
-      /** 打开编辑器时当前有效会话里的真人提问轮数。 */
-      readonly turns: number
-      /** 打开时看的是第几版、共几版（看旧版时要提醒保存替换的是最新版）。 */
-      readonly version: number
-      readonly total: number
-      readonly busy: boolean
-      /** 上一次提交失败的原因；没有失败时是 undefined（字段始终存在，配合 exactOptionalPropertyTypes）。 */
-      readonly error: string | undefined
+      /** 缺省＝没列（刷新恢复、手打 token 这些入口）；这时命令不带保留清单，原附件一律保留。 */
+      readonly attachments?: readonly ArmAttachment[]
+    }
+
+    /** 正在发送框里编辑哪一条，以及这次编辑保留哪几件原附件。 */
+    interface EditMode {
+      readonly seq: number
+      /** 点编辑那一刻这条提问自带的**全部**原附件 id（接管过就得送保留清单）。 */
+      readonly owned: readonly string[]
+      /** 这条提问自带的全部原附件，按原消息里的顺序；上面搬进发送框的不再重复显示。 */
+      readonly items: readonly ArmAttachment[]
+      /** 没能搬进宿主附件栏的那些 id：只有这些会出现在那一排上（搬进去的在发送框里管）。 */
+      readonly unstaged: readonly string[]
+      /** 那一排上被用户关掉的那些 id；不在里面的照旧带上（顺序仍照清单原序）。 */
+      readonly dropped: readonly string[]
+    }
+
+    /** 覆盖确认弹窗：要编辑的目标，以及将被替换掉的那份草稿。 */
+    interface OverwritePrompt {
+      readonly input: ArmInput
+      readonly replaced: string
+    }
+
+    /** 被编辑覆盖掉的发送框草稿：取消编辑时原样还回去。 */
+    interface DraftBackup {
+      readonly text: string
+      readonly attachmentIds: readonly unknown[]
+      /** 备份那一刻发送框里已有的引用芯片：还草稿时按原位放回去，别把用户自己的芯片弄丢。 */
+      readonly occurrences: readonly OccurrenceLike[]
+      /** 这次编辑的 token（`/edit#<序号>`）：卸载时用它判断"发送框里还是不是那次编辑的内容"。 */
+      readonly token: string
     }
 
     /** 版本视图的聚焦位置：null 表示每条都看最新。 */
@@ -389,7 +923,9 @@ window.__ModuleLoader__.load({
       readonly reason: string
     }
 
-    /** 会话级的可观察源：草稿 + 版本视图。两份都是不可变替换，配合宿主的 selector hook。 */
+    /**
+     * 会话级的可观察源：编辑态、覆盖确认、版本视图。三份都是不可变替换，配合宿主的 selector hook。
+     */
     function createStore<T>(): {
       /** 宿主的 `hooks` 舱要的就是 getSnapshot + subscribe 这一对（HostObservable = ObservableSnapshot）。 */
       getSnapshot: () => T
@@ -413,36 +949,83 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 打开编辑器时需要的信息：由用户行提供。 */
-    interface OpenDraftInput {
-      readonly seq: number
-      readonly messageId: string
-      readonly text: string
-      readonly originalText: string
-      readonly rolledBack: number
-      readonly turns: number
-      readonly version: number
-      readonly total: number
+    /** `/edit#12` 或 `/编辑#12` → 12；不是这个形状返回 null（两种主干都认，见 `EDIT_TOKEN_BASES`）。 */
+    function parseEditToken(token: string): number | null {
+      const value = token.trim()
+      for (const base of EDIT_TOKEN_BASES) {
+        if (!value.startsWith(base)) continue
+        const digits = value.slice(base.length)
+        return /^\d+$/u.test(digits) ? Number(digits) : null
+      }
+      return null
+    }
+
+    /** 一条编辑的芯片 token（不含参数分隔空格）；主干按当前界面语言取，缺省用兜底那一份。 */
+    function editToken(seq: number, base: string = EDIT_TOKEN_BASE): string {
+      return `${base}${String(seq)}`
+    }
+
+    /** 写进发送框的那一行：token + 一个分隔空格 + 正文。 */
+    function editLine(seq: number, text: string, base: string = EDIT_TOKEN_BASE): string {
+      return `${editToken(seq, base)}${ARG_SEPARATOR}${text}`
+    }
+
+    /** 照宿主那套语法从正文里挑出 `@` 文件/目录引用（按出现顺序，互不重叠）。 */
+    function mentionRefs(text: string): MentionRef[] {
+      const found: MentionRef[] = []
+      if (text === '') return found
+      // 全局正则自带 lastIndex 游标，每次现造一份，不跟别的调用共享。
+      const scanner = new RegExp(MENTION_TOKEN_SOURCE, 'gu')
+      for (let match = scanner.exec(text); match !== null; match = scanner.exec(text)) {
+        const token = match[0]
+        // 引号包起的整段原样算；没包引号的先把句尾读点剔掉（宿主同一步）。
+        const raw = token.startsWith('@"') ? token : token.replace(MENTION_TAIL_PUNCT, '')
+        if (raw.length <= 1) continue
+        const path = raw.slice(1).replace(/^"|"$/gu, '')
+        const directory = path.endsWith('/')
+        const segments = path.split(/[\\/]/u).filter((part) => part !== '')
+        // 宿主用 `.at(-1)`；这里取末段用下标写，免得为一个小函数抬高整半区的编译目标。
+        const name = segments.length > 0 ? segments[segments.length - 1] as string : raw.slice(1)
+        found.push({
+          start: match.index,
+          end: match.index + raw.length,
+          ref: raw,
+          path,
+          label: directory ? `${name}/` : name,
+          appearance: directory ? 'folder' : 'file',
+        })
+      }
+      return found
     }
 
     /**
-     * 注入给用户行的操作面；每个会话一份。
+     * 注入到这三个座位的操作面；每个会话一份。
      *
      * 宿主对条目 `inject` 的处理（packages/client/ui-slots/src/client/index.ts:601-625）：
      * `hooks` 舱里的每个**固定名**可观察源会被绑定成 `use<名字>(selector)`（selector 必填，
      * 见 packages/client/ui-renderer/src/client/bind.ts:20-25），其余成员**平铺**进组件属性。
-     * 所以组件按 `useDraft` / `useEditView` / `openSessionEditor` 这些名字直接取，
+     * 所以组件按 `useEditMode` / `armSessionEdit` 这些名字直接取，
      * 既不要包一层整体对象（上一轮踩过），也不要漏 selector（这一轮踩过）。
      */
     interface EditFace {
       readonly hooks: {
-        readonly draft: ReturnType<typeof createStore<Draft | null>>
+        readonly editMode: ReturnType<typeof createStore<EditMode | null>>
+        readonly pendingOverwrite: ReturnType<typeof createStore<OverwritePrompt | null>>
         readonly editView: ReturnType<typeof createStore<ViewSelection | null>>
       }
-      readonly openSessionEditor: (input: OpenDraftInput) => void
-      readonly closeSessionEditor: () => void
-      readonly setSessionEditorText: (text: string) => void
-      readonly submitSessionEditor: () => Promise<void>
+      /** 点「编辑」：把这条提问送进发送框并贴上芯片。 */
+      readonly armSessionEdit: (input: ArmInput) => void
+      /** 红色 ✕：退出编辑，并还回被覆盖掉的草稿。 */
+      readonly cancelSessionEdit: () => void
+      /** 覆盖确认弹窗的回答：'replace' 才真的动发送框。 */
+      readonly resolveOverwrite: (choice: 'replace' | 'keep') => void
+      /** 联动清单上开关一件原附件：这次编辑带不带它（只改内存里的保留清单，不写日志）。 */
+      readonly toggleSessionAttachment: (id: string) => void
+      /** 取一张原附件的浏览器可显示地址（宿主授权加载；取不到就退回文件卡）。 */
+      readonly attachmentImageUrl: (ref: unknown) => Promise<string>
+      /** 已经算好的地址同步拿一次，免得缩略图闪一下。 */
+      readonly peekAttachmentImageUrl: (ref: unknown) => string | undefined
+      /** 切换看第几版（纯视图；看旧版时会挡住发送框）。 */
       readonly showSessionVersion: (at: number, version: number, reason: string) => void
     }
 
@@ -455,13 +1038,13 @@ window.__ModuleLoader__.load({
       const data = node.data ?? {}
       const seq = typeof data.seq === 'number' ? data.seq : -1
       const t = props.t as (key: string, params?: Record<string, unknown>) => string
-      // 注入面平铺到这里：两个可观察源已由宿主绑定成选择器 hook，动词按前缀取用。
-      const useDraft: (selector: (draft: Draft | null) => unknown) => unknown = props.useDraft
+      // 注入面平铺到这里：可观察源已由宿主绑定成选择器 hook，动词按名字取用。
+      const useEditMode: (selector: (mode: EditMode | null) => unknown) => unknown = props.useEditMode
       const useEditView: (selector: (view: ViewSelection | null) => unknown) => unknown = props.useEditView
-      const openSessionEditor: (input: OpenDraftInput) => void = props.openSessionEditor
+      const armSessionEdit: (input: ArmInput) => void = props.armSessionEdit
       const showSessionVersion: (at: number, version: number, reason: string) => void = props.showSessionVersion
-      // 只订阅「这一行是不是正在编辑」与「这一行被聚焦到第几版」，别改一处就全列表重渲染。
-      const editingHere = useDraft((draft: Draft | null) => draft !== null && draft.seq === seq) === true
+      // 只订阅「这一条是不是正在发送框里编辑」与「这一行被聚焦到第几版」，别改一处就全列表重渲染。
+      const editingHere = useEditMode((mode: EditMode | null) => mode !== null && mode.seq === seq) === true
       const selection = useEditView((current: ViewSelection | null) => current) as ViewSelection | null
 
       // 下面这些必须在任何提前 return 之前跑完：React 的 hook 调用顺序不能随渲染分支变化
@@ -474,7 +1057,7 @@ window.__ModuleLoader__.load({
       const position = positions[String(seq)]
       const total = position === undefined ? 0 : position.versions.length
       const selected = position === undefined ? 0 : pickVersion(position, selection)
-      /** 保存永远替换最新那一版，所以"会退回几条"按最新版的锚点算，而不是按正在看的那一版。 */
+      /** 编辑永远替换最新那一版，所以"会退回几条"按最新版的锚点算，而不是按正在看的那一版。 */
       const liveAnchor = position === undefined
         ? seq
         : (position.versions[position.versions.length - 1]?.seq ?? seq)
@@ -486,7 +1069,10 @@ window.__ModuleLoader__.load({
         ? (position.versions[Math.max(0, selected - 1)]?.blocks ?? [])
         : (Array.isArray(data.content) ? data.content : [])
       const prepared = contentParts(effectiveBlocks)
-      const originalText = contentParts(Array.isArray(data.content) ? data.content : []).text
+      /** 送进发送框的正文一律是最新那一版：编辑改的就是会被替换掉的那一版。 */
+      const latestBlocks = position !== undefined
+        ? (position.versions[Math.max(0, total - 1)]?.blocks ?? [])
+        : (Array.isArray(data.content) ? data.content : [])
       const contentData = {
         text: prepared.text,
         attachments: prepared.attachments,
@@ -511,21 +1097,20 @@ window.__ModuleLoader__.load({
         )
       }, [hideKey, quietKey])
 
-      // 编辑态：整行原地换成编辑框。只有 EditBubble 随击键重渲染，别的用户行不受影响。
-      if (editingHere) return h(EditBubble, props)
       // 属于未选中分支的提问行：不渲染（宿主把空的座位条目按无内容行处理）。
       if (hides.rowHidden(seq)) return null
 
+      // 这条提问自带的附件（图片与文件）：点编辑时一并交给发送框上方那条联动清单。
+      const attachmentList = armAttachments(latestBlocks)
       const openEditor = () => {
-        openSessionEditor({
+        // 正在回看旧版时先关掉回看：发送框会被宿主的阻挡锁住，而且编辑替换的本来就是最新那一版。
+        if (selected < total) showSessionVersion(seq, total, '')
+        armSessionEdit({
           seq,
-          messageId: typeof data.messageId === 'string' ? data.messageId : '',
-          text: prepared.text,
-          originalText,
+          text: contentParts(latestBlocks).text,
           rolledBack: rolledBackAhead,
-          turns: view === undefined ? 0 : view.effectiveTurns,
-          version: selected,
-          total,
+          // 没有附件时它是空数组：清单不出现，命令也不带保留名单。
+          attachments: attachmentList,
         })
       }
       const stepTo = (version: number) => {
@@ -595,6 +1180,8 @@ window.__ModuleLoader__.load({
           'aria-label': editLabel,
           onClick: openEditor,
           'data-dshsession-action': 'edit',
+          // 正在发送框里编辑这条：点亮这颗，视线才知道该往发送框看。
+          ...(editingHere ? { 'data-dshsession-state': 'active' } : {}),
         }, h(IconEditOutlineRegular, {})),
       ))
 
@@ -612,132 +1199,196 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 编辑态的那一行：官方气泡外壳里换成 textarea，下面给说明文字与「取消 / 发送」。
-     *
-     * 单独成一个组件是有意的：用户行只订阅「这一行是不是正在编辑」这个布尔值，草稿每改一个字
-     * 只有这个组件重渲染。textarea 的高度跟着内容长，到 40vh 封顶后内部滚动。
+     * 发送框里的取消按钮：坐在 `conversation.input.right`，宿主给这个座位的定义就是
+     * 「Compact controls before the composer submit action」（contract/slots.ts:320-325）。
+     * 宿主在这一行里把 right 排在 model **之前**（InputBar.tsx:543-548），所以要落到
+     * 「模型选择框右侧、发送键左侧」那一格得靠 flex `order`，另外补掉一道宿主那一行多出来的 gap：
+     * 推导都在 CSS 里 `button.dshsession-cancel` 那一段（宿主没给那个座位，也没人在那一行用 order）。
+     * 形状与配色照宿主自己那颗加号：同一枚官方 `IconPlusOutlineMedium`（宿主 .add 用的就是它、
+     * 也是 14 这个尺寸）、同一颗 32px 灰底圆钮，只是把加号**转 45°** 当 ✕、笔画换成宿主主题的
+     * 错误色。仍走官方 Button 的 icon 槽、仍不自绘字形 —— 官方叉叉最粗只有 1.3px，而发送键那颗
+     * 箭头实测 2px 实心，sprite 的粗细从外面改不进去（CSS 那段有现场结论）。
+     * 只在"这枚芯片是我们的编辑认领"时出现；芯片被删掉时宿主相位退回 plain，
+     * 编辑态跟着清掉，这颗也就没了。
      */
-    function EditBubble(props: any) {
-      const t = props.t as (key: string, params?: Record<string, unknown>) => string
-      const useDraft: (selector: (draft: Draft | null) => unknown) => unknown = props.useDraft
-      const closeSessionEditor: () => void = props.closeSessionEditor
-      const setSessionEditorText: (text: string) => void = props.setSessionEditorText
-      const submitSessionEditor: () => Promise<void> = props.submitSessionEditor
-      // 条目 hooks 舱里的固定名源绑成 use名字(selector, equal?)，selector 必填：宿主把该参数直接
-      // 交给 useSyncExternalStoreWithSelector 调用（packages/client/ui-renderer/src/client/bind.ts:20-25）。
-      // 取整份草稿就用恒等选择器（keyed 家族的 useProjection(key) 才允许只给键）。
-      const draft = useDraft((current: Draft | null) => current) as Draft | null
-      const areaRef = React.useRef(null)
-      const text = draft === null ? '' : draft.text
-      const busy = draft !== null && draft.busy
-      const empty = text.trim().length === 0
-      const note = draft === null
-        ? ''
-        : (draft.error !== undefined
-          ? t('editorFailed', { reason: draft.error })
-          : (busy
-            ? t('editorBusy')
-            : (empty
-              ? t('editorEmpty')
-              : [
-                draft.rolledBack > 0
-                  ? t('editorHint', { count: draft.rolledBack })
-                  : t('editorHintLast'),
-                t('editorTurns', { count: draft.turns }),
-                ...(draft.version > 0 && draft.total > 0 && draft.version < draft.total
-                  ? [t('editorViewingOld', { version: draft.version, total: draft.total })]
-                  : []),
-              ].join(' '))))
-      // 进入编辑态就聚焦、光标放文末，并保证这行在视口里；换一条消息编辑时同样要跟上。
-      React.useEffect(() => {
-        const area = areaRef.current
-        if (area === null || typeof area.focus !== 'function') return
-        area.focus()
-        if (typeof area.value === 'string' && typeof area.setSelectionRange === 'function') {
-          try {
-            area.setSelectionRange(area.value.length, area.value.length)
-          } catch {
-            // 浏览器偶尔会拒绝在非文本态设置光标：不影响编辑本身。
-          }
+    /**
+     * 一件原附件的图样：图片用宿主那个授权地址出缩略图；取不到（或本来就是文件）就退回
+     * 宿主的文件图标 —— 文件没有公开的取字节接口，能显示名字与体积已经是上限。
+     */
+    function AttachmentThumb(props: any) {
+      const item = props.attachment as ArmAttachment
+      const load: (ref: unknown) => Promise<string> = props.loadUrl
+      const peek: (ref: unknown) => string | undefined = props.peekUrl
+      const [url, setUrl] = React.useState(() => {
+        try {
+          return typeof peek === 'function' ? peek(item.ref) ?? null : null
+        } catch {
+          return null
         }
-        if (typeof area.scrollIntoView === 'function') area.scrollIntoView({ block: 'nearest' })
-      }, [draft === null, draft?.seq])
-      // 自动增高：先收回 auto 再按内容高度撑起来。
+      })
       React.useEffect(() => {
-        const area = areaRef.current
-        if (area === null || typeof area.scrollHeight !== 'number' || area.style === undefined) return
-        area.style.height = 'auto'
-        area.style.height = `${area.scrollHeight}px`
-      }, [text])
+        if (item.kind !== 'image' || url !== null) return undefined
+        let live = true
+        void load(item.ref).then(
+          (value) => { if (live) setUrl(value) },
+          // 取不到就安静地留在文件卡样子：显示不出来不代表数据没了，这次编辑照样能带它。
+          () => undefined,
+        )
+        return () => { live = false }
+      }, [item.id, item.kind, item.ref, url, load])
+      if (item.kind !== 'image' || typeof url !== 'string' || url === '') {
+        return h('span', { className: 'dshsession-attach-icon', 'aria-hidden': 'true' }, h(FileTypeIcon, { path: item.name }))
+      }
+      return h('img', { className: 'dshsession-attach-thumb', src: url, alt: item.name })
+    }
 
-      if (draft === null) return null
-      const node = props.node ?? {}
-      const data = node.data ?? {}
-      return h('div', { className: 'dshsession-edit', 'data-dshsession-panel': 'edit' },
-      props.renderSlotChain
-        ? props.renderSlotChain('conversation.chat.user.before', { source: data.source, kind: node.kind }, { fallback: null })
-        : null,
-      h(UserMessageBubble, { className: 'dshsession-edit-bubble', 'data-dshsession-role': 'edit-bubble' },
-        h('textarea', {
-          ref: areaRef,
-          value: text,
-          disabled: busy,
-          rows: 1,
-          'aria-label': t('edit'),
-          onInput: (event: any) => {
-            setSessionEditorText(event.currentTarget.value)
-          },
-          onChange: (event: any) => {
-            setSessionEditorText(event.currentTarget.value)
-          },
-          onKeyDown: (event: any) => {
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              event.stopPropagation()
-              if (!busy) closeSessionEditor()
-              return
-            }
-            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-              event.preventDefault()
-              event.stopPropagation()
-              if (!busy && !empty) void submitSessionEditor()
-            }
-          },
-        }),
-      ),
-      h('p', {
-        className: 'dshsession-edit-note',
-        'data-dshsession-tone': draft.error !== undefined ? 'error' : undefined,
-      }, note),
-      h('div', { className: 'dshsession-edit-actions' },
-        // 取消与发送都用宿主官方 Button：outline / primary 两档，28px 小尺寸。
+    /**
+     * 编辑阶段的附件联动清单：坐宿主 `conversation.input.dock`（宿主自己的 TodoDock 就坐这一排，
+     * 渲染位置在发送框正上方，声明见 contract/slots.ts:305 与 ConversationContent.tsx:182）。
+     * 只在"这条提问正在发送框里编辑、而且**有附件没能搬进发送框**"时出现，否则什么都不画：
+     * 正常情况图片和文件都在发送框里（跟初次发送同一个位置、同一副宿主卡片），这一排整排不显示。
+     *
+     * 这里的开关只改内存里的保留名单，**不碰宿主的附件栏**：搬得进去的那件在栏里由用户自己
+     * 点宿主的删除按钮就行；搬不进去的（字节取不回、宿主那一刻没受理）只能我们自己记账，
+     * 发出去时由命令按这份名单筛替换记录里的附件块（src/edit.ts:keptAttachments）。
+     */
+    function AttachmentDock(props: any) {
+      const t = props.t as (key: string, params?: Record<string, unknown>) => string
+      const useEditMode: (selector: (mode: EditMode | null) => unknown) => unknown = props.useEditMode
+      const toggle: (id: string) => void = props.toggleSessionAttachment
+      const loadUrl: (ref: unknown) => Promise<string> = props.attachmentImageUrl
+      const peekUrl: (ref: unknown) => string | undefined = props.peekAttachmentImageUrl
+      const mode = useEditMode((current: EditMode | null) => current) as EditMode | null
+      if (mode === null || mode === undefined) return null
+      const listed = dockItems(mode)
+      if (listed.length === 0) return null
+      return h('div', { className: 'dshsession-dock', 'data-dshsession-role': 'attachments' },
+      h('div', { className: 'dshsession-dock-head' },
+      h('span', { className: 'dshsession-dock-title' }, t('dockTitle')),
+      h('span', { className: 'dshsession-dock-hint' }, t('dockHint'))),
+      h('div', { className: 'dshsession-dock-items' },
+      ...listed.map((item) => {
+        const kept = !mode.dropped.includes(item.id)
+        const label = kept ? t('dockDrop') : t('dockKeep')
+        const meta = attachmentMeta(item)
+        return h('span', {
+          className: 'dshsession-attach',
+          key: item.id,
+          'data-dshsession-attachment': item.id,
+          'data-dshsession-state': kept ? 'kept' : 'dropped',
+        },
+        h(AttachmentThumb, { attachment: item, loadUrl, peekUrl }),
+        h('span', { className: 'dshsession-attach-text' },
+        h('span', { className: 'dshsession-attach-name' }, item.name),
+        meta === '' ? null : h('span', { className: 'dshsession-attach-meta' }, meta)),
+        h(Tooltip, { label, side: 'left' },
         h(Button, {
-          variant: 'outline',
+          variant: 'toolbar',
           size: 'sm',
-          disabled: busy,
-          onClick: closeSessionEditor,
-          'data-dshsession-action': 'cancel',
-        }, t('editorCancel')),
-        h(Button, {
-          variant: 'primary',
-          size: 'sm',
-          disabled: busy || empty,
-          onClick: () => {
-            void submitSessionEditor()
-          },
-          'data-dshsession-action': 'send',
-        }, t('editorSend'))),
-      )
+          'aria-label': label,
+          'data-dshsession-action': 'toggle-attachment',
+          'data-dshsession-state': kept ? 'kept' : 'dropped',
+          icon: h(kept ? IconCloseOutlineRegular : IconCheckOutlineRegular, {}),
+          onClick: () => { toggle(item.id) },
+        })))
+      })))
+    }
+
+    function CancelButton(props: any) {
+      const t = props.t as (key: string, params?: Record<string, unknown>) => string
+      const useEditMode: (selector: (mode: EditMode | null) => unknown) => unknown = props.useEditMode
+      const cancelSessionEdit: () => void = props.cancelSessionEdit
+      const editing = useEditMode((mode: EditMode | null) => mode)
+      if (editing === null || editing === undefined) return null
+      const label = t('cancelEdit')
+      // portal：宿主的口径 —— 常驻发送框里的浮层必须挂到 document.body（contract/slots.ts:321-325
+      // 那一片注释反复强调这点），宿主自己在这一行上的提示也全带 portal（InputBar.tsx:511,553,569）。
+      return h(Tooltip, { label, side: 'top', portal: true },
+      h(Button, {
+        variant: 'toolbar',
+        size: 'sm',
+        // 官方加号（宿主那颗 .add 用的就是这一枚、也是这个尺寸）转 45° 就当 ✕：推导见 CSS 那一段
+        icon: h(IconPlusOutlineMedium, { size: 14 }),
+        className: 'dshsession-cancel',
+        'aria-label': label,
+        onClick: () => {
+          cancelSessionEdit()
+        },
+        'data-dshsession-action': 'cancel-edit',
+      }))
+    }
+
+    /** 弹窗里预览一段文本：太长就截断，别让对话框撑爆。 */
+    function previewText(value: string): string {
+      const oneLine = value.replace(/\s+/gu, ' ').trim()
+      if (oneLine.length <= 160) return oneLine
+      return `${oneLine.slice(0, 160)}…`
+    }
+
+    /**
+     * 覆盖确认弹窗：坐在 `conversation.input.overlay`（"Floating entries rendered inside the
+     * resident composer card"），宿主组件 `Modal` 自己 portal 到 document.body，
+     * 不会被输入卡片的图层盖住（这正是上一轮那条常驻面板踩过的坑，见本文件头注第 5 条）。
+     */
+    function OverwriteDialog(props: any) {
+      const t = props.t as (key: string, params?: Record<string, unknown>) => string
+      const usePendingOverwrite: (selector: (prompt: OverwritePrompt | null) => unknown) => unknown = props.usePendingOverwrite
+      const resolveOverwrite: (choice: 'replace' | 'keep') => void = props.resolveOverwrite
+      const prompt = usePendingOverwrite((current: OverwritePrompt | null) => current) as OverwritePrompt | null
+      if (prompt === null || prompt === undefined) return null
+      const answer = (choice: 'replace' | 'keep') => (): void => {
+        resolveOverwrite(choice)
+      }
+      return h(Modal, {
+        open: true,
+        title: t('overwriteTitle'),
+        description: t('overwriteBody'),
+        tone: 'warning',
+        closeLabel: t('overwriteKeep'),
+        onClose: answer('keep'),
+        footer: h(React.Fragment, null,
+          h(Button, { variant: 'ghost', onClick: answer('keep') }, t('overwriteKeep')),
+          h(Button, {
+            variant: 'primary',
+            onClick: answer('replace'),
+            'data-modal-autofocus': true,
+            'data-dshsession-action': 'overwrite-replace',
+          }, t('overwriteReplace')),
+        ),
+      },
+      h('div', { className: 'dshsession-dialog' },
+      h('p', { className: 'dshsession-dialog-row' },
+      h('span', { className: 'dshsession-dialog-label' }, t('overwriteEditingLabel')),
+      h('span', { className: 'dshsession-dialog-text', 'data-dshsession-preview': 'edit' }, previewText(prompt.input.text))),
+      h('p', { className: 'dshsession-dialog-row' },
+      h('span', { className: 'dshsession-dialog-label' }, t('overwriteDraftLabel')),
+      h('span', { className: 'dshsession-dialog-text', 'data-dshsession-preview': 'draft' }, previewText(prompt.replaced)))))
     }
 
     return {
-      /** 用到的浏览器侧宿主服务：座位表、文案、以及跑宿主命令的通道。 */
-      inject: ['slots', 'locale', 'remote', 'remote.commands', 'conversation'],
       /**
-       * 登记文案、样式与用户行渲染器：版本切换与编辑态都在这一行里原地完成，不另找座位。
+       * 用到的浏览器侧宿主服务：座位表、文案、跑宿主命令的通道、输入框阻挡，
+       * 以及这一轮的主角：`conversation`（发送框控制面 `input`）与 `inputTriggers`
+       * （把「编辑」芯片挂上宿主的 `/` 补全与裁决通道）。
+       */
+      inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.workspaceFiles', 'conversation', 'sessions', 'inputTriggers', 'uiConversation'],
+      /**
+       * 登记文案、样式、用户行渲染器、发送框里的取消按钮与覆盖确认弹窗。
        * @param ctx - 浏览器侧插件上下文。
        */
       apply(ctx: any): void {
+        /** 服务层的文案：宿主口径是 `const t = ctx.locale.bind(NS)`（各官方插件同款）。 */
+        const t = ctx.locale.bind(NS) as (key: string, params?: Record<string, unknown>) => string
+        /**
+         * 芯片 token 的主干按**当前界面语言**取：中文显示 `/编辑#8`，英文仍是 `/edit#8`。
+         * 字典里没有这一项（别的语言没登记）或宿主把缺键原样回传时退回兜底那份 ASCII 主干，
+         * 绝不拿一个不像主干的东西去写草稿；认的时候两种主干都认（`EDIT_TOKEN_BASES`）。
+         */
+        const tokenBase = (): string => {
+          const value = String(t('tokenBase') ?? '')
+          return EDIT_TOKEN_BASES.includes(value) ? value : EDIT_TOKEN_BASE
+        }
+
         for (const language of Object.keys(DICT)) {
           ctx.effect(() => ctx.locale.register(NS, language, DICT[language]), `session-expand: ${language} 文案`)
         }
@@ -749,12 +1400,13 @@ window.__ModuleLoader__.load({
           return () => {
             style.remove()
             // 会话级隐藏规则也一并收走：宿主默认会话的显示状态不留尾巴。
-            for (const el of Array.from(document.head.querySelectorAll('style[data-dshsession-style]'))) el.remove()
+            for (const el of Array.from(document.head.querySelectorAll(`style[${STYLE_HIDE}]`))) el.remove()
           }
         }, 'session-expand: 样式')
 
-        /** 每个会话一份草稿、一份版本视图选择，以及基于它们的操作面。 */
         /**
+         * 每个会话一份操作面（编辑态、覆盖确认、版本视图三个可观察源 + 动词）。
+         *
          * 看旧版时不许发新消息：走宿主官方的输入框阻挡接口。
          * 接口声明见 packages/client/ui-conversation/src/client/contract/composer-blocks.ts:10-17
          * （「the registry face other plugins reach through `ctx.conversation.blocks`」）；
@@ -764,6 +1416,692 @@ window.__ModuleLoader__.load({
         const faces = new Map<unknown, EditFace>()
         /** 每个会话一条订阅：视图选择一变，就把阻挡写回或撤掉。 */
         const blockLinks = new Map<unknown, () => void>()
+        /**
+         * 每个会话一条发送框订阅：芯片被删 / 被别的命令顶掉 / 发送成功后清空，
+         * 编辑态都跟着宿主的事实清掉。存着当时的状态源，源换了（会话重新绑定）就重接。
+         */
+        const claimLinks = new Map<unknown, { source: unknown; dispose: () => void }>()
+        /** 被编辑覆盖掉的发送框草稿（正文 + 附件），取消时原样还回去。 */
+        const draftBackups = new Map<unknown, DraftBackup>()
+        /**
+         * 这次编辑**搬进宿主附件栏**的附件：原附件 id → 宿主给那份草稿附件生成的 id。
+         * 图片与已入库文件都往这里记。记的就是"已经交到栏里了"这个事实：提交时这些不再从
+         * 记录里带（免得同一件出现两份）；用户在栏里点掉它，就既不交回也不从记录里带 ——
+         * 这次编辑真的少这一件。
+         */
+        const stagedAttachments = new Map<unknown, Map<string, unknown>>()
+
+        /** 本会话的宿主发送框控制面；拿不到就返回 undefined（冷会话、作用域刚释放）。 */
+        const composerFor = (sessionId: unknown): SessionInputLike | undefined => {
+          try {
+            const binding = ctx.sessions.binding(sessionId) as ScopedContextLike | undefined
+            if (binding === undefined) return undefined
+            return ctx.conversation.input.for(binding.ctx) as SessionInputLike
+          } catch {
+            return undefined
+          }
+        }
+
+        /** 插件正在收尾：异步的存在性问答回来就不再往发送框里插东西。 */
+        let disposed = false
+        /**
+         * 提及路径的存在性：同一（会话, 路径）只问宿主一次。判定照宿主口径
+         * （ui-reference/src/client/path-presence.ts:69-79：普通文件、目录、符号链接都算存在，
+         * 问不出结论的不留结果）。跟宿主一样，已确认过的路径后来被删也不回头刷新。
+         */
+        const presence = new Map<string, boolean>()
+        const mentionPresent = async (sessionId: unknown, path: string): Promise<boolean> => {
+          const key = JSON.stringify([sessionId, path])
+          const known = presence.get(key)
+          if (known !== undefined) return known
+          try {
+            const result = await ctx.remote.workspaceFiles.stat(sessionId, path, new AbortController().signal) as {
+              readonly ok: boolean
+              readonly error?: { readonly code?: string }
+            }
+            if (result.ok) {
+              presence.set(key, true)
+              return true
+            }
+            // 目录、符号链接这类"不是普通文件"的路径照样存在（宿主同一个判据）。
+            if (result.error?.code === 'workspace-file/not-regular-file') {
+              presence.set(key, true)
+              return true
+            }
+            if (result.error?.code === 'workspace-file/not-found') {
+              presence.set(key, false)
+              return false
+            }
+            // 问不出结论（超时、越权、别的毛病）就不下结论：保持文本引用形态，也不缓存。
+            return false
+          } catch {
+            return false
+          }
+        }
+
+        /**
+         * 把预填进发送框的正文里那些 `@` 文件/目录引用原地换成宿主的引用芯片，
+         * 让「编辑中」跟初次发送那一行长得一样。
+         *
+         * - 只换宿主确认存在的引用；认不准的（会话标题、已经不存在的文件、带空格的目录
+         *   这种引号没闭合的形态）一律留着文本引用形态。芯片的 `clipboardText` 就是原那段
+         *   `@路径`，所以**正文一个字都不变**。
+         * - **从后往前**换：每枚芯片只落在自己那段的位置上，不会挪动前面引用的偏移。
+         * - 坐标换算两笔：宿主的 `TokenSpan` 用 detectText（芯片算一格，projection.ts:3-4），
+         *   `InputState.draft` 是剪贴板文本（芯片展开成它自己的文本）。行首那枚「编辑」芯片
+         *   活着时前缀在 detectText 里只占一格，没成芯片时是一段字面 token，两种都要再加分隔空格。
+         * - 每插一枚都重新读 `draftRev` 过宿主那道 CAS（facade.ts:636），并核对这一段正文
+         *   没被改过：用户抢先打了字就整批停手，留着能用的文本引用，绝不抢用户的输入。
+         */
+        const applyMentionChips = async (
+          composer: SessionInputLike,
+          sessionId: unknown,
+          text: string,
+          token: string,
+        ): Promise<void> => {
+          const found = mentionRefs(text)
+          if (found.length === 0) return
+          const linePrefix = `${token}${ARG_SEPARATOR}`
+          for (const mention of [...found].reverse()) {
+            if (disposed) return
+            if (!(await mentionPresent(sessionId, mention.path))) continue
+            if (disposed) return
+            let state: InputStateLike
+            try {
+              state = composer.state.getSnapshot()
+            } catch {
+              return // 作用域已释放：这条会话的发送框不在了
+            }
+            // 只核对「这一段的左边」没被改过：右边的芯片与宿主补的空格都不影响这里的偏移。
+            const untouched = `${linePrefix}${text.slice(0, mention.end)}`
+            if (FROZEN_PHASES.includes(state.phase) || !state.draft.startsWith(untouched)) return
+            const chipLive = state.claim !== undefined && state.claim.name === EDIT_CLAIM_NAME
+            const offset = (chipLive ? CHIP_DETECT_WIDTH : token.length) + ARG_SEPARATOR.length
+            try {
+              if (!composer.canInsertReferences()) return
+              const applied = composer.insertReference(
+                {
+                  // 落回宿主 `@` 源自己（ui-reference/src/client/index.ts:92-94：trigger `@`、
+                  // name `reference`）：芯片的持久化与解析都要认这个源，插件不另立门户。
+                  source: 'reference',
+                  ref: mention.ref,
+                  label: mention.label,
+                  appearance: mention.appearance,
+                  clipboardText: mention.ref,
+                },
+                { start: offset + mention.start, end: offset + mention.end, draftRev: state.draftRev },
+              )
+              if (!applied) return
+            } catch {
+              return
+            }
+          }
+        }
+
+
+        /**
+         * 这条会话那个发送框自己的文件入口：宿主用它接住"用户选了哪些文件"
+         * （`InputBar.tsx:525-533` 的隐藏 `input[type=file][multiple]`，它的 `onChange` 走宿主的
+         * `addFiles` → `createDrafts` → 附件栏长出卡片）。限定在这条会话的会话区里找，免得同页
+         * 有多张输入卡时搬错地方（宿主把 `data-conversation-session` 标在会话区根上，见
+         * `ConversationContent.tsx:208`）。
+         */
+        const composerFileInput = (sessionId: unknown): ComposerFileInputLike | null => {
+          try {
+            const scope = (document.querySelector(`[data-conversation-session="${String(sessionId)}"]`)
+              ?? document) as Document | Element
+            return scope.querySelector('[data-composer-card] input[type="file"]') as ComposerFileInputLike | null
+          } catch {
+            return null
+          }
+        }
+
+        /** 往宿主自己的通知条说明一句；发送框这一刻没挂载就算了，不为这个打断编辑。 */
+        const railNotice = (composer: SessionInputLike, text: string): void => {
+          try {
+            composer.notify('info', text)
+          } catch {
+            // 没挂载：这句话没人听到，那件附件仍照原样从记录里带上
+          }
+        }
+
+        /**
+         * 取已入库文件字节的文档相对写法（不带前导斜杠）：宿主官方客户端取自己登记的
+         * 宿主路由用的就是这种写法（`OPEN_IN_APP_APPS_ROUTE` = `path.slice(1)`，
+         * packages/host/open-in-app/src/shared.ts:11-23、client/controller.ts:114）。
+         */
+        const ATTACHMENT_ROUTE = 'session-expand/attachment'
+
+        /**
+         * 已入库**文件**的字节：走本插件在宿主半区登记的那条只读鉴权路由
+         * `/session-expand/attachment`。宿主没给「durable 文件 → 浏览器」的取回接口，
+         * 只能用它已有的公开能力补这一趟运输，依据全写在 src/attachment-route.ts 的头注里。
+         * 取不回（读的人不是本人、LiveShare 观看者页不转发这条路由、对象读不出来）
+         * 就当没搬成：那件仍会从记录里原样带上，不丢。
+         */
+        const fetchStoredFileBytes = async (item: ArmAttachment): Promise<Uint8Array | undefined> => {
+          // durable 引用里的字节数是宿主读取时要核对的一项，缺了点不清这件，直接按没搬成处理。
+          if (typeof item.bytes !== 'number') return undefined
+          try {
+            const params = new URLSearchParams()
+            params.set('id', item.id)
+            params.set('name', item.name)
+            params.set('bytes', String(item.bytes))
+            const response = await fetch(`${ATTACHMENT_ROUTE}?${params.toString()}`)
+            if (response.ok !== true) return undefined
+            return new Uint8Array(await response.arrayBuffer())
+          } catch {
+            return undefined
+          }
+        }
+
+        /**
+         * 把这条提问自带的**每一件**附件搬进宿主发送框的附件栏，图片和文件都算，让它跟初次
+         * 发送时同一副样子、长在同一个位置（宿主的卡片、宿主的上传进度、宿主的删除按钮）。
+         * 全程走宿主自己的能力：
+         *
+         * 1. 字节从公开通道取：图片走 `ctx.sessions.binding(id).session.readAttachment(ref)`
+         *    （`contract/session.ts:104-111`）；已入库文件走本插件那条只读路由
+         *    （见 `fetchStoredFileBytes`，宿主那侧读字节用的是公开的 `ctx.attachments.readFileStream`）。
+         * 2. 造一个同名的 `File`，塞进宿主那个隐藏 `input[type=file]` 再派发 `change`
+         *    —— 也就是用户自己点 + 选文件时宿主走的那条路（`apply.ts:510-546`），卡片、上传、
+         *    删除全是宿主的，插件不再自己画一份。文件刻意**不带 MIME**：宿主的 `createDrafts`
+         *    按 `isImageMediaType(file.type)` 分图片还是文件（`service.ts:335-337`），空 MIME 就
+         *    走宿主的通用文件卡片（只有名字与体积），而 durable 的文件块本来也只记名字与字节数。
+         *    主会话那个入口不限文件类型，通用文件也没有客户端体积与数量限制（`InputBar.tsx:245-279、529`）。
+         * 3. 比对新出现的草稿附件 id，记下"这件已经交进栏里"：提交时不再从记录里带它，
+         *    免得同一件出现两份；用户在栏里点掉，这次编辑就真的不带。
+         *
+         * **不做退化**：任何一步不成都什么卡片也不画 —— 那件仍会从替换记录里原样带上
+         * （`editPayload` 只把确实交进栏里的从记录里摘掉），只把它记进编辑态的 `unstaged`
+         * （那一排上因此只会出现没搬成的那些），再用宿主的通知条说明一句。
+         * 重新 arm 同一条时先把上一次搬进来的摘掉，免得栏里堆出两份同样的一件。
+         */
+        const stageOriginalAttachments = async (
+          composer: SessionInputLike,
+          sessionId: unknown,
+          seq: number,
+          items: readonly ArmAttachment[],
+          onUnstaged: (id: string) => void,
+        ): Promise<void> => {
+          const held = stagedAttachments.get(sessionId) ?? new Map<string, unknown>()
+          for (const draft of held.values()) {
+            try {
+              composer.removeAttachment(draft)
+            } catch {
+              // 宿主已经不认这个 id（发送框换过一份草稿）：没什么可摘的
+            }
+          }
+          held.clear()
+          stagedAttachments.set(sessionId, held)
+          if (items.length === 0) return
+          const binding = ctx.sessions.binding(sessionId) as SessionBindingLike | undefined
+          for (const item of items) {
+            // 插件在收尾，或这次编辑已经换了目标（用户去编辑别的行了）：别再往栏里搬东西。
+            if (disposed) return
+            if ((faces.get(sessionId)?.hooks.editMode.getSnapshot()?.seq ?? null) !== seq) return
+            let bytes: Uint8Array | undefined
+            try {
+              if (item.kind === 'image') {
+                const read = await binding?.session?.readAttachment(item.ref)
+                if (read?.ok === true) bytes = read.value?.data
+              } else {
+                bytes = await fetchStoredFileBytes(item)
+              }
+            } catch {
+              bytes = undefined
+            }
+            const input = composerFileInput(sessionId)
+            if (bytes === undefined || input === null) {
+              onUnstaged(item.id)
+              railNotice(composer, t('stageSkipped', { name: item.name }))
+              continue
+            }
+            const before = new Set(composer.state.getSnapshot().attachmentIds)
+            try {
+              const transfer = new DataTransfer()
+              // 拷一份成独立 ArrayBuffer：宿主的字节可能是别的 buffer 上的视图，
+              // 直接塞进 File 会带上多余的尾部（TS 也把 ArrayBufferLike 挡在 BlobPart 外）
+              const payloadBytes = new Uint8Array(bytes).buffer
+              const mimeType = item.kind === 'image' ? item.mediaType ?? 'image/png' : ''
+              transfer.items.add(new File([payloadBytes], item.name, { type: mimeType }))
+              input.files = transfer.files
+              input.dispatchEvent(new Event('change', { bubbles: true }))
+            } catch {
+              onUnstaged(item.id)
+              railNotice(composer, t('stageSkipped', { name: item.name }))
+              continue
+            }
+            const added = composer.state.getSnapshot().attachmentIds.filter((id) => !before.has(id))
+            const draft = added[0]
+            if (draft === undefined) {
+              // 宿主的 intake 这一刻没受理（被挡住、超出图片限制等）：照旧从记录里带上，并说明一句
+              onUnstaged(item.id)
+              railNotice(composer, t('stageSkipped', { name: item.name }))
+              continue
+            }
+            held.set(item.id, draft)
+          }
+        }
+
+        /**
+         * 还草稿时把备份里那几枚引用芯片按原位放回去。此刻框里刚被写成纯文本，
+         * 剪贴板坐标与 detect 坐标一致（还没插入任何芯片），所以偏移直接照搬。
+         */
+        const reinsertChips = (composer: SessionInputLike, occurrences: readonly OccurrenceLike[]): void => {
+          if (occurrences.length === 0) return
+          for (const held of [...occurrences].reverse()) {
+            // 宿主标了"解析失败"的那枚别硬贴：它本来就不是芯片的样子。
+            if (held.invalid === true) continue
+            try {
+              const state = composer.state.getSnapshot()
+              if (FROZEN_PHASES.includes(state.phase) || !composer.canInsertReferences()) return
+              const applied = composer.insertReference(
+                {
+                  source: held.source,
+                  ref: held.ref,
+                  label: held.label,
+                  ...(held.appearance === undefined ? {} : { appearance: held.appearance }),
+                  clipboardText: held.clipboardText,
+                },
+                { start: held.offset, end: held.offset + held.length, draftRev: state.draftRev },
+              )
+              if (!applied) return
+            } catch {
+              return
+            }
+          }
+        }
+
+        /**
+         * 一枚「编辑」芯片的认领。`token` 里带着记录序号，所以刷新之后宿主把芯片带回来时
+         * （`resolveClaim` → `matchClaim`）只凭 token 就能重新接上，不需要插件私藏状态。
+         *
+         * @param rolledBack 只有点「编辑」那一刻知道，用来把提示写具体；
+         *   别的入口（菜单选中、刷新恢复、手打 token）传 -1，用不带条数的那句提示。
+         */
+        const makeClaim = (sessionId: unknown, seq: number, rolledBack: number): ClaimLike => ({
+          name: EDIT_CLAIM_NAME,
+          // 宿主要求 token 是"命令 spelling + 一个参数分隔"，芯片画 spelling、分隔留给正文（draft-editor 口径）。
+          // spelling 就是按界面语言拼的那一小段（中文 `/编辑#8`，英文 `/edit#8`）。
+          token: `${editToken(seq, tokenBase())}${ARG_SEPARATOR}`,
+          hint: rolledBack > 0 ? t('claimHint', { count: rolledBack }) : t('claimHintPlain'),
+          // 声明收附件：宿主只有在认领方声明 attachments 时才把发送框里的图片/文件交过来，
+          // 否则会整条拒绝并提示（facade.ts:484-487），命令侧也要同一条声明
+          // （packages/interaction/commands/src/index.ts:389-393）。
+          attachments: true,
+          submit: async (args, _actx, attachments) => {
+            // 定位只用序号：命令侧 `parseRequest` 认 `seq`，刷新后也认得（messageId 这时已经拿不到）。
+            // 已经搬进宿主附件栏的那些不再从记录里带（它们随提交作为新附件交回来）；
+            // 那一排上被关掉的、以及已经在宿主栏里被点掉的也不带。
+            const moved = [...(stagedAttachments.get(sessionId)?.keys() ?? [])]
+            const line = `${COMMAND_LINE}${JSON.stringify(editPayload(
+              seq,
+              args,
+              faces.get(sessionId)?.hooks.editMode.getSnapshot() ?? null,
+              moved,
+            ))}`
+            const result = await ctx.remote.commands.execute(sessionId, line, attachments ?? []) as {
+              ok: boolean
+              value?: { result?: { kind?: string; text?: string } }
+              error?: { message?: string; code?: string }
+            }
+            if (!result.ok) {
+              return { kind: 'error', text: result.error?.message ?? result.error?.code ?? t('commandUnresolved') }
+            }
+            const execution = result.value
+            if (execution === undefined) return { kind: 'error', text: t('commandUnresolved') }
+            if (execution.result !== undefined && execution.result.kind === 'error') {
+              return { kind: 'error', text: execution.result.text ?? t('editFailed') }
+            }
+            // 编辑落定：备份的草稿已经没必要还了（发送框由宿主自己清空），搬进栏的记录也一起作废。
+            draftBackups.delete(sessionId)
+            stagedAttachments.delete(sessionId)
+            return { kind: 'success' }
+          },
+        })
+
+        /** 由 token 造认领（菜单选中、空格补全、刷新恢复都走这里； rolledBack 未知）。 */
+        const claimForToken = (sessionId: unknown, token: string): ClaimLike | undefined => {
+          const seq = parseEditToken(token)
+          return seq === null ? undefined : makeClaim(sessionId, seq, -1)
+        }
+
+        /** 行首那一段是不是我们的 token：是就认领这一行。 */
+        const claimForLine = (sessionId: unknown, line: string): ClaimLike | undefined => {
+          const first = line.trimStart().split(/\s/u)[0] ?? ''
+          return claimForToken(sessionId, first)
+        }
+
+        /**
+         * 挂上宿主的 `/` 补全通道：菜单里只在"这条会话正在编辑"时多一行，
+         * 芯片被删之后还能从菜单里把标记重新贴回去；三条裁决入口共用同一段 token 解析。
+         */
+        ctx.effect(() => (ctx.inputTriggers as InputTriggerServiceLike).registerSource({
+          trigger: '/',
+          name: EDIT_SOURCE_NAME,
+          // 排在官方各组之后：这行是辅助入口，不该抢宿主指令的位置。
+          order: 40,
+          candidates: async (session: TriggerSessionLike) => {
+            const face = faces.get(session.sessionId)
+            const mode = face?.hooks.editMode.getSnapshot()
+            if (mode === null || mode === undefined) return []
+            return [{
+              name: editToken(mode.seq, tokenBase()),
+              label: t('tokenLabel', { seq: mode.seq }),
+              description: t('tokenDescription'),
+              section: t('menuSection'),
+            }]
+          },
+          onPick: (pick: TriggerPickLike) => {
+            const claim = claimForToken(pick.session.sessionId, pick.candidate.name)
+            return claim === undefined ? undefined : { claim }
+          },
+          matchSpace: (session: TriggerSessionLike, token: string) => {
+            const claim = claimForToken(session.sessionId, token)
+            return claim === undefined ? undefined : { claim }
+          },
+          matchEnter: async (session: TriggerSessionLike, line: string) => {
+            const claim = claimForLine(session.sessionId, line)
+            return claim === undefined ? undefined : { claim }
+          },
+          matchClaim: async (session: TriggerSessionLike, token: string) => claimForToken(session.sessionId, token),
+        }), 'session-expand: 编辑芯片的补全源')
+
+        /** 芯片被删、被别的命令顶掉、发送成功后宿主清空：编辑态一律跟着宿主清。 */
+        const linkClaims = (sessionId: unknown, composer: SessionInputLike, mode: EditFace['hooks']['editMode']): void => {
+          const held = claimLinks.get(sessionId)
+          if (held !== undefined && held.source === composer.state) return
+          held?.dispose()
+          let lastClaim = composer.state.getSnapshot().claim?.name
+          const sync = (): void => {
+            const name = composer.state.getSnapshot().claim?.name
+            if (name === lastClaim) return
+            lastClaim = name
+            if (name !== EDIT_CLAIM_NAME && mode.getSnapshot() !== null) mode.set(null)
+          }
+          claimLinks.set(sessionId, { source: composer.state, dispose: composer.state.subscribe(sync) })
+        }
+
+        const faceFor = (sessionId: unknown): EditFace => {
+          const existing = faces.get(sessionId)
+          if (existing !== undefined) return existing
+          const mode = createStore<EditMode | null>()
+          const views = createStore<ViewSelection | null>()
+          const pending = createStore<OverwritePrompt | null>()
+
+          /** 只在"第一次被我们接管"时备份：连续编辑几条不同消息也还的是用户最初那份草稿。 */
+          const backupOf = (state: InputStateLike, seq: number): void => {
+            if (draftBackups.has(sessionId)) return
+            draftBackups.set(sessionId, {
+              text: state.draft,
+              attachmentIds: [...state.attachmentIds],
+              // 用户草稿里原有的引用芯片一起备份，取消时才还得回去。
+              occurrences: Array.isArray(state.occurrences) ? [...state.occurrences] : [],
+              token: editToken(seq, tokenBase()),
+            })
+          }
+
+          /**
+           * 把备份那份草稿还回发送框：正文换成备份，附件先摘干净再挂回去。
+           *
+           * 宿主的 `requestDraftInitialization` 只管换正文与行内引用，发送框里挂着的附件会留下
+           * （contract/input.ts:255-265 写的是"swaps the text and inline references"），
+           * 所以还草稿时必须逐枚 `removeAttachment` 把当前的摘掉，否则取消一次就多出一份附件。
+           */
+          const restoreBackup = (backup: DraftBackup | undefined): void => {
+            const composer = composerFor(sessionId)
+            if (composer === undefined) return
+            for (const id of composer.state.getSnapshot().attachmentIds) composer.removeAttachment(id)
+            composer.setDraft(backup === undefined ? '' : backup.text)
+            if (backup !== undefined && backup.attachmentIds.length > 0) composer.addAttachments(backup.attachmentIds)
+            // 备份里那几枚引用芯片也照原位贴回去：宿主的 setDraft 只写纯文本，不会自己带芯片。
+            if (backup !== undefined) reinsertChips(composer, backup.occurrences)
+          }
+
+          /**
+           * 正文已经在发送框里了，补上那枚芯片 —— **照现场观测动手，不猜宿主的正文写入何时落地**。
+           *
+           * 老写法一律按"行首是字面 token"算 span（`end = token.length`）。可宿主的换正文是异步的：
+           * 重复点「编辑」（或换一条接着编辑）时，我们请求写入之后立刻贴芯片，那一刻框里行首还是
+           * **上一枚活芯片**，而宿主的 detect 坐标里一枚芯片只占一格（`input/editor/projection.ts:3-4`，
+           * 跟 `InputState.draft` 的剪贴板坐标不是一套）—— 7 格里 1 格是旧芯片、1 格是分隔空格、
+           * 剩下 5 格吃的是正文开头（真浏览器实测：掉了「你只回答一」五个字，发出去就是少字的正文）。
+           *
+           * 现在三条都按观测判：
+           * 1. 行首已经是我们那枚活芯片 → 什么都不做（重复进编辑不必重新贴，正文一个字都不碰）；
+           * 2. 行首确实是**字面** token（宿主已把正文写进来）→ 按 token 的字面长度顶掉它；
+           * 3. 两种都不是（宿主的写入还在路上、行首被别的命令占着、或正被提交事务占着）→ 不抢也不赌，
+           *    晚一拍再看，盯的轮数有界；这期间发送也没关系，行首的字面 token 由宿主的 `matchEnter`
+           *    交回我们（见文件头注第 7 条）。
+           *
+           * 最后一关是把「正文一个字都不能少」当成事后要核对的不变量：晚到的写入要是把开头吃了几个字
+           * （观测到的正文恰好是想要正文的一段**后缀**），就把那一行原样重写一次再贴芯片。
+           * 只在"字符被吃掉"这个形状上出手，用户自己改的正文不会被抢。
+           */
+          const chip = (composer: SessionInputLike, input: ArmInput): void => {
+            const base = tokenBase()
+            const token = editToken(input.seq, base)
+            const linePrefix = `${token}${ARG_SEPARATOR}`
+            const wanted = `${linePrefix}${input.text}`
+            const claim = makeClaim(sessionId, input.seq, input.rolledBack)
+            /** 取一份此刻的读数；发送框已经不在（切会话、作用域释放）就当没这份。 */
+            const peek = (): InputStateLike | undefined => {
+              try {
+                return composer.state.getSnapshot()
+              } catch {
+                return undefined
+              }
+            }
+            /** 顶掉行首那段字面 token；已经在位或此刻不该动都算"成了"（不用再做核对）。 */
+            const takeChip = (): boolean => {
+              const state = peek()
+              if (state === undefined) return true
+              const name = state.claim?.name
+              // 情形 1：行首已经是我们那枚活芯片。
+              if (name === EDIT_CLAIM_NAME) return true
+              // 别的命令占着行首，或正被提交事务占着：插件都不去抢（那是宿主的正常行为）。
+              if (typeof name === 'string' && name !== '') return false
+              if (FROZEN_PHASES.includes(state.phase)) return false
+              // 情形 2 的前提：行首必须是字面 token；不是就是情形 3，等下一轮再看。
+              if (!String(state.draft ?? '').startsWith(linePrefix)) return false
+              try {
+                return composer.beginCommand(claim, {
+                  start: 0,
+                  end: token.length,
+                  draftRev: state.draftRev,
+                }) === true
+              } catch {
+                // 门面拒绝（极少见）：留着字面 token，发送时宿主的 matchEnter 仍会交给我们。
+                return false
+              }
+            }
+            /** 核对「正文一个字不少」：开头被吃掉了就照原样重写这一行，再把芯片贴回去。 */
+            const verifyChip = (): void => {
+              const state = peek()
+              if (state === undefined) return
+              const draft = String(state.draft ?? '')
+              if (draft === wanted || !draft.startsWith(linePrefix)) return
+              const body = draft.slice(linePrefix.length)
+              if (body === '' || body.length >= input.text.length || input.text.endsWith(body) !== true) return
+              try {
+                composer.setDraft(wanted)
+              } catch {
+                return
+              }
+              takeChip()
+            }
+            // 编辑态一次写全：编辑哪条、这条自带哪些原附件（一上来全部带上）。
+            // 那一排只显"没能搬进发送框"的那些，所以 `unstaged` 从空开始，随搬运结果一件件补。
+            const listed = armListOf(input)
+            const armed: EditMode = {
+              seq: input.seq,
+              owned: listed.map((item) => item.id),
+              items: listed,
+              unstaged: [],
+              dropped: [],
+            }
+            mode.set(armed)
+            // 情形 1 或 2 当场就办掉；情形 3 交给下面有界的几轮核对。
+            takeChip()
+            let passes = 0
+            const resettle = (): void => {
+              if (disposed || passes >= CHIP_SETTLE_DELAYS_MS.length) return
+              passes += 1
+              // 已经不认这次编辑了才收手：芯片被宿主顶掉（linkClaims 清了编辑态）但行首还是我们的
+              // 那段 token 时要继续补贴；用户已取消（行首既不是我们的芯片也不是我们的 token）就住手。
+              if (mode.getSnapshot()?.seq !== input.seq) {
+                const state = peek()
+                const ours = state?.claim?.name === EDIT_CLAIM_NAME
+                  || String(state?.draft ?? '').startsWith(linePrefix)
+                if (ours !== true) return
+              }
+              if (takeChip()) {
+                verifyChip()
+                // 晚到的写入会把芯片顶掉（编辑态跟着被清）；补贴回来就把编辑态一起恢复。
+                const state = peek()
+                if (mode.getSnapshot() === null && state?.claim?.name === EDIT_CLAIM_NAME) mode.set(armed)
+              }
+              setTimeout(resettle, CHIP_SETTLE_DELAYS_MS[passes] ?? 0)
+            }
+            setTimeout(resettle, CHIP_SETTLE_DELAYS_MS[0] ?? 0)
+            /**
+             * 某件没能搬进宿主附件栏：记进 `unstaged`，让它在那一排上看得见、这次照旧带上。
+             * 只在"还是这次编辑"时记（用户已经换了目标或取消了就别写），免得晚到的异步写脏。
+             */
+            const markUnstaged = (id: string): void => {
+              const current = mode.getSnapshot()
+              if (current === null || current === undefined || current.seq !== input.seq) return
+              if (current.unstaged.includes(id)) return
+              mode.set({ ...current, unstaged: [...current.unstaged, id] })
+            }
+            linkClaims(sessionId, composer, mode)
+            try {
+              composer.focus()
+            } catch {
+              // 发送框这一刻没挂载（切会话）：焦点等宿主自己回来，正文已经写进去了。
+            }
+            // 正文里带着 `@` 文件/目录引用时，把它们原地换回宿主的引用芯片：要先问一次宿主
+            // 「这条路径还在不在」，所以是异步的，晚半拍贴上也不影响发送与正文。
+            void applyMentionChips(composer, sessionId, input.text, token).catch(() => undefined)
+            // 这条自带的附件——图片和文件都算——搬到宿主的附件栏里去（跟初次发送同一个位置、
+            // 同一副宿主卡片）：取字节要一趟异步，晚半拍进栏也不影响发送 —— 没搬成的那件
+            // 仍会从记录里带上，并在那一排上看得见。
+            void stageOriginalAttachments(composer, sessionId, input.seq, listed, markUnstaged).catch(() => undefined)
+          }
+
+          /**
+           * 覆盖发送框（走宿主那条正规入口），再补芯片。
+           * 弹窗选「覆盖」与"换一条接着编辑"这两条路都从这里走 —— 这时发送框里那份内容
+           * 已经由 `armSessionEdit` 判过一遍了，不用再问。
+           */
+          const replaceAndChip = (input: ArmInput): void => {
+            const composer = composerFor(sessionId)
+            const binding = ctx.sessions.binding(sessionId) as unknown
+            if (composer === undefined || binding === undefined) return
+            backupOf(composer.state.getSnapshot(), input.seq)
+            try {
+              ctx.conversation.input.requestDraftInitialization(binding, {
+                prompt: editLine(input.seq, input.text, tokenBase()),
+                clearPreviousDraft: true,
+              })
+            } catch {
+              // 门面拒绝（极少见）：退回直接写正文，语义一致。
+              composer.setDraft(editLine(input.seq, input.text, tokenBase()))
+            }
+            chip(composer, input)
+          }
+
+          const face: EditFace = {
+            hooks: { editMode: mode, pendingOverwrite: pending, editView: views },
+            armSessionEdit: (input) => {
+              // 编辑这条之前先把弹窗收掉，避免两个入口叠在一起。
+              pending.set(null)
+              const composer = composerFor(sessionId)
+              if (composer === undefined) return
+              const state = composer.state.getSnapshot()
+              if (FROZEN_PHASES.includes(state.phase)) {
+                composer.notify('error', t('sendBusy'))
+                return
+              }
+              const ours = state.claim !== undefined && state.claim.name === EDIT_CLAIM_NAME
+              const binding = ctx.sessions.binding(sessionId)
+              let outcome: 'applied' | 'preserved' | 'blocked' = 'applied'
+              try {
+                outcome = ctx.conversation.input.requestDraftInitialization(
+                  binding,
+                  { prompt: editLine(input.seq, input.text, tokenBase()), whenDraftExists: 'keep' },
+                )
+              } catch {
+                return
+              }
+              if (outcome === 'blocked') {
+                composer.notify('error', t('sendBusy'))
+                return
+              }
+              if (outcome === 'preserved') {
+                if (!ours) {
+                  // 框里有内容：先问一句，不偷偷覆盖用户的草稿。这时发送框一个字都没被我们动过。
+                  pending.set({ input, replaced: state.draft })
+                  return
+                }
+                // 占着发送框的就是我们自己的编辑：换个目标不必再问，直接覆盖过去。
+                replaceAndChip(input)
+                return
+              }
+              // 'applied'：空框，宿主已把正文写进去，我们只补那枚芯片。备份取改动前那份读数。
+              backupOf(state, input.seq)
+              chip(composer, input)
+            },
+            cancelSessionEdit: () => {
+              pending.set(null)
+              const backup = draftBackups.get(sessionId)
+              draftBackups.delete(sessionId)
+              // 这次搬进宿主附件栏的附件也要作废：还草稿时会先把栏里现在的附件摘干净
+              stagedAttachments.delete(sessionId)
+              mode.set(null)
+              restoreBackup(backup)
+            },
+            resolveOverwrite: (choice) => {
+              const prompt = pending.getSnapshot()
+              pending.set(null)
+              if (prompt === null || prompt === undefined || choice !== 'replace') return
+              replaceAndChip(prompt.input)
+            },
+            showSessionVersion: (at, version, reason) => {
+              // 空原因 = 停在最新一版：不挡输入，也就不算"回看历史"。
+              views.set(reason === '' ? null : { at, version, reason })
+            },
+            /**
+             * 那一排上开关一件**没能搬进发送框**的附件：只改内存里的"这次不带"名单
+             * （命令那边仍按原消息里的顺序筛剩下的那些）。已经搬进宿主栏的不在这一排上，
+             * 要不用它就在栏里点宿主自己的删除按钮。没在编辑、或这一排空着，就什么都不做。
+             */
+            toggleSessionAttachment: (id) => {
+              const current = mode.getSnapshot()
+              if (current === null || current === undefined) return
+              const listed = dockItems(current)
+              if (listed.length === 0) return
+              const off = new Set(current.dropped)
+              if (off.has(id)) off.delete(id)
+              else off.add(id)
+              // 名单按清单原序存着，开关来回点不打乱附件先后
+              mode.set({
+                ...current,
+                dropped: listed.map((item) => item.id).filter((item) => off.has(item)),
+              })
+            },
+            // 缩略图走宿主自己的授权加载：地址的生命周期归宿主（随会话绑定释放），插件不 revoke。
+            attachmentImageUrl: (ref) => ctx.uiConversation.imageUrl(sessionId, ref),
+            peekAttachmentImageUrl: (ref) => ctx.uiConversation.peekImageUrl(sessionId, ref),
+          }
+          faces.set(sessionId, face)
+          linkBlocks(sessionId, face.hooks.editView)
+          const composer = composerFor(sessionId)
+          if (composer !== undefined) linkClaims(sessionId, composer, face.hooks.editMode)
+          return face
+        }
+
         const linkBlocks = (sessionId: unknown, views: {
           getSnapshot: () => ViewSelection | null
           subscribe: (listener: () => void) => () => void
@@ -776,76 +2114,37 @@ window.__ModuleLoader__.load({
           sync()
           blockLinks.set(sessionId, views.subscribe(sync))
         }
-        const faceFor = (sessionId: unknown): EditFace => {
-          const existing = faces.get(sessionId)
-          if (existing !== undefined) return existing
-          const store = createStore<Draft | null>()
-          const views = createStore<ViewSelection | null>()
-          const face: EditFace = {
-            hooks: { draft: store, editView: views },
-            openSessionEditor: (input) => {
-              store.set({
-                seq: input.seq,
-                messageId: input.messageId,
-                text: input.text,
-                originalText: input.originalText,
-                rolledBack: input.rolledBack,
-                turns: input.turns,
-                version: input.version,
-                total: input.total,
-                busy: false,
-                error: undefined,
-              })
-            },
-            closeSessionEditor: () => {
-              store.set(null)
-            },
-            setSessionEditorText: (text) => {
-              const current = store.getSnapshot()
-              if (current === null) return
-              store.set({ ...current, text, error: undefined })
-            },
-            showSessionVersion: (at, version, reason) => {
-              // 空原因 = 停在最新一版：不挡输入，也就不算"回看历史"。
-              views.set(reason === '' ? null : { at, version, reason })
-            },
-            submitSessionEditor: async () => {
-              const current = store.getSnapshot()
-              if (current === null || current.busy) return
-              store.set({ ...current, busy: true, error: undefined })
-              const line = `${COMMAND_LINE}${JSON.stringify({ messageId: current.messageId, text: current.text })}`
-              const result = await ctx.remote.commands.execute(sessionId, line, [])
-              if (!result.ok) {
-                const error = result.error as { message?: string; code?: string } | undefined
-                store.set({ ...current, busy: false, error: error?.message ?? error?.code ?? 'unknown' })
-                return
-              }
-              const execution = result.value as { result?: { kind?: string; text?: string } } | undefined
-              if (execution === undefined) {
-                store.set({ ...current, busy: false, error: 'command-unresolved' })
-                return
-              }
-              if (execution.result !== undefined && execution.result.kind === 'error') {
-                store.set({ ...current, busy: false, error: execution.result.text ?? 'rejected' })
-                return
-              }
-              store.set(null)
-              // 编辑生效后这条的最新版就是刚保存的内容，视图回到最新，不留旧版聚焦。
-              views.set(null)
-            },
-          }
-          faces.set(sessionId, face)
-          linkBlocks(sessionId, face.hooks.editView)
-          return face
-        }
-        // 卸载收尾：解除订阅、撤掉每个会话的输入框阻挡、丢掉会话状态——
-        // 宿主输入框和会话显示都回到没装插件时的样子，不留痕迹。
+
+        // 卸载收尾：解除订阅、撤掉每个会话的输入框阻挡、把被我们覆盖掉的草稿还回去——
+        // 宿主发送框和会话显示都回到没装插件时的样子，不留痕迹。
         ctx.effect(() => () => {
+          disposed = true
           for (const release of blockLinks.values()) release()
           blockLinks.clear()
+          for (const link of claimLinks.values()) link.dispose()
+          claimLinks.clear()
+          for (const [sessionId, backup] of draftBackups) {
+            const composer = composerFor(sessionId)
+            try {
+              // 只在发送框里还是我们那次编辑的内容时才还回去：用户已经改成别的了，
+              // 就别在插件卸载的一瞬间抢走他正写着的东西。
+              const state = composer?.state.getSnapshot()
+              if (state !== undefined && !state.draft.trimStart().startsWith(backup.token)) continue
+              // 附件也先摘干净再挂回去：理由同 `restoreBackup`。
+              for (const id of state?.attachmentIds ?? []) composer?.removeAttachment(id)
+              composer?.setDraft(backup.text)
+              if (backup.attachmentIds.length > 0) composer?.addAttachments(backup.attachmentIds)
+              // 备份里的引用芯片一起贴回去，卸载后的草稿才是用户原来那份。
+              if (composer !== undefined) reinsertChips(composer, backup.occurrences)
+            } catch {
+              // 作用域已经释放：这条会话的发送框已经不在了，没什么可还的。
+            }
+          }
+          draftBackups.clear()
+          stagedAttachments.clear()
           for (const sessionId of faces.keys()) ctx.conversation.blocks.set(sessionId, undefined)
           faces.clear()
-        }, 'session-expand: 会话状态与输入框阻挡')
+        }, 'session-expand: 会话状态、输入框阻挡与草稿备份')
 
         // 接管用户消息行。两处口径都是宿主定的，而且是真浏览器里试过才确认的：
         //
@@ -867,7 +2166,35 @@ window.__ModuleLoader__.load({
           locale: NS,
           inject: faceFor,
         }, UserRow)), 'session-expand: 用户消息行')
-        // 输入区浮层那条登记已删：那是宿主的零高自定位弹层锚，常驻面板在那里会被输入卡片盖住。
+
+        // 发送框正上方的附件联动清单：这条提问自带的图片与文件在这里能看、能选这次带不带。
+        ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock',
+          id: ATTACHMENT_CELL_ID,
+          // 宿主的 TodoDock 坐在 order 0：这条排在它后面，同一条 dock 上互不抢位。
+          order: 5,
+          locale: NS,
+          inject: faceFor,
+        }, AttachmentDock)), 'session-expand: 附件联动清单')
+
+        // 发送框工具行里的取消按钮：宿主给这个座位的定义就是"发送动作之前"，
+        // 再靠插件样式里的 order 落到模型选择框右侧、发送键左侧那一格。
+        ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+          name: 'conversation.input.right',
+          id: CANCEL_CELL_ID,
+          order: 10,
+          locale: NS,
+          inject: faceFor,
+        }, CancelButton)), 'session-expand: 发送框取消按钮')
+
+        // 覆盖确认弹窗：只有待发答案时才挂一份 body-portal 的 Modal，平时这一座位什么都不画。
+        ctx.effect(() => ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
+          name: 'conversation.input.overlay',
+          id: DIALOG_CELL_ID,
+          locale: NS,
+          inject: faceFor,
+        }, OverwriteDialog)), 'session-expand: 覆盖确认弹窗')
+        // 编辑态不再挂常驻面板：编辑器就是宿主的发送框，气泡那一行只留一个入口按钮。
       },
     }
   },

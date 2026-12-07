@@ -152,8 +152,9 @@ test('插件折叠出的成员表与宿主一致，读数不会与真实上下�
   const view = viewOf(afterFold)
   assert.deepEqual(view.nodes, [...session.surface.nodes])
   assert.equal(view.statuses[String(target.seq)].state, 'replaced')
-  assert.equal(view.statuses[String(target.seq)].content[0].text, 'B 改后')
-  assert.equal(view.statuses[String(target.seq)].content[1].type, 'image', '原消息里的图片跟着新正文一起留在有效会话里')
+  // 块序照宿主发送框自己的口径（附件在前、正文在后），编辑出来的消息跟正常发出去的长得一样。
+  assert.equal(view.statuses[String(target.seq)].content[0].type, 'image', '原消息里的图片跟着新正文一起留在有效会话里')
+  assert.equal(view.statuses[String(target.seq)].content[1].text, 'B 改后')
   assert.equal(view.rolledBackCount, 3)
   // 有效轮次 = 还在有效会话里的真人提问位置数：A 与被替换后的 B。
   assert.equal(view.effectiveTurns, 2)

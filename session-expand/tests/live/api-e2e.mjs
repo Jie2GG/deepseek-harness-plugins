@@ -1,6 +1,12 @@
 /**
  * 真机验收脚本（需要一份正在运行的 DSH）：走宿主自己的接口跑完
- * 「发问 → 编辑 → 回退 → 重新回答 → 再追问」，并从会话事件与投影读数里逐项核对。
+ * 「发问 → 编辑（随命令带一张图片附件）→ 回退 → 重新回答 → 再追问 → 再编辑一次」，
+ * 并从会话事件与投影读数里逐项核对。
+ *
+ * 这一轮编辑改到 DSH 官方发送框里做，界面那条路走的是
+ * `claim.submit → /edit-message {"seq":…,"text":…} + 附件`；
+ * 本脚本用同一条接口形状（命令带 seq 定位 + `submittedAttachments`），把宿主那侧的
+ * 附件落库、块序、连续编辑保留原附件这几件事钉死，界面上的芯片交给 browser-e2e.mjs。
  *
  * 用法：
  *   node tests/live/api-e2e.mjs --url "http://127.0.0.1:PORT/?token=…"
@@ -31,7 +37,10 @@ if (token === null) {
 }
 
 /** 模型回答慢时最多等各等多久。 */
-const WAIT_MS = 300_000
+// 每一次编辑都要等那一轮模型收完才能做下一次（宿主在生成中会拒绝编辑）。
+// 这个真机环境里的模型有时会绕到工具里去、一轮跑十几分钟也出现过，所以给足 15 分钟：
+// 超时只说明"还没 idle"，不代表功能坏了 —— 撞到先重跑一次再判。
+const WAIT_MS = 900_000
 const POLL_MS = 2_000
 
 let cookie = ''
@@ -93,22 +102,50 @@ async function readEvents(sessionId) {
 }
 
 /** 等这一轮收口：宿主的 running 变 false 即空闲。 */
-async function waitIdle(sessionId) {
-  const deadline = Date.now() + WAIT_MS
+async function waitIdle(sessionId, ms = WAIT_MS) {
+  const deadline = Date.now() + ms
   for (;;) {
     const state = await call('session', 'state', { request: { sessionId } })
     if (state?.running === false) return state
-    if (Date.now() > deadline) throw new Error(`等待空闲超时（${String(WAIT_MS / 1000)} 秒），仍在运行`)
+    if (Date.now() > deadline) throw new Error(`等待空闲超时（${String(ms / 1000)} 秒），仍在运行`)
     await new Promise((resolve) => {
       setTimeout(resolve, POLL_MS)
     })
   }
 }
 
+/**
+ * 让这一轮尽快收口，别干等模型把一轮长任务跑完。
+ *
+ * 附件保留清单那几项验的是**替换记录里的内容块**，跟模型答什么、答多久都不相干；
+ * 但下一次编辑必须等这一轮关闭才不被宿主的忙线守卫拒绝，所以这里主动走公开接口
+ * `session/cancel`（`api/session-controller/src/index.ts:484-492`：取消当前轮、保留待处理输入），
+ * 取消后待处理的续写还会再起一轮，所以最多取消四轮。真机实测这个环境的模型有时会
+ * 跑去用工具，一轮十几分钟，干等会把验收拖成半小时以上。
+ */
+async function settleSoon(sessionId) {
+  for (let round = 0; round < 4; round += 1) {
+    try {
+      return await waitIdle(sessionId, 45_000)
+    } catch {
+      // 网关的参数名就是 request：整包要写成 `{request:{…}}`（直接铺平会被判 arguments-invalid）
+      await call('session', 'cancel', { request: { sessionId } })
+    }
+  }
+  throw new Error('连续取消四次这一轮还没收口：环境里的模型可能卡在工具循环里')
+}
+
 const textOf = (event) => (event?.data?.message?.content ?? event?.data?.content ?? [])
   .filter((block) => block.type === 'text')
   .map((block) => block.text ?? '')
   .join('')
+/** 一段内容块里的正文：块序改成"附件在前"以后不能再按 content[0] 取正文了。 */
+const textOfBlocks = (blocks) => (blocks ?? [])
+  .filter((block) => block.type === 'text')
+  .map((block) => block.text ?? '')
+  .join('')
+/** 随编辑提交的那张图片落库后的 durable id：最后一段"再编辑一次"要核对它没被丢掉。 */
+let carriedImageId = null
 
 const checks = []
 function check(name, ok, detail) {
@@ -136,6 +173,8 @@ console.log(`· 新建会话 ${sessionId}`)
 
 const RED = '我喜欢的颜色是红色'
 const BLUE = '我喜欢的颜色是蓝色'
+/** 1×1 的 PNG：随命令提交的那张"发送框里新加的图"，宿主会落库成 durable 引用。 */
+const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 await call('session', 'prompt', {
   request: {
@@ -156,12 +195,17 @@ if (firstUser === undefined) {
   process.exit(1)
 }
 
-// 编辑这条提问：正文改成「蓝色」，期望它之后的内容全部退出有效会话。
-const line = `/edit-message ${JSON.stringify({ messageId: firstUser.data.id, text: `背景：${BLUE}。只回答两个字：好的` })}`
+// 编辑这条提问：正文改成「蓝色」并随命令带一张图片附件，期望它之后的内容全部退出有效会话。
+const line = `/edit-message ${JSON.stringify({ seq: firstUser.seq, text: `背景：${BLUE}。只回答两个字：好的` })}`
 // 网关按查找参数收 agentId（宿主方法签名里的 agent 在 wire 上是 agentId）。
-const executed = await call('commands', 'execute', { agentId: sessionId, line, submittedAttachments: [] })
+const executed = await call('commands', 'execute', {
+  agentId: sessionId,
+  line,
+  submittedAttachments: [{ type: 'image', mediaType: 'image/png', data: TINY_PNG, name: 'e2e-edit.png' }],
+})
 const commandResult = executed?.result ?? executed
-check('/edit-message 命令被宿主接受并报告成功', commandResult?.kind === 'success', brief(commandResult?.text ?? commandResult))
+check('/edit-message 命令（seq 定位 + 带附件）被宿主接受并报告成功', commandResult?.kind === 'success',
+  brief(commandResult?.text ?? commandResult))
 
 await waitIdle(sessionId)
 const after = await readEvents(sessionId)
@@ -182,6 +226,18 @@ if (replacement === undefined) {
   const wake = after.filter((event) => event.type === 'user/message' && event.surfaceOp === 'append'
     && (event.data?.content ?? []).length === 0)
   check('有一条空正文的续写记录（宿主自身的「继续」同形状）', wake.length >= 1, `空正文记录 seq=${wake.map((event) => String(event.seq)).join(', ')}`)
+
+  // 附件：命令声明了 input.attachments，宿主把图片落库后交给我们写进替换记录。
+  const blocksOf = (event) => (event?.data?.content ?? [])
+  const shape = blocksOf(replacement).map((block) => block.type)
+  const carried = blocksOf(replacement).filter((block) => block.type === 'image')
+  check('随编辑提交的图片被宿主落成 durable 附件', carried.length === 1
+    && typeof carried[0]?.attachment?.attachmentId === 'string'
+    && typeof carried[0]?.attachment?.bytes === 'number',
+  `附件 ${JSON.stringify(carried.map((block) => ({ id: block.attachment?.attachmentId, bytes: block.attachment?.bytes })))}`)
+  check('替换记录按宿主发送框的口径排块：附件在前、正文在后',
+    shape.length >= 2 && shape[0] === 'image' && shape.at(-1) === 'text', `块序 ${JSON.stringify(shape)}`)
+  carriedImageId = carried[0]?.attachment?.attachmentId ?? null
 }
 
 // 投影读数：已替换 / 已回退 / 有效轮次要能到接口这一侧（浏览器读的是同一份）。
@@ -191,7 +247,8 @@ check('投影读数 sessionEdit 已随会话下发', view !== undefined && typeo
 if (view !== undefined) {
   const replaced = view.statuses?.[String(firstUser.seq)]
   check('原消息位置标着「已替换」，正文是改后的版本', replaced?.state === 'replaced'
-    && String(replaced.content?.[0]?.text ?? '').includes('蓝色'))
+    && textOfBlocks(replaced.content).includes('蓝色'),
+  `正文：${textOfBlocks(replaced.content).slice(0, 60)}`)
   const rolledBack = Object.keys(view.statuses ?? {}).filter((seq) => view.statuses[seq]?.state === 'rolled-back')
   check('原来那条回答标着「已回退」', rolledBack.includes(String(firstAnswer?.seq)),
     `已回退序号：${rolledBack.join(', ') || '（无）'}`)
@@ -202,8 +259,8 @@ if (view !== undefined) {
   const turnsOf = (index) => versions[index]?.turns ?? []
   check('读数给出这条消息的版本清单（原始 + 改后，各版轮次窗口互不重叠）',
     versions.length === 2
-    && String(versions[0]?.blocks?.[0]?.text ?? '').includes(RED)
-    && String(versions[1]?.blocks?.[0]?.text ?? '').includes(BLUE)
+    && textOfBlocks(versions[0]?.blocks).includes(RED)
+    && textOfBlocks(versions[1]?.blocks).includes(BLUE)
     && versions[0]?.rowTo === versions[1]?.seq
     && turnsOf(0).length >= 1
     && turnsOf(0).every((turn) => !turnsOf(1).includes(turn)),
@@ -237,6 +294,126 @@ const askAnswer = asked.filter((event) => event.type === 'assistant/message').at
 const answerText = textOf(askAnswer)
 check('追问回答的是改后的「蓝色」，不是被回退的「红色」', answerText.includes('蓝') && !answerText.includes('红'),
   `回答：${answerText.slice(0, 80)}`)
+
+// 再编辑同一条一次（这次不带附件）：核对"原附件一律保留"与连续编辑仍只占一个位置。
+const THIRD = `背景：${BLUE}。第三次问法，只回答两个字：好的`
+const againExecuted = await call('commands', 'execute', {
+  agentId: sessionId,
+  line: `/edit-message ${JSON.stringify({ seq: firstUser.seq, text: THIRD })}`,
+  submittedAttachments: [],
+})
+check('第二次编辑（不带附件）也被宿主接受', (againExecuted?.result ?? againExecuted)?.kind === 'success',
+  brief(againExecuted?.result ?? againExecuted))
+await waitIdle(sessionId)
+const third = await readEvents(sessionId)
+const replacements = third.filter((event) => event.type === 'user/message'
+  && event.surfaceOp !== undefined && event.surfaceOp !== 'append')
+const secondReplacement = replacements.at(-1)
+const keptImages = (secondReplacement?.data?.content ?? []).filter((block) => block.type === 'image')
+check('再编辑同一条时不重新上传，原图片按 durable 引用原样保留',
+  keptImages.length === 1 && keptImages[0]?.attachment?.attachmentId === carriedImageId,
+`仍是 ${String(carriedImageId)}；这次块序 ${JSON.stringify((secondReplacement?.data?.content ?? []).map((block) => block.type))}`)
+check('连续编辑仍只占原消息那一个位置：日志里有两条替换记录，正文换成第三次',
+  replacements.length === 2 && (secondReplacement?.seq ?? 0) > (replacements[0]?.seq ?? 0)
+  && textOf(secondReplacement).includes('第三次问法')
+  && secondReplacement?.surfaceOp?.startSeq === replacements[0]?.seq,
+`替换记录 seq ${String(replacements[0]?.seq)} → ${String(secondReplacement?.seq)}，区间起点接在上一次替换版上`)
+const thirdProjections = await call('session', 'projections', { request: { sessionId } })
+const thirdView = thirdProjections?.values?.sessionEdit ?? {}
+check('版本清单多出第 3 版，且仍挂在那条提问的位置上',
+  (thirdView.positions?.[String(firstUser.seq)]?.versions ?? []).length === 3
+  && textOfBlocks(thirdView.positions?.[String(firstUser.seq)]?.versions?.[2]?.blocks).includes('第三次问法'),
+`版本数 ${String((thirdView.positions?.[String(firstUser.seq)]?.versions ?? []).length)}`)
+check('两次编辑的两行命令留痕都被点名收起',
+  (thirdView.quiet?.commandIds ?? []).length === 2
+  && JSON.stringify(thirdView.quiet?.commandIds) === JSON.stringify(third.filter((event) => event.type === 'command/run'
+    && event.data?.name === 'edit-message').map((event) => event.data?.commandId)),
+  `点名 ${JSON.stringify(thirdView.quiet?.commandIds ?? [])}`)
+
+// 发送框上方那条「附件联动清单」落到命令上：keepAttachments 点名这次编辑要保留哪些原附件。
+const carriedId = typeof carriedImageId === 'string' ? carriedImageId : ''
+check('联动清单点名要用 durable id，前面那步已经拿到了', carriedId !== '', `carriedImageId=${String(carriedId)}`)
+if (carriedId !== '') {
+  const dropLine = `/edit-message ${JSON.stringify({
+    seq: firstUser.seq,
+    text: `背景：${BLUE}。这次编辑不带那张图`,
+    keepAttachments: [],
+  })}`
+  const dropped = await call('commands', 'execute', { agentId: sessionId, line: dropLine, submittedAttachments: [] })
+  const dropResult = dropped?.result ?? dropped
+  check('keepAttachments 给了空清单也被宿主接受（这次就是不带原图）', dropResult?.kind === 'success',
+    brief(dropResult?.text ?? dropResult))
+  await settleSoon(sessionId)
+  const droppedEvents = await readEvents(sessionId)
+  const droppedReplacement = droppedEvents.filter((event) => event.type === 'user/message'
+    && event.surfaceOp !== undefined && event.surfaceOp !== 'append').at(-1)
+  const droppedBlocks = (droppedReplacement?.data?.content ?? []).map((block) => block.type)
+  check('这次编辑的替换记录里只剩正文：那张原图按清单被去掉',
+    droppedBlocks.length === 1 && droppedBlocks[0] === 'text'
+    && textOfBlocks(droppedReplacement?.data?.content).includes('不带那张图'),
+  `块序 ${JSON.stringify(droppedBlocks)}`)
+  check('去掉的只是这条新记录里的引用：那张图还在早先那版的块里（没被删掉的对象）',
+    droppedEvents.some((event) => (event.data?.content ?? [])
+      .some((block) => block.type === 'image' && block.attachment?.attachmentId === carriedId)),
+  `durable id ${carriedId.slice(0, 20)}…`)
+
+  // 清单形状写错必须明确拒绝：最怕的是字段名打错了却静默把附件丢了。
+  const badLine = `/edit-message ${JSON.stringify({ seq: firstUser.seq, text: '清单形状不对', keepAttachments: 'all' })}`
+  const bad = await call('commands', 'execute', { agentId: sessionId, line: badLine, submittedAttachments: [] })
+  const badResult = bad?.result ?? bad
+  await settleSoon(sessionId)
+  const afterBad = await readEvents(sessionId)
+  const badReplacements = afterBad.filter((event) => event.type === 'user/message'
+    && event.surfaceOp !== undefined && event.surfaceOp !== 'append')
+  check('keepAttachments 形状不对时命令拒绝，且一条替换记录都不落',
+    badResult?.kind === 'error' && String(badResult?.text ?? '').includes('keepAttachments')
+    && badReplacements.length === 3,
+  `命令回 ${String(badResult?.kind)}：${brief(badResult?.text ?? badResult)}；替换记录 ${String(badReplacements.length)} 条`)
+
+  // 不写这个字段就一律保留：已经去掉的不会自己回来，也不该被"缺省"重新塞进来。
+  const plainLine = `/edit-message ${JSON.stringify({ seq: firstUser.seq, text: `背景：${BLUE}。不带清单的第五次` })}`
+  const plain = await call('commands', 'execute', { agentId: sessionId, line: plainLine, submittedAttachments: [] })
+  const plainResult = plain?.result ?? plain
+  await settleSoon(sessionId)
+  const plainEvents = await readEvents(sessionId)
+  const plainReplacement = plainEvents.filter((event) => event.type === 'user/message'
+    && event.surfaceOp !== undefined && event.surfaceOp !== 'append').at(-1)
+  check('不写 keepAttachments 时命令照常落账，且不会把上次去掉的图又塞回来',
+    plainResult?.kind === 'success'
+    && (plainReplacement?.data?.content ?? []).every((block) => block.type === 'text')
+    && textOfBlocks(plainReplacement?.data?.content).includes('第五次'),
+  `块序 ${JSON.stringify((plainReplacement?.data?.content ?? []).map((block) => block.type))}`)
+}
+
+// 这一轮新加的那条只读路由（/session-expand/attachment）：宿主半区改了 inject 又登记了 HTTP 路由，
+// 实例没重启过就还是老样子，这几项会当场红（文件字节的真实往返由浏览器层用真 txt 验）。
+const ROUTE = '/session-expand/attachment'
+const GHOST_ID = `sha256:${'0'.repeat(64)}`
+const refQuery = (id, name, bytes) => `id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}&bytes=${String(bytes)}`
+const unauthed = await fetch(`${origin}${ROUTE}?${refQuery(GHOST_ID, 'a.txt', 1)}`, { redirect: 'manual' })
+check('没登录的连接在这条路由上被 webServer 挡在外面（不是 200）',
+  unauthed.status === 401 || unauthed.status === 403 || unauthed.status >= 300, `HTTP ${String(unauthed.status)}`)
+const bare = await fetch(`${origin}${ROUTE}`, { headers: { cookie } })
+const bareBody = await bare.text()
+check('这条路由登记上了，且没登录时不会被当成 SPA 页面',
+  bare.status !== 404 && !bareBody.includes('<!DOCTYPE'), `HTTP ${String(bare.status)}`)
+check('本人登录但一个参数都没给：答 400 并说明原因，不去猜是哪件附件',
+  bare.status === 400 && bareBody.includes('attachment-query-invalid'), `HTTP ${String(bare.status)}：${bareBody.slice(0, 120)}`)
+// 原因文案里那两个引号会被 JSON 转义成 \"id\"，所以这里只盯"要点名 sha256 形状"这件事。
+const badShape = await fetch(`${origin}${ROUTE}?${refQuery('att-1', 'a.txt', 1)}`, { headers: { cookie } })
+const badBody = await badShape.text()
+check('id 不是内容寻址的形状就拒掉，并把该长什么样说清楚',
+  badShape.status === 400 && badBody.includes('attachment-query-invalid') && badBody.includes('sha256'),
+`HTTP ${String(badShape.status)}：${badBody.slice(0, 120)}`)
+const dirtyName = await fetch(`${origin}${ROUTE}?${refQuery(GHOST_ID, '../secret', 1)}`, { headers: { cookie } })
+check('名字带路径分隔就拒掉：不许拿这条路由去探宿主的存储目录',
+  dirtyName.status === 400, `HTTP ${String(dirtyName.status)}`)
+const posted = await fetch(`${origin}${ROUTE}`, { method: 'POST', headers: { cookie }, body: '' })
+check('这条路由只认 GET：别的方法一律 405', posted.status === 405, `HTTP ${String(posted.status)}`)
+const ghost = await fetch(`${origin}${ROUTE}?${refQuery(GHOST_ID, 'a.txt', 1)}`, { headers: { cookie } })
+const ghostBody = await ghost.text()
+check('形状对但存储里没这件：答 500 说明读失败，不返回一份假字节',
+  ghost.status === 500 && ghostBody.includes('attachment_read_failed'), `HTTP ${String(ghost.status)}：${ghostBody.slice(0, 120)}`)
 
 // 浏览器半区：宿主要把插件的 client.js 排进页面的模块表，界面才可能长出「编辑」入口。
 const page = await fetch(`${origin}/`, { headers: { cookie } })
@@ -291,6 +468,22 @@ check('浏览器半区已进页面模块表', own !== undefined, own === undefin
 const kit = bootEntries.find((item) => item?.id === '@deepseek-ai/dsh-client-ui-primitives')
 check('宿主通用组件包在同一张模块表里（官方零件取得到）', kit !== undefined,
   kit === undefined ? '模块表里没有 @deepseek-ai/dsh-client-ui-primitives' : `immediately=${String(kit.immediately)}`)
+// 编辑这条流程靠宿主那三个服务：会话作用域（sessions）、发送框控制面（conversation）、
+// 补全与认领通道（inputTriggers）。它们所在模块要和插件在同一张模块表里，服务才存在。
+for (const required of [
+  '@deepseek-ai/dsh-api-session-controller',
+  '@deepseek-ai/dsh-client-ui-input-trigger',
+  '@deepseek-ai/dsh-client-ui-conversation',
+]) {
+  const row = bootEntries.find((item) => item?.id === required)
+  check(`发送框流程的来路在模块表里：${required}`, row !== undefined,
+    row === undefined ? `模块表 ${String(bootEntries.length)} 行里没有它` : `immediately=${String(row.immediately)}`)
+}
+// 直接依赖的两行必须自己声明（第三行随 ui-chat 传递进来，我们只用它的服务面与类型）。
+for (const required of ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-client-ui-input-trigger']) {
+  check(`本插件已把 ${required} 写进 dsh.client.inject`, (own?.inject ?? []).includes(required),
+    `插件声明的 inject=${JSON.stringify(own?.inject ?? [])}`)
+}
 if (own?.url !== undefined) {
   const asset = await fetch(`${origin}/${String(own.url).replace(/^\/+/u, '')}`, { headers: { cookie } })
   const js = await asset.text()
@@ -301,10 +494,38 @@ if (own?.url !== undefined) {
   check('浏览器脚本按声明的说明符取宿主官方零件',
     js.includes("require('@deepseek-ai/dsh-client-ui-primitives/client')"),
   `脚本 ${String(js.length)} 字节`)
-  // 编辑器不该又挂回那个零高自定位弹层锚：那样它在界面上看不见。
-  check('产物里不再登记输入区浮层座位（编辑就在消息行里）',
-    !js.includes("'conversation.input.overlay'"),
-  `脚本 ${String(js.length)} 字节`)
+  // 这一轮的界面依赖都挂在宿主已有的门面上：三个座位名、发送框控制面、补全源登记。
+  for (const hook of [
+    "'conversation.input.right'",
+    "'conversation.input.overlay'",
+    'requestDraftInitialization',
+    'beginCommand',
+    // 这一轮新增的复原能力：把正文里的 @ 引用贴回宿主的引用芯片，只用宿主公开的两下动词
+    // 加一次路径存在性查询（contract/input.ts:178-181 与 204-210、api-catalog.ts:5822）。
+    'insertReference',
+    'canInsertReferences',
+    'ctx.remote.workspaceFiles.stat',
+    // 这一轮把原图片交给宿主自己的附件栏：读字节的公开接口 + 宿主那个隐藏文件入口，都得在产物里。
+    'readAttachment(',
+    'new DataTransfer()',
+    'input[type="file"]',
+    // 已入库文件的字节没有公开取回接口：客户端要靠本插件那条只读路由去取。
+    'session-expand/attachment',
+    'registerSource',
+  ]) {
+    check(`产物里有这项宿主依赖：${hook}`, js.includes(hook), `脚本 ${String(js.length)} 字节`)
+  }
+  // 气泡里的插件自编辑框整套已下线：不该再有 textarea、也不该再有把补全菜单锚到消息行那套代码。
+  // 宿主那两个引用规则值没有导出（client 入口只有 `export type {}`），所以提及语法在插件内实现，
+  // 也不能去 import 一个没在 dsh.client.inject 里声明的包。
+  for (const gone of [
+    'textarea', 'menuAnchorRule', 'revSeed', 'data-dshsession-menu',
+    '@deepseek-ai/dsh-client-ui-reference',
+    // 没给的能力不许当成给了：这条动词至今不存在。
+    'adoptAttachments(',
+  ]) {
+    check(`产物里已经没有旧编辑器的残留：${gone}`, !js.includes(gone), `脚本 ${String(js.length)} 字节`)
+  }
 }
 
 const failed = checks.filter((item) => !item.ok)

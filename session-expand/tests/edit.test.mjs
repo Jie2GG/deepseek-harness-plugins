@@ -6,9 +6,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EMPTY_STATE, foldEvent } from '../lib/state.js'
-import { parseRequest, planEdit, runEdit, refusalText, successText } from '../lib/edit.js'
+import { mergedContent, parseRequest, planEdit, runEdit, refusalText, successText } from '../lib/edit.js'
 
 const IMAGE = { attachmentId: 'att-1', mediaType: 'image/png', bytes: 8, width: 4, height: 4 }
+/** 编辑时在发送框里新加的一张图：随命令提交进来，由宿主落库后交给我们。 */
+const EXTRA_IMAGE = { type: 'image', attachment: { attachmentId: 'att-2', mediaType: 'image/png', bytes: 9, width: 3, height: 3 } }
+/** 随命令提交进来的一个文件。 */
+const NEW_FILE = { type: 'file', attachment: { attachmentId: 'att-3', name: 'report.md', bytes: 12 } }
 
 function user(seq, { text, kind = 'user', blocks, op = 'append', sourceEventSeqs }) {
   return {
@@ -95,14 +99,35 @@ test('计划：改 B 会把 B 到最新一条全部请出有效会话', () => {
   assert.deepEqual(plan.shadowed, [3, 4, 5, 6])
   assert.equal(plan.replacedSeq, 3)
   assert.equal(plan.rolledBack, 3)
-  assert.deepEqual(plan.content, [{ type: 'text', text: 'B 改后' }, { type: 'image', attachment: IMAGE }])
+  // 块序照宿主发送框自己的口径：附件在前、正文在后（service.ts:307），编辑出来的消息要跟正常发的一致。
+  assert.deepEqual(plan.content, [{ type: 'image', attachment: IMAGE }, { type: 'text', text: 'B 改后' }])
 })
 
 test('计划：原消息里的图片保留，正文只留新的那份', () => {
   const plan = planEdit(baseState(), LIVE_NODES, { seq: 3, text: '只要这一句' }, IDLE)
-  assert.equal(plan.content[0].text, '只要这一句')
+  assert.equal(plan.content.find((block) => block.type === 'text')?.text, '只要这一句')
   assert.equal(plan.content.filter((block) => block.type === 'text').length, 1)
   assert.equal(plan.content.filter((block) => block.type === 'image').length, 1)
+  assert.equal(plan.content.at(-1).type, 'text', '正文排在最后：跟宿主发送框发出的形状一致')
+})
+
+test('计划：随编辑提交进来的附件排在原附件之后、正文之前', () => {
+  const plan = planEdit(baseState(), LIVE_NODES, { seq: 3, text: '带上新附件' }, IDLE, [EXTRA_IMAGE, NEW_FILE])
+  assert.equal(plan.ok, true)
+  assert.deepEqual(plan.content.map((block) => block.type), ['image', 'image', 'file', 'text'])
+  assert.deepEqual(plan.content[1].attachment, EXTRA_IMAGE.attachment, '新加的图排在原图之后')
+  assert.deepEqual(plan.content[2].attachment, NEW_FILE.attachment)
+})
+
+test('计划：只有图片与文件块会被当作附件，别的块不会混进替换记录', () => {
+  const plan = planEdit(baseState(), LIVE_NODES, { seq: 3, text: 'x' }, IDLE, [{ type: 'text', text: '不该多一份正文' }, EXTRA_IMAGE])
+  assert.deepEqual(plan.content.filter((block) => block.type === 'text'), [{ type: 'text', text: 'x' }])
+  assert.equal(plan.content.filter((block) => block.type === 'image').length, 2, '原图 + 新图')
+})
+
+test('合并内容块：正文为空就不留空 text 块', () => {
+  assert.deepEqual(mergedContent([{ type: 'image', attachment: IMAGE }], [], ''), [{ type: 'image', attachment: IMAGE }])
+  assert.deepEqual(mergedContent([], [], '只有正文'), [{ type: 'text', text: '只有正文' }])
 })
 
 test('守卫：正在生成、有排队消息、空正文、没有有效消息都拒绝', () => {
@@ -147,7 +172,7 @@ test('计划：再编辑同一条消息接在最新的替换版之后，仍只�
   assert.equal(plan.replacedSeq, 3, '状态仍然记在原消息那一格')
   assert.equal(plan.content.filter((block) => block.type === 'image').length, 1, '第一次保留下来的图片继续保留')
   assert.equal(plan.content.filter((block) => block.type === 'text').length, 1)
-  assert.equal(plan.content[0].text, 'B 第二次')
+  assert.equal(plan.content.find((block) => block.type === 'text')?.text, 'B 第二次')
 })
 
 test('落账：先追加替换版消息、再落盘、最后唤醒模型', async () => {
@@ -164,7 +189,7 @@ test('落账：先追加替换版消息、再落盘、最后唤醒模型', async
   assert.equal(append.type, 'user/message')
   assert.equal(append.data.role, 'user')
   assert.equal(append.data.source.kind, 'user')
-  assert.deepEqual(append.data.content, [{ type: 'text', text: 'B 改后' }, { type: 'image', attachment: IMAGE }])
+  assert.deepEqual(append.data.content, [{ type: 'image', attachment: IMAGE }, { type: 'text', text: 'B 改后' }])
   assert.equal(typeof append.data.id, 'string')
   assert.ok(append.data.id.length > 0)
   assert.deepEqual(append.opts.surfaceOp, { op: 'replace', startSeq: 3, endSeq: 6 })
@@ -174,6 +199,18 @@ test('落账：先追加替换版消息、再落盘、最后唤醒模型', async
   assert.deepEqual(wake.content, [])
   assert.equal(wake.source.kind, 'retry')
   assert.equal(typeof wake.source.rpcId, 'string')
+})
+
+test('落账：附件跟正文一起写进替换记录，唤醒那一条不受影响', async () => {
+  const harness = fakeHarness()
+  const result = await runEdit(
+    { agent: harness.agent, state: baseState(), turnOpen: false, flush: harness.flush },
+    parseRequest('{"messageId":"m3","text":"B 改后"}'),
+    [EXTRA_IMAGE],
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(harness.calls[0].data.content.map((block) => block.type), ['image', 'image', 'text'])
+  assert.deepEqual(harness.calls.map((call) => call.kind), ['append', 'flush', 'followup'])
 })
 
 test('落账：正在生成时不落任何一条记录', async () => {

@@ -34,6 +34,7 @@ export type EditRefusalCode =
   | 'rolled_back'
   | 'not_editable'
   | 'empty_surface'
+  | 'invalid_keep'
 
 /** 拒绝结果。 */
 export interface EditRefusal {
@@ -52,7 +53,7 @@ export interface EditPlan {
   readonly endSeq: Seq
   /** 被这次操作全部顶掉的记录号（含起点）；宿主要求逐条点出来。 */
   readonly shadowed: readonly Seq[]
-  /** 改后的内容块：新正文 + 原消息里的图片/文件。 */
+  /** 改后的内容块：原消息的附件 + 这次新加的附件 + 新正文（见 `mergedContent`）。 */
   readonly content: readonly BlockLike[]
   /** 因这次编辑退出有效会话的条数（不含被改写的那条）。 */
   readonly rolledBack: number
@@ -95,10 +96,20 @@ export function parseRequest(rawInput: string): EditRequest {
     ? record['seq']
     : undefined
   if (messageId === undefined && seq === undefined) return { ok: false, code: 'not_found' }
+  // 联动清单只能是一串非空字符串：写错形状就明确拒绝，最怕静默丢掉用户的附件。
+  const keepRaw = record['keepAttachments']
+  let keep: readonly string[] | undefined
+  if (keepRaw !== undefined) {
+    if (!Array.isArray(keepRaw) || keepRaw.some((id) => typeof id !== 'string' || id === '')) {
+      return { ok: false, code: 'invalid_keep' }
+    }
+    keep = keepRaw as readonly string[]
+  }
   return {
     text: body,
     ...(messageId === undefined ? {} : { messageId }),
     ...(seq === undefined ? {} : { seq }),
+    ...(keep === undefined ? {} : { keepAttachments: keep }),
   }
 }
 
@@ -111,6 +122,64 @@ function editBySeq(state: EditState, seq: Seq) {
   return undefined
 }
 
+/** 附件块的 durable id；不是附件块、或附件块认不出 id 时返回 undefined。 */
+function attachmentIdOf(block: BlockLike): string | undefined {
+  if (block.type !== 'image' && block.type !== 'file') return undefined
+  const id = block.attachment.attachmentId
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
+/**
+ * 按界面那条联动清单筛掉「这次不带它」的原附件。
+ *
+ * - 清单缺省（`undefined`）＝**一律保留**，跟本插件之前的行为完全一致：`/edit-message`
+ *   是公开命令，手敲命令、脚本调用都不带这个字段，不该因此丢附件。
+ * - 给了清单就只留点过名的，**顺序仍按原消息里的顺序**；没点名的那些退出这次编辑。
+ * - 认不出 id 的块（正文、或缺 id 的附件）一律不动：清单只能筛掉点得出名的东西，
+ *   不能顺手丢数据。
+ */
+function keptAttachments(
+  blocks: readonly BlockLike[],
+  keep: readonly string[] | undefined,
+): readonly BlockLike[] {
+  if (keep === undefined) return blocks
+  const wanted = new Set(keep)
+  return blocks.filter((block) => {
+    const id = attachmentIdOf(block)
+    return id === undefined || wanted.has(id)
+  })
+}
+
+/** 只收图片块与文件块：宿主只会给这两种，但结构上不赌它。 */
+function attachmentBlocksOf(blocks: readonly BlockLike[]): BlockLike[] {
+  return blocks.filter((block) => block.type === 'image' || block.type === 'file')
+}
+
+/**
+ * 拼替换记录的内容块：**原消息的附件在前、这次新加的附件其次、正文在最后**。
+ *
+ * 这个顺序照的是宿主发送框自己的口径——`ui-conversation/src/client/service.ts:307`
+ * 里 `content = [...uploaded, ...(text === '' ? [] : [{ type: 'text', text }])]`，
+ * 即附件在前、正文在后；照它做，编辑出来的消息跟正常发出去的形状一致。
+ * 正文为空时不留一个空 text 块（宿主就是这么处理的），但那种情况在上面已经被
+ * `empty_text` 挡掉了，这里只是不让它悄悄写出一个空块。
+ *
+ * @param originalBlocks - 被编辑那条消息当前的内容块（附件按原样保留）。
+ * @param attachments - 这次随命令提交进来的附件块，宿主已落库。
+ * @param text - 改后的正文。
+ */
+export function mergedContent(
+  originalBlocks: readonly BlockLike[],
+  attachments: readonly BlockLike[],
+  text: string,
+): BlockLike[] {
+  return [
+    ...nonTextBlocksOf(originalBlocks),
+    ...attachmentBlocksOf(attachments),
+    ...(text === '' ? [] : [{ type: 'text', text } as BlockLike]),
+  ]
+}
+
 /**
  * 纯计算：该不该改、改的位置在哪、要顶掉哪些。不碰宿主对象。
  *
@@ -118,12 +187,14 @@ function editBySeq(state: EditState, seq: Seq) {
  * @param surfaceNodes - 宿主的当前有效会话成员表 `session.surface.nodes`。
  * @param input - 界面给的定位信息与改后正文。
  * @param guard - 运行时门槛读数。
+ * @param attachments - 这次编辑随命令一起提交进来的附件块；缺省等于不带附件。
  */
 export function planEdit(
   state: EditState,
   surfaceNodes: readonly Seq[],
   input: EditInput,
   guard: EditGuard,
+  attachments: readonly BlockLike[] = [],
 ): EditPlan | EditRefusal {
   const refuse = (code: EditRefusalCode): EditRefusal => ({ ok: false, code })
   if (guard.turnOpen) return refuse('busy')
@@ -150,6 +221,8 @@ export function planEdit(
       blocks = previous.blocks
     }
   }
+  // 界面上关掉了哪几张就在这里落地：后面的合并只看这份筛过的清单。
+  blocks = keptAttachments(blocks, input.keepAttachments)
 
   const index = surfaceNodes.indexOf(startSeq)
   if (index < 0) {
@@ -158,7 +231,7 @@ export function planEdit(
   }
   const shadowed = surfaceNodes.slice(index)
   const endSeq = shadowed[shadowed.length - 1] as Seq
-  const content: BlockLike[] = [{ type: 'text', text: input.text }, ...nonTextBlocksOf(blocks)]
+  const content = mergedContent(blocks, attachments, input.text)
   return {
     ok: true,
     replacedSeq: state.copyOf[String(startSeq)] ?? startSeq,
@@ -191,17 +264,22 @@ export interface EditHost {
 
 /**
  * 把一次编辑跑完：定位 → 落账 → 唤醒。返回值要么是落账结果，要么是拒绝原因。
+ *
+ * @param host - 命令出口注入进来的宿主能力。
+ * @param input - 解析后的命令入参（或一条解析失败）。
+ * @param attachments - 这次编辑带来的附件块，来自 `invocation.attachments`。
  */
 export async function runEdit(
   host: EditHost,
   input: EditRequest,
+  attachments: readonly BlockLike[] = [],
 ): Promise<{ readonly ok: true; readonly outcome: EditOutcome } | { readonly ok: false; readonly code: EditRefusalCode }> {
   if ('code' in input) return { ok: false, code: input.code }
   const agent = host.agent
   const plan = planEdit(host.state, agent.session.surface.nodes, input, {
     turnOpen: host.turnOpen,
     pendingInbox: agent.inbox.nextTurn.length + agent.inbox.nextStep.length,
-  })
+  }, attachments)
   if (!plan.ok) return { ok: false, code: plan.code }
 
   const appended = agent.session.append('user/message', createUserMessage({
@@ -237,6 +315,7 @@ export function refusalText(code: EditRefusalCode): string {
     case 'rolled_back': return '这条消息已经退出当前有效会话，不能再就地编辑'
     case 'not_editable': return '这条消息不是你自己发送的提问，第一期不支持编辑'
     case 'empty_surface': return '这个会话还没有可用于替换的有效消息'
+    case 'invalid_keep': return '"keepAttachments" 需要一串非空的附件 id：这次编辑要保留哪些原附件'
   }
 }
 

@@ -5,7 +5,15 @@
 
 ## [Unreleased]
 
-（本轮改动已完成，等待用户验收后再定版。）
+（这几步都围绕同一件事：编辑已经发出去的提问时，一切以 DSH 官方发送框为准。
+ 正文里的 `@` 文件引用在编辑时仍是宿主的文件名芯片；这条自带的**图片与文件**都会被搬进
+ DSH 发送框自己的附件栏（同一个位置、同一副宿主卡片），只有真搬不进的才列在发送框上方那一排、
+ 逐件选择这次带不带。
+ 退出编辑那颗按钮也照发送框自己的东西来：整颗照宿主长在发送框左侧那颗**加号**（同尺寸、同底色），
+ 只是把加号转 45° 当 ✕、笔画描上宿主主题的错误色；落在模型选择框右侧、发送键紧贴的左边，
+ 两侧间距都是那一行自己的节奏 12px。
+  离线 126 项、真机接口 62 项、真浏览器 84 项全绿，控制台零未捕获异常；
+  等用户目视验收后再定版。）
 
 ### Fixed
 
@@ -37,6 +45,65 @@
 - 我们重复声明了宿主拥有的子座位 `conversation.chat.user.before`（一个子座位只有一份声明权，
   同文件 1316-1321），后果是宿主自己的用户行登记注册失败：控制台常驻一条 error，插件停用时
   用户行连兜底渲染器都没有。现在不再声明，宿主保持完整；相应取舍见 README「关键设计约束」第 7 条。
+- 就地编辑框里打 `/` 或 `@`，补全菜单离正在编辑的那条消息太远（用户实测反馈；真机量到差 466px：
+  菜单停在底部输入卡片上方，气泡在页面顶上）。现在按当前几何把菜单**锚到这条消息上**：上沿与编辑框
+  上沿对齐、左沿与宽度也对齐；编辑框贴近输入卡片、向下放不下时自动改成下沿对齐、向上展开。
+  做法只有一条 CSS 规则（靠宿主自己的钩子 `[data-composer-card] [data-trigger-menu]` 定位）：
+  不改宿主的 `position`、不搬 DOM 节点、不给宿主元素加属性 —— 菜单仍是输入卡片的后代，
+  所以宿主"点外面就关闭"的判据、动画、内滚、面包屑、下钻都不受影响。
+   焦点离开编辑框或关掉它时立即撤规则、摘掉 `scroll` / `resize` 监听：那时打 `/` 弹的是底部输入框
+   自己的候选，位置回到宿主默认（实测核对过，无残留）。取舍：上沿对齐会盖住编辑框下方的
+   「取消 / 发送」按钮，按 Esc 或点菜单外就让开（用户选定的形态）。
+- 发送框里那颗红色取消按钮实测显示成了正文色（按钮 `rgb(15, 17, 21)`，而宿主错误色 token 是
+  `rgb(236, 19, 19)`）。原因：宿主的官方 `Button` 用单类 `.button{color:…}` 定色
+  （`ui-primitives/src/client/Button.module.css:2-16`），插件只写 `.dshsession-cancel` 是同一优先级，
+  谁生效取决于样式表插入顺序，结果被宿主盖掉。现在写成 `button.dshsession-cancel`（多一个元素名，
+  优先级高一级），顺序怎样都是红——不用 `!important`，也不去碰宿主的 CSS 模块哈希类名。
+  验收跟着改成数字判定：按钮的 `color` 必须**等于**现场用 `var(--dsw-alias-state-error-primary)`
+  探出来的那个色值，不再只看类名在不在。
+- 编辑消息时，正文里的 `@` 文件引用在发送框里变成**一条长长的蓝色路径**（用户反馈的
+  「附件会变成链接」）。实测两条路定位清楚：走附件栏的真附件（图片缩略图、文件卡片）在编辑前后都完好
+  （替换记录里 `image`/`file` 块按 durable 引用原样带走，实测两版块形状一致）；出问题的是
+  `@` 文件引用这条路 —— 它本来就是**正文里的一段 `@绝对路径` 文本**（宿主日志里 seq=8 与 seq=21
+  的正文逐字节相同可以证明），而预填走的 `setDraft` 契约写明只写纯文本、会抹掉行内引用芯片
+  （`ui-conversation/src/client/contract/input.ts:194-195`），于是宿主把它扫成文本引用形态
+  （`input/editor/text-ref.ts:55-57` 的 `data-composer-text-ref`，`openable` 只给 `/` 开头的那种，
+  看着像链接还点不动）。现在预填之后接着用宿主公开的 `insertReference(ref, span)`
+  （`contract/input.ts:178-181`，门槛 `input/facade.ts:633-638`）把这些位置原地贴回芯片，
+  编辑中与初次发送同一副样子（都是文件名芯片）。两处坑都实测过：宿主的 `TokenSpan` 用 detectText
+  坐标、一枚芯片只算一个 U+FFFC（`input/editor/projection.ts:3-4`），跟 `InputState.draft`
+  的剪贴板坐标**不是一套**，按 token 字面长度算就差了七格；多个引用必须从后往前贴，
+  并每贴一枚重读一次 `draftRev` 过 CAS。只有宿主确认路径还在的引用才贴
+  （问一次 `ctx.remote.workspaceFiles.stat`，判据照 `ui-reference/src/client/path-presence.ts:69-79`，
+  目录与符号链接也算在）；认不出的保持文本引用形态，**贴与不贴都不改正文一个字**。
+
+- 点「编辑」后，这条提问自带的**文件**（txt / pdf 这类非图片附件）仍列在发送框**外面**新长的一排里，
+  跟初次发送不一致（用户反馈：「我想要的效果和初次发送时一致」）。上一轮只把图片交给了宿主的附件栏，
+  文件留在外面，卡点是宿主没有「把已入库文件交回浏览器」的公开接口：`session/attachment` 的参数类型
+  写死只收 `ImageAttachmentRef`（`api/session-controller/src/types.ts:337`，实现走
+  `attachments.readImage`，`commands.ts:451-464`），`ctx.fileUploads` 只有上传方向的动词，
+  也没有附件的 GET 路由。而宿主那个隐藏 `input[type=file]` 在**主会话下不限文件类型**
+  （`InputBar.tsx:529`：只有子会话 continuable 时才限图片），通用文件也没有客户端体积与数量限制、
+  选中即上传（`InputBar.tsx:245-279`）—— 也就是说**缺的只有字节**。于是插件在宿主半区用两项
+  **公开的宿主能力**补这趟运输：`ctx.webServer.register` 登记一条只读 GET 路由
+  `/session-expand/attachment`（`auth: 'required'`，处理器再要求 `peer.principal.kind === 'owner'`，
+  写法照官方 `packages/host/open-in-app/src/index.ts:170-224`；权限口径与宿主自己读图片一致，
+  `commands.ts:446-448` 注释写明不查会话历史），处理器用公开的 `ctx.attachments.readFileStream`
+  分块读，由宿主在读取中校验摘要与字节数（`attachment-local/src/file-store.ts:60-66、142-183`），
+  参数不合规就 400 且**不惊动存储**。浏览器拿到字节后走的仍是"用户选文件"那条宿主入口。
+  现在图片与文件都长在发送框内部、同一副宿主卡片（图片是宿主的缩略图、文件是宿主的
+  名字 + 体积卡片），**那一排只在真有东西搬不进时才出现**，正常情况下整排不渲染。
+- 已经在编辑态里**再点一次「编辑」**（重复点同一条，或换一条接着编辑）会**吃掉正文开头几个字**
+  （真浏览器实测：`/编辑#8 你只回答一个词：…` 第二次点完变成 `/编辑#8 个词：…`，掉了五个字，
+  发出去就是少字的正文）。根因是坐标与写入时机两件事叠在一起：宿主的"换正文"要等 React 提交那一帧
+  才落进发送框，插件却在这之前就用 `end = token.length` 去顶行首；那一刻行首还是**上一枚活芯片**，
+  而宿主的 detect 坐标里一枚芯片只占一格（`input/editor/projection.ts:3-4`，与 `InputState.draft`
+  的剪贴板坐标不是一套），于是 7 格里 1 格是旧芯片、1 格是分隔空格、剩下 5 格吃的是正文开头。
+  现在改成**先照现场观测再动手**：行首已是我们的活芯片就什么都不做；行首确实是字面 token 才按字面
+  长度顶；都不是就不抢不赌，按 `CHIP_SETTLE_DELAYS_MS` 有界地再看几轮。最后一关是把「正文一个字都
+  不能少」当事后不变量核对：观测到的正文恰好是想要正文的一段后缀（"开头被吃掉"那个形状）才重写一次，
+  用户自己改的正文一律不抢。**离线替身之前没抓到这条**，因为它把宿主的换正文实现成了同步生效 ——
+  现在替身能按宿主口径延后一拍（开关 `initializationLandsLater`），并补了回归断言。
 
 ### Changed
 
@@ -71,11 +138,133 @@
 - 界面上不再出现那两行操作提示：编辑留下的「edit-message · 已替换这条提问…」命令行，
   以及唤醒模型的「已请求继续生成」回执行。两条记录**照旧写进日志**（不写就得改宿主），
   只是界面点名收起；插件卸载后两行照旧显示。取舍与依据见 README「关键设计约束」第 11 条。
+- 编辑框的**发送快捷键改成宿主的口径**：以前是「Enter 换行、Ctrl / ⌘+Enter 发送」，现在按默认发送框那样
+  「Enter 发送、Shift+Enter 换行、Ctrl / ⌘+Enter 也是发送」。改成这样是因为两者不一致会让人在编辑框里
+  按 Enter 时预期落空（宿主全局都是 Enter 发）。想换行就多按一个 Shift。
+- Esc 的含义分层：补全菜单开着时 Esc 只关菜单（编辑框不动），菜单没开时 Esc 才关编辑框 —— 与宿主
+   composer 的 Esc 顺序一致。
+- 编辑框的字号、行高与滚动上限改用宿主的输入框口径：`--dsh-content-font-size` 与
+   `--dsh-content-font-delta`（跟随设置里的字号偏好）、`--dsh-composer-text-max-height`
+   （宿主定在会话根上，= 336px；宿主的输入框与审批面板都读这一个），不再用插件自定的 40vh。
+- 浏览器半区新注入两项宿主服务：`sessions`（取会话作用域与已加载事件窗口）与
+  `inputTriggers`（宿主的 `/`、`@` 触发器引擎）；`dsh.client.inject` 同步声明
+  `@deepseek-ai/dsh-api-session-controller` 与 `@deepseek-ai/dsh-client-ui-input-trigger`。
+- **编辑形态换成"交给 DSH 官方发送框"**（用户提的新方向）：点「编辑」把这条提问送进宿主发送框，
+  行首一枚宿主渲染的命令芯片 `/编辑#<记录序号>`（跟宿主 `/目标` 同一套 claim 机制；主干按界面语言
+  显示，中文 `/编辑#8`、英文 `/edit#8`，两种写法都认），后面就是正文；
+  在发送框里点发送才提交这次编辑。为什么必须有那枚芯片：宿主只在"行首是某个补全源的触发字符"时
+  才把这行交给插件裁决（`ui-input-trigger/src/client/controller.ts:386-393`），而它的默认发言
+  `session.prompt(content, mode, signal, requestId)` 不带 surfaceOp、也没有"这次是替换"的意图槽位
+  （`packages/api/session-controller/src/client/sessions/session.ts:271-324`）——纯正文草稿拦不住
+  "再发一条新消息"，只能事后改写日志并与宿主已启动的那一轮抢时间。
+- 随这次搬家**删掉三套上一轮的实现**：气泡内的编辑框本体（含借官方 `UserMessageBubble` 外壳那套）、
+  宿主补全引擎的事件转发（四个 `slash/input-*` 监听 + 从 `2 ** 31` 起步的修订号接力）、
+  把补全菜单锚到这条消息上的整套（`menuAnchorRule`、`MENU_*` 口径、`menuOwners` 焦点接管、
+  `style[data-dshsession-menu]`，以及全仓唯一那处 `!important`）。编辑器就是宿主发送框，
+  输入手感、`/` 与 `@` 补全、附件、粘贴、↑↓ 召回、菜单位置全部自带，插件一行都没重写；
+  浏览器半区从 1460 行降到 1310 行。
+- 替换记录的内容块顺序改成**附件在前、正文在后**，照宿主发送框自己的口径
+  （`ui-conversation/src/client/service.ts:307`），这样编辑出来的消息跟正常发出去的形状一致。
+- 命令入参从按 `messageId` 定位改成按 `seq` 定位（`{"seq":12,"text":"…"}`）：芯片 token 里带的就是
+  序号，刷新后插件不在场也认得这条编辑属于谁；`parseRequest` 仍兼容 `messageId`（人机直接敲命令时用）。
+- 正在回看旧版时点「编辑」会先自动回到最新版再送进发送框：旧版会把发送框挡住（宿主的 blocks），
+  而编辑替换的本来就是最新那一版。
+- 文案键随形态换掉：删 `editorHint` / `editorHintLast` / `editorTurns` / `editorViewingOld` /
+  `editorBusy` / `editorSend` / `editorCancel` / `editorEmpty` / `editorFailed`，新增 `cancelEdit`、
+  `claimHint` 与 `claimHintPlain`、`tokenLabel` / `tokenDescription` / `menuSection`、
+  `overwrite*` 五个、`sendBusy` / `editFailed` / `commandUnresolved`；中英各 24 键，逐条对账不留死文案。
+- 投影 `stateVersion` 保持 3：折叠口径没动，只换了界面交互形态（改 `view` 不必升版本这条仍然成立）。
+- **取消编辑那颗按钮：挪进「模型选择框右侧、发送键左侧」那一格，形态改成照宿主自己那颗加号**
+  （用户三轮逐步定下来的：先要它挪位并与发送键同款红色实心，再指出现场两处观感不对——
+  与发送键间距过大、笔画粗细与发送键不一致，最后定为"就用那颗加号、转 45°、底色跟加号一致、
+  线条改红"）：
+  座位不动，仍坐宿主的 `conversation.input.right`（它的声明就是"Compact controls before the composer
+  submit action"，`contract/slots.ts:320-325`）。但宿主把这一行渲染成 right 在前、model 在后
+  （`skeleton/InputBar.tsx:543-548`），**没有**"模型框之后"那个格子，而 model 与 activity 两份都是
+  `single` 座位（抢了就把宿主的模型选择框挤掉），所以落位只写在插件自己的按钮上：`order: 1` 排到
+  model 之后，再 `margin-right: -12px` 补掉一道 gap —— 现场量到那一行 `.trailing` 的 gap 是 12px
+  （`InputBar.module.css:312-321`），而 `standardControls` 与发送键之间夹着一个**宽 0 的 activity 壳**
+  （`InputBar.tsx:549-551` 那个 div 里永远挂着一个空 `data-slot` 锚，宿主自己那条
+  `.activity:empty{display:none}` 因此不成立），两道 gap 叠起来实测 24px，就是用户看到的"间距过大"。
+  **没有**去把那个壳 `display:none`：那会连宿主默认状态下"模型框 → 发送键"的间距一起改掉，
+  等于动了宿主默认外观。能一条声明就够是因为座位外壳是 `display:contents`
+  （`ui-renderer/src/client/scoped-slots.tsx:1357`），按钮本身就是那一行的弹性子项，宿主那一行又没人用
+  `order` —— 不改宿主样式表、不给按钮塞内联样式。
+  形状与底色照宿主那颗加号（`skeleton/InputBar.tsx:511-524` 用的 `.add`，样式在
+  `InputBar.module.css:333-356`）：32px 圆钮、无边框、满圆角、底色 `--dsw-specific-selector`、
+  悬停 `--dsw-alias-interactive-bg-hover-solid`、禁用 0.5；图标也用**同一枚官方字形**
+  `IconPlusOutlineMedium`、同为 14 那个尺寸，只在插件样式里给它 `transform: rotate(45deg)` ——
+  **加号转 45° 就是 ✕**，笔画颜色用宿主主题的错误色 `--dsw-alias-state-error-primary`（深色模式自己
+  变档）。不写死色值、不自绘字形、不用 `!important`（压宿主官方 Button 的单类靠选择器多一个元素名）。
+  为什么放弃上一稿的"发送键同款红色实心 + 官方叉叉"：官方 close 字形最粗只有 1.3px
+  （`icons/artwork.ts:44-45` 那两档 regular 1 / medium 1.3），而发送键那颗箭头是宿主自己内联画的实心
+  path（`InputBar.tsx:592-594`），把它的 SVG 栅格化数墨**实测 2px**；官方图标都经 sprite 渲染
+  （`<svg><use href="#dsw-icon-…">`，`stroke-width` 挂在 symbol 根的表现属性上，见
+  `ui-theme/src/client/icon-sprite.ts:14-23`），把四种写法各栅格化对比过：在外层 `<svg>` 上写
+  `stroke-width: 3px`、甚至再加 `!important`，**都穿不过** `<use>` 的影子实例（只有改 symbol 自己才变）；
+  而字形自带 `vector-effect="non-scaling-stroke"`，描边在任何缩放下都恒定，放大也不会变粗。
+  两头都够不到"跟发送键一样粗的实心"，就退回宿主那一行里现成的另一档形态（加号那颗），转 45° 取 ✕。
+  提示气泡补上 `portal`：宿主对发送框里每个座位都写明"fixed overlays must portal to the document
+  body"（`contract/slots.ts:306-331`），它自己在这一行上的三处提示也都带
+  （`InputBar.tsx:511`、`553`、`569`）。
 
 ### Added
 
 - 编辑已发送的用户消息：消息的行动条里有「编辑」图标入口，保存后新内容**替换**原消息，原消息之后的
   内容全部退出当前有效会话，模型从新内容重新回答。
+- 编辑时的 `@` 文件 / 目录引用复原成宿主的引用芯片：贴之前先问一次宿主这条路径还在不在
+  （`ctx.remote.workspaceFiles.stat`，服务路径 `'remote.workspaceFiles'` 已写进半区 `inject` 清单），
+  判据与宿主自己渲染气泡时同一套。芯片挂回宿主 `@` 源自己（`source: 'reference'`），
+  字段照宿主自己插引用的两处（拖文件进发送框、右键「加入对话」）抄，不发明接口也不 import
+  未声明的包（宿主的 `user-text-rules` 只导出类型，提及语法在插件内按同口径实现一份）。
+  草稿备份 `draftBackups` 多存一份 `occurrences`（宿主 `InputState.occurrences`）：取消编辑与卸载还
+  草稿时，用户自己贴进去的引用芯片也按原位一起还原。
+- **编辑阶段直接在宿主的发送框里管附件（图片与文件都算）**：点「编辑」后，这条提问自带的**每一件**
+  附件都被搬进 DSH 发送框自己的附件栏，跟初次发送同一个位置、同一副宿主卡片（宿主的缩略图、
+  上传进度、删除按钮）。搬之前先把字节取回浏览器，两条来源：图片走公开接口
+  `binding.session.readAttachment`（`contract/session.ts:104-111`）；已入库文件没有公开取回接口，
+  走本插件在宿主半区登记的那条只读路由（缘由见上面 Fixed 那一条）。之后交给宿主那个隐藏
+  `input[type=file][multiple]`（`InputBar.tsx:525-533`）派发 `change` —— 也就是用户自己点 + 选文件
+  那条路（`apply.ts:510-546` 的 `addFiles` → `createDrafts`），卡片、上传与删除全是宿主的，
+  插件不画替代版本。交给宿主的 `File` 里图片带原 MIME、**文件刻意不带 MIME**：宿主的 `createDrafts`
+  按 `isImageMediaType(file.type)` 分图片还是文件（`service.ts:335-337`），空 MIME 就走宿主那张
+  通用文件卡片（只有名字与体积），而 durable 的文件块本来也只记名字与字节数
+  （`FileAttachmentRef = {attachmentId, name, bytes}`，没有 mediaType）。附件按内容寻址
+  （`attachment-local/src/store.ts:237`）存，所以不会因为搬一次多出一份。
+- **只有真搬不进的才列在发送框上方那一排**（座位 `conversation.input.dock`，`contract/slots.ts:305`、
+  渲染点 `ConversationContent.tsx:182`；格子 id `session-expand.attachments`、`order: 5` 排在宿主
+  TodoDock 之后）：正常情况下这一排**整排不渲染**（图片与文件都已经在发送框里面了）。真出现时
+  只显示**名字 + 扩展名 + 体积**，口径跟宿主的文件卡片一致
+  （`ui-attachment/src/FileCard.tsx:33-38`：只有图片能预览），每件一个
+  「这次不带它 / 这次带上它」开关；图样用宿主官方零件 `FileTypeIcon` / `fileExtension` /
+  `fileSizeText`。预览地址仍只用宿主授权的 `ctx.uiConversation.imageUrl` / `peekImageUrl`
+  （生命周期归宿主，插件不 revoke、不拼 `data:`），插件自己不画一份缩略图。
+- **不做退化作图**：任何一件读不出字节、找不到那个文件入口、或那一刻宿主没受理插入时，
+  插件什么都不画，那件仍会从替换记录里原样带上（`editPayload` 只把"确实交进栏里的"从记录里摘掉），
+  并用宿主自己的通知条 `composer.notify('info', …)` 说明一句（文案键改成通用的 `stageSkipped`，
+  原先只说图片的 `stageImageSkipped` 已并入）。不会出现"一半在宿主栏、一半在插件画的图"。
+- 命令 JSON 新增可选字段 `keepAttachments: string[]`（缺省＝一律保留，兼容手敲命令与
+  "没接管过任何东西"的入口：刷新恢复、菜单里贴标记）。给了清单就按 `attachmentId` 点名筛掉
+  这次不带的原附件块，**顺序仍按原消息**，认不出 id 的块一律不动；形状不是非空字符串数组就
+  明确拒绝（新增 `invalid_keep` 码与文案）。筛选在 `src/edit.ts:keptAttachments`。
+- 编辑态 `editMode` 扩成 `{seq, owned, items, unstaged, dropped}`：`owned` 是这条自带的全部原附件 id
+  （接管过就得送保留清单），`items` 是这些附件本体（按原消息里的顺序），`unstaged` 是**没能搬进
+  宿主栏**的那些 id（那一排只列它们），`dropped` 是用户在那一排上关掉的那些。仍是纯视图状态，
+  不写日志、不进投影读数；`stagedAttachments` 记"哪些已经交进宿主栏"（图片与文件都算），重新 arm
+  先撤销上一次搬进去的草稿附件（不堆两份），取消与卸载也一并撤（`restoreBackup` 会先把栏里现在的
+  附件摘干净再挂回备份那份）。浏览器半区 `inject` 清单新增 `'uiConversation'`（服务路径，不是模块行；
+  缺声明会在装配期点名报错）。
+- 新增 `src/attachment-route.ts`：那条只读路由本身——查询解析与逐项校验、只认 GET、只认本人连接、
+  参数不合规 400 且不惊动存储、先拿到第一块才落响应头、开流之后失败只能断流、`content-length`
+  照 durable 引用报、内容寻址所以 `cache-control: private, …, immutable`。注册点在 `src/index.ts`
+  的一个 effect 里，随插件卸载回收；Host 半区 `inject` 因此新增 `'attachments'` 与 `'webServer'`
+  两项（**改了宿主半区必须重启实例**）。
+- **编辑标记的主干按界面语言显示**（用户提的形态）：中文界面是那枚 `/编辑#8` 芯片，英文界面仍是
+  `/edit#8`。取值走宿主正规的语言字典（`ctx.locale.bind(NS)` 里的 `tokenBase` 键，中英各一份），
+  字典取不到就退回 ASCII 主干，绝不把键名当主干写进草稿。**认**的时候几种主干都认
+  （`EDIT_TOKEN_BASES` 由字典推出）：那段字写在草稿文本里，可能带着另一种语言刷新回来，也可能被
+  复制粘贴过来，只认当前语言会把那次编辑当成一条普通新消息发出去。序号仍要求纯数字，形状不对照旧拒绝。
+
 - 会话状态可读：被改过的消息在原位置显示当前生效的正文，并带一组 `< i/n >` 版本切换器；
   回看哪一版，下方对话就同步切成那一版当时进行的内容，其它分支的行不占位（默认停在最新版，
   画面只剩当前有效会话）。
@@ -118,6 +307,191 @@
   真浏览器层新增三条断言那两行「在 DOM 里但 `display: none`」且点名规则限定本会话（共 24 项）。
 - 界面层验收扩到版本切换与输入框锁定：断言发送后出现 `2/2`、默认视图里旧分支回答不可见、切到 `1/2`
   后互换可见性、回看时 `contenteditable` 变成 false 且显示我们的原因文案、切回最新后解锁。
+- **编辑框的输入功能与 DSH 默认发送框对齐**（不含输入框下方那排按钮与选择框）。宿主的富文本输入器
+  长在 composer 内部、不从 `./client` 导出（`draft-editor.ts:67-102` 的注释就写明不跨插件边界），
+  所以行为按宿主口径实现、出处逐条写进注释：Enter 发送 / Shift+Enter 换行 / Ctrl(Cmd)+Enter 发送、
+  输入法组词中的 Enter 归输入法（`isComposing`、`keyCode 229`、合成结束后 10ms 尾巴三条判据照抄）、
+  按住 Enter 不连发、↑ / ↓ 在光标位于正文末尾时召回历史提问（只能从空草稿开始浏览、草稿一改就结束、
+  越过最新一条回到空草稿）、Apple 平台 Home / End 走视觉行首尾、粘贴只收纯文本。
+  历史提问直接读宿主为这条会话保留的事件窗口（`ctx.sessions.binding(id).eventSource`），
+  过滤口径照抄宿主：只认 `source.kind === 'user'`、跳过空正文、相邻重复折叠成一条。
+- **编辑框里可以用宿主的 `/` 与 `@` 补全菜单**：候选、过滤、分组、高亮、菜单外观全是宿主的
+  （插件只把「正文 + 光标 + 修订号」喂给 `ctx.inputTriggers.sessionOf(会话作用域)` 的
+  `track` / `arbitrate` / `onSpace`，菜单仍由宿主画，位置由本插件锚到这条消息上，见上面那条修复）。
+- **采纳的补全结果能回到编辑框**，靠的是宿主自己的修订护栏：控制器经四个 scoped bail 事件派发结果
+  （`slash/input-insert-text` / `-insert-reference` / `-begin-command` / `-consume-token`），
+  宿主 composer 只在"自己应用了"时才应答 true，而能否应用要看 `TokenSpan.draftRev`；
+  插件喂进去的修订号从 `2 ** 31` 起步，宿主必然拒收，事件就接力到插件在同一作用域注册的监听。
+  插件只对"自己发出去的修订号"认领，其余一律让位，绝不抢宿主输入框的补全。
+- 实测确认的两条宿主口径（已写进文档）：`/` 采纳插入的是宿主**当前语言的命令拼法**（中文界面里
+  `/g` 补出 `/目标`，后面自带一个参数分隔空格）；`@` 采纳插入的是宿主给的**绝对路径 mention**。
+  两者都以字面文本进正文 —— 编辑框保存的是消息正文，行首 `/目标 …` 不会被当命令执行。
+- 检查补强：离线新增 12 条（喂引擎与修订号偏移、四种候选结果接力写回、不是我们的修订号就让位、
+  裁决顺序、Enter / 长按 / 输入法三种情形、合成尾巴、空格采纳、Esc 分层、历史召回两条完整路径、
+  Apple Home / End、宿主服务与事件名不许自造），共 69 条全绿；真机接口层新增 4 项核对补全菜单的
+  来路在页面模块表里且已被声明，共 24 项；真浏览器层新增 7 项实点宿主菜单（打 `/` 弹出、Esc 只关菜单、
+  换查询重新武装、Enter 采纳落进编辑框且底部输入框草稿仍为空、打 `@` 列出工作区文件并采纳成
+  绝对路径 mention、Shift+Enter 只换行），共 31 项，控制台零未捕获异常。
+  菜单开着的画面另存 `browser-slash-menu.png` 与 `browser-at-menu.png`。
+- 会话级样式写入抽成共用工具 `writeSessionStyle(标记, 会话 id, css)`：点名隐藏那一份
+  （`style[data-dshsession-style]`）与新加的菜单锚定那一份（`style[data-dshsession-menu]`）
+  各管各的生命周期，规则文本没变都不碰 DOM；插件卸载把两份一起扫走。
+  锚定规则随开框、每次输入与光标移动、`scroll`（**捕获阶段**：会话区自己就是滚动容器）、
+  `resize`、编辑框变高一起重算；高度上限沿用宿主自己的 `MAX_HEIGHT = 400` 与头部净空 84。
+  宿主把 `max-height` 写在内联样式上，全仓仅此一处用 `!important` 压它（测试钉死，防滥用）。
+- 检查补强（锚定这一轮）：离线新增 5 条（上沿对齐的实测数值、贴近卡片时自动翻成下沿对齐、
+  量不到编辑框或卡片就不写规则、交还焦点与关框时撤规则并摘掉 scroll / resize、
+  只用宿主已有钩子且 `!important` 只许一处），共 74 条全绿；真浏览器层新增 5 条几何与交还断言
+  （菜单与编辑框对应边相差 ≤ 6px、左右同宽、整张在视口内、`@` 菜单同样贴着、
+  关掉编辑框后底部输入框的菜单回到"卡片上沿 - 4"），共 36 项，控制台零未捕获异常；
+  真机接口层 24 项不变。交还后的宿主默认位置另存 `browser-composer-menu.png`。
+- **发送框里的取消按钮**：坐宿主的 `conversation.input.right`（宿主定义就是"发送动作之前的紧凑控件"），
+  只在宿主的 claim 是我们那枚「编辑」芯片时渲染；官方 `Button`（`toolbar` / `sm`）+ 官方叉叉图标 +
+  宿主主题错误色。点它退出编辑，并把编辑前那份草稿还回去：正文直接换，附件先逐枚 `removeAttachment`
+  再挂回备份那批（宿主的"替换正文"只管正文与行内引用、不清附件，见 `contract/input.ts:255-265`），
+  否则取消一次就多一份附件。删掉芯片同样算退出编辑（宿主相位退回 plain，按钮随之消失）。
+- **覆盖确认弹窗**：坐 `conversation.input.overlay`，用宿主官方 `Modal`（`tone: 'warning'`，
+  遮罩 / Esc / 焦点归还都归宿主），两段预览写清「要编辑的提问」与「将被替换的内容」，
+  按钮只有「覆盖 / 取消」。判据走宿主自己的 `requestDraftInitialization(whenDraftExists: 'keep')`：
+  `preserved` 就是框里已有内容、`blocked` 就是正在发送（只提示不进编辑态），插件不自造判据。
+- **`/` 补全源登记**：`ctx.inputTriggers.registerSource`（`trigger: '/'`、唯一名 `session-expand.edit`、
+  `order: 40` 排在官方各组之后），`candidates` / `onPick` / `matchSpace` / `matchEnter` / `matchClaim`
+  共用一段 token 解析：只有正在编辑时列一行候选（芯片被删后还能从菜单里把标记贴回去）、
+  别人的 `/goal …` 一律不抢、刷新后只凭 token 就能复原认领。
+- **附件跟着这次编辑走**：命令定义声明 `input.attachments: true`，认领声明 `attachments: true`；
+  宿主把发送框里的图片编成 base64、文件按上传回执序列化后交给 `claim.submit`，插件原样转给
+  `/edit-message`，宿主 `admitCommandAttachments` 落成 durable 块再交给处理器
+  （`packages/interaction/commands/src/index.ts:389-421`）写进替换记录。
+  原消息自带的附件按 durable 引用原样保留，不重新上传。
+- **检查补强（本轮）**：离线 74 → 90 项。渲染层的替身换成"按宿主口径行事的发送框"——`setDraft` 同步推进
+  `draftRev` 并发布读数、`beginCommand` 认 CAS 与拼法、芯片被删就退回 plain（`machine.ts:99-104`），
+  流程 17 条覆盖：进芯片、点亮那一行、非空先弹确认（取消不动草稿）、覆盖才写、取消还回正文与附件、
+  删芯片即退出、菜单候选只在编辑中、裁决只认我们的 token、刷新只凭 token 复原、忙线与 blocked 只提示、
+  接不上芯片仍能被 `matchEnter` 兜住、卸载只还在原稿。props 层 11 条钉住宿主座位名/标准件/token 口径，
+  并反向钉住旧实现（textarea、`menuAnchorRule`、`revSeed`、`data-dshsession-menu`、`!important`）不再回来；
+  copy 层改钉错误色 token 与字号变量；新增 `tests/command.test.mjs` 6 条钉命令登记形状
+  （`input.attachments: true`、`recordInput: false`、附件与原附件合并、拒绝分支、投影单元形状）。
+  真机接口层 24 → 40 项（带附件的命令被宿主接受、图片落成 durable 附件、块序附件在前、
+  第二次编辑保住原图且不重传、版本清单多出第 3 版、点名两行都对得上、产物里新依赖齐旧残留空）。
+  真浏览器层 36 → 42 项（芯片是宿主渲染的原子块、发送框正文是 token + 提问、红色 ✕ 在发送键左侧同一行、
+  颜色等于宿主错误色 token、取消还回用户草稿、确认框两段预览与两个按钮且取消一字不动、覆盖才接管、
+  编辑态下打 `@` 仍出宿主菜单且采纳后芯片还在、发送后痕迹全清、回看时点编辑自动回最新、
+  编辑结束后底部输入框的 `/` 菜单停在宿主默认位置且锚定样式残留为 0）。
+  截图新增 `browser-overwrite-dialog.png`、`browser-editing-composer.png`、
+   `browser-at-menu-in-composer.png`、`browser-editing-typed.png`。
+
+- **检查补强（这一轮：@ 引用在编辑时复原成芯片）**：离线 90 → 99 项。发送框替身升级成
+  **同时管两套坐标**的模型（detect 里芯片算一格、剪贴板里展开成 clipboardText，芯片切不开），
+  补上宿主的 `insertReference` / `canInsertReferences` 两条动词与 `workspaceFiles.stat` 应答
+  （present / 不是普通文件 / 找不到 / 问不出结论 / 抛错五种，默认找不到，让每条测试自己点名）。
+  新增 8 条流程检查：芯片显示文件名而非长路径、detect 前缀按一格算（钉死那七格的教训）、
+  两处引用从后往前贴且每枚重读 rev、目录引用也算芯片（"不是普通文件"即存在）、路径没了就不贴、
+  问不出结论不缓存（第二次问到答案就贴上）、用户抢先改正文就整批停手且一次都不调宿主插入、
+  宿主不受理插入时不硬贴；取消与卸载两条把「用户自己的芯片也原样还原」钉住。props 层新增 1 条
+  正向钉住 `composer.insertReference(` / `composer.canInsertReferences()` /
+  `ctx.remote.workspaceFiles.stat(` 与 `CHIP_DETECT_WIDTH`、`source: 'reference'`，反向钉住
+  不写宿主没有的动词、不 import 未声明的包。真机接口层 40 → 44 项（产物里有那三个入口、
+  且找不到 `@deepseek-ai/dsh-client-ui-reference`）。真浏览器层 42 → 47 项（先钉气泡里
+  `[data-ref-chip="file"]` 是文件名芯片这条基线，再验编辑时发送框里
+  `[data-composer-chip="reference"]` 有文件名、不含反斜杠，`[data-composer-text-ref]` 归零，
+  `/edit#序号` 与正文不受影响，取消后三者一起清零）；另修一处判据：「模型重新回答」要同时满足
+  出现新词与不再"深度求索中"，只看前者会在这一轮还没收完时就放行（实测 49 秒那一轮导致分支显示
+  两条检查抓不到答案）。诊断用的四条路线实测截图留在 `artifacts/0.0.1/diag-*.png`
+  （附件栏路 2 张、`@` 引用路 4 张），是"定位为什么不改代码"那一轮的证据。
+
+- **检查补强（这一轮：附件按宿主的发送框来管）**：离线 99 → 109 项。渲染层补了三样替身：
+  宿主会话服务 `uiConversation`（可放地址、可断言"已经 peek 到就不再去问"）、宿主的
+  `session.readAttachment`（`ctx.sessions.readable` 决定哪些 durable id 读得出字节，默认一个都不给，
+  好让"读不出就不退化作图"那条路也能测）、宿主发送框那个隐藏文件入口（假 `input[type=file]`
+  收到 `change` 就照宿主 intake 的做法把文件收进 `rails[]` 并往发送框加一个 `draft-<n>`），
+  再加一个 Node 侧的 `DataTransfer` 替身。新增 9 条流程检查：图片交给宿主入口且名字与 MIME 一致、
+  栏里有了就不再从记录里带（命令 JSON 逐字钉住）、进不去栏的 txt 才列在清单上（只有名字与体积、
+  不画缩略图）、清单上关掉 txt 后 `keepAttachments` 变空、图片读不出字节时不退化作图且仍带上并用
+  宿主通知条说明、在宿主栏里删掉就等于这次不带、重复 arm 先撤销上次搬进去的（栏里只留一份）、
+  取消编辑把搬进去的一起撤掉、没接管过附件就不送 `keepAttachments`。props 层从"反向钉住不模拟
+  选文件"改成**正向钉住**这条宿主入口（`new DataTransfer()`、`input[type="file"]`、
+  `dispatchEvent(new Event('change'`、`readAttachment(item.ref)` 都必须在），反向只留真越界的
+  （`createDrafts(`、`uiConversation.seedImageUrl`、`ctx.uiConversation.binding(`、抢宿主附件栏座位
+  `conversation.input.attachments`），并把子组件之间的键（`attachment` / `loadUrl` / `peekUrl`）
+  单独认下来，不混进"必须有宿主来源"那条账。
+  真机接口层 44 → 53 项（三个新入口都在产物里，`keepAttachments` 那四条见上一条），并且改用公开
+  接口 `session/cancel` 主动收掉当前轮：这个环境的模型有时会跑去用工具、一轮十几分钟，干等会把
+  验收拖成半小时以上；参数要整包写成 `{request:{sessionId}}`，铺平会被网关判 `arguments-invalid`。
+  真浏览器层 47 → 67 项：初次发送前图片与 txt 都在宿主附件栏里（txt 只有名字与体积）→ 发出去后
+  气泡里两件都在当基线 → 没在编辑与还在问要不要覆盖时上方那一排不出现 → 点编辑后**图片搬进宿主
+  发送框自己的附件栏**（宿主卡片带 `blob:` 缩略图与宿主自己的删除按钮）→ txt 列在那一排且状态是
+  带上 → 那一排不重复列图片 → 开关可以来回改 → 重新 arm 后栏里仍只有一份 → 在宿主栏里点删除 →
+  这次编辑发出后气泡里只剩 txt（`images: 0`）→ 编辑结束与再编辑同一条时那一排跟着这条消息的实际
+  附件走。真机脚本自己也有两条教训：**外层 `catch` 不报失败会骗人**（一个名字在使用之后才定义，
+  `ReferenceError` 被吞掉，汇总照样印"验收通过 45 项"；现在补一条「整条流程跑到底」），以及
+  **判"当前分支在显示"不能死盯答案里那个词**（宿主会把已收口那一轮的过程行撤出 DOM，行上带着
+  `hidden="until-found"` 与分页锚点），改成按 `data-chat-turn` 看轮次可见性加有没有可见助手内容。
+  前面两轮那两条教训仍然生效：改完宿主半区必须重启被测实例（否则旧命令静默忽略 `keepAttachments`），
+  以及替身 React 不展开函数组件、要看子组件画了什么就得自己调一次。
+- **检查补强（这一轮：文件也搬进发送框内部）**：离线 109 → 123 项。新增
+  `tests/attachment-route.test.mjs` 一条一路（11 条：只认 GET 且 405 带 `Allow`、非本人一律 403、
+  四类参数问题各自 400 且**一次都不惊动存储**、超长查询串、把 `id`/`name`/`bytes` **原样**交回宿主
+  存储并带上连接的取消信号、分块按序拼回原字节、零字节文件也算读成、第一块拿不到时改口 500、
+  开流之后才失败只断掉响应不再补 JSON、客户端已取消不记 500）；`tests/command.test.mjs` 的假 `ctx`
+  补上 `attachments` 与 `webServer` 两个面，钉住"宿主半区只登记这一条路由、`kind:'exact'` +
+  `auth:'required'`、参数不全时 400 且不猜"。渲染层那批附件检查从 9 条改成 11 条，口径从
+  "图片进栏、文件进清单"改成"两件都该在发送框里"；替身再加一套 `globalThis.fetch`
+  （`fileBytes` 决定哪些 id 答 200，交回来的字节刻意是**一个大 buffer 上的视图**，用来逮
+  "没截出正确那一段"的错），并钉死几处容易回退的细节：文件那个 `File` **不带 MIME**（否则宿主的
+  `createDrafts` 就不把它当通用文件卡片）、两件都进栏后那一排整排不渲染、durable 引用里没带
+  `bytes` 就压根不发那次 fetch、在宿主栏里点掉一件不算"搬不进"所以那一排不该冒出来。
+  props 层同时正向钉住这条路由的两端（客户端 `ATTACHMENT_ROUTE` 与那次 fetch、三个 `params.set`，
+  宿主半区的 `readFileStream` 与 `webServer.register`），反向新增"不许把宿主还没给的动词当存在"
+  （`adoptAttachments`、`input.addAttachments([item`）与"不许绕过宿主的附件服务去摸它的存储目录"
+  （`attachments/v1`、`node:fs`、`createReadStream`、`DSH_HOME`）。
+  真机接口层 53 → 62 项，九条落在那条路由与产物上：没登录被 webServer 挡在外面（401）、
+  登录了不给参数答 400、`id` 形状不对答 400 且原因里写着该长什么样（**文案里的引号会被 JSON
+  转义成 `\"id\"`**，断言别按 `"id"` 找——第一次真机跑就红在这一条）、名字带 `../` 答 400、
+  POST 答 405、形状对但对象不存在答 500 且不返回假字节、这条路由不会被当成 SPA 页面（不是 404）、
+  产物里既要有 `session-expand/attachment` 又不能出现 `adoptAttachments(`。
+  真浏览器层 67 → 76 项，最硬的一条是 HTTP 层的现场证据：脚本用 `page.on('response')` 记下对
+  `/session-expand/attachment` 的每一次请求，断言三次都答 200（第一次 arm、取消后重新 arm、
+  编辑完再编辑同一条）且一次都没失败；界面侧断言图片与 txt 都在宿主栏里（txt 是宿主那张
+  名字 + 体积卡片）、两件都配着宿主自己的删除按钮、那一排**整排不出现**、
+  在宿主栏里点掉图片后 txt 仍在。这一轮又印证两条：**改完宿主半区还是得重启实例**
+  （那条路由与 `inject` 都在宿主半区，没重启就是 404，很容易被误判成"插件没登记上"）；
+  以及用户的验收口径是"跟初次发送长在同一个地方"，只有浏览器层的 DOM 断言能证明这一点，
+  数据侧全对也不算过。
+- **检查补强（这一轮：修吃正文的 bug + 标记本地化）**：离线 123 → 126 项。先把替身修得**更像宿主**：
+  `requestDraftInitialization` 增加 `initializationLandsLater` 开关，打开时写入晚一个宏任务才落地
+  （宿主就是这一帧之后才改进 contenteditable 的）；语言替身改成 `bind(ns)` 返回跟着当前语言的函数，
+  并把 `tokenBase` 回成真主干。新增 3 条流程检查：重复点「编辑」前后那一行**一模一样**（本 bug 的
+  回归钉）、换一条接着编辑（写入延后落地）时新那条正文一字不少且芯片与编辑态都跟回来、中文界面显示
+  `/编辑#8` 而英文界面下**中文主干的 token 照样认**（`/编辑#x` 仍因序号不纯数字被拒）。props 层新增
+  一批钉：两种主干都在字典里、`editToken(seq, tokenBase())`、`EDIT_TOKEN_BASES.includes(value)` 的
+  兜底、`composer.beginCommand(` 全仓**只许一处**出手、"行首已是我们的活芯片就 return"与"行首不是
+  字面 token 就 return"两条观测判据、`CHIP_SETTLE_DELAYS_MS` 与那段后缀核对。真浏览器层 76 → 79 项：
+  新增"这台实例是中文界面，标记就该显示 `/编辑#序号`"与"重复点「编辑」不吃正文（点前点后一模一样）"
+  两条现场证据，其余芯片断言改成两种主干都认（`TOKEN_HEAD`）。真机接口层 62 项照旧全绿 ——
+  **这一轮只改了浏览器半区，按 CODEMAP 的口径不用重启实例**（重新构建 + 刷新即可，这条规则被反过来
+  验证了一次）。替身与真实宿主的两处差异这次都写进 CODEMAP：**写入时机**（同步 vs 晚一帧）与
+  **坐标口径**（detect 里一格 vs 剪贴板里一串字）—— 凡是"往发送框里贴东西"的改动，替身必须在这两处
+   跟宿主一致，否则离线全绿也照样漏真 bug。
+- **检查补强（这一轮：取消那颗挪位、补 gap、形态改成"官方加号转 45° + 红笔画"）**：真浏览器层
+  79 → 84 项，五条都落在现场量的数字上——取消那颗的 `left` 不小于宿主模型选择框那一段的 `right`
+  （证明 `order` 真生效、没被宿主的行顺序压住）；**与发送键的间距 == 与模型框的间距**（实测都是 12px，
+  改动前是 12 与 24 并排）；与宿主那颗加号**同尺寸同底色**（32×32、`rgb(245, 246, 247)`），
+  且那个底色现场等于用 `var(--dsw-specific-selector)` 探出来的值（证明灰是宿主的、不是插件调的）；
+  笔画颜色现场等于 `var(--dsw-alias-state-error-primary)`（`rgb(236, 19, 19)`）；
+  字形 computed transform 反解出**正好 45°**（证明 ✕ 真的是那颗官方加号转过来的，不是换的图标）。
+  模型框的位置取宿主给那个座位的地址 `[data-slot="conversation.input.model"]` 之下所有有盒子元素的
+  **并集**——座位外壳是 `display:contents`，直接量它是个零；`box()` 因此还带上了 `height`。
+  离线仍是 126 项，但钉得更紧：copy 层钉 `order: 1` + `margin-right: -12px` + 32px + 无边框满圆角 +
+  底色与悬停两个宿主 token + `transform: rotate(45deg)`，并新增"插件样式表里不许出现 `!important`"
+  （这条以前只在注释里说过）；CSS 变量白名单放行 `--dsw-specific-*`（宿主那颗加号的底色就在这一族）；
+  render 层把那颗的字形断言改成"官方 `IconPlusOutlineMedium`、尺寸 14"，Tooltip 带 `portal`、
+  组件不许用内联 `style`；props 层钉"不许去抢 model / activity 那两份 single 座位"，并把
+  "官方件必须被用上"的匹配放宽到允许名字出现在 `h(…)` 参数位（附件开关是在三元里挑 ✕ / ✓）。
+  替身不校验几何与配色，所以这几条只能在浏览器层证明——按用户的验收口径，界面形态必须在真机上看数字、
+  并留一张截图。另外两处**一次性现场验证**没进回归（记在这儿免得以后被当成已钉住的账）：
+  "CSS 改粗 sprite 图标穿不过 `<use>` 影子实例"与"发送键箭头实测墨宽 2px"都是当场栅格化量出来的，
+  宿主哪天换了图标渲染方式就得重量。这一轮也只动了**浏览器半区与样式**（宿主半区一行没改，那条只读
+  路由与 `inject` 都没碰），所以按 CODEMAP 的口径**不用重启实例**：重新构建 + 刷新页面就生效。
 
 ## 0.0.1
 

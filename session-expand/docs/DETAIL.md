@@ -10,60 +10,163 @@ This plugin adds one small thing to a conversation: **you can edit a message you
 2. Hover over the message (earlier ones reveal their action row only on hover) and press the
    **pencil icon** in the action row — that is Edit. DSH's own copy control and timestamp sit
    beside it, so the row looks the way it does without this plugin.
-3. That very bubble turns into an editable one: it spans the full column and already holds the current
-   text, so just change it to what you meant.
-4. Under the editor it says how many records will leave the live conversation once you save. Press
-   **Cancel** (or Esc) to back out.
-5. Press **Send** (or Ctrl / Cmd + Enter) to apply it.
+3. That prompt is placed into **DSH's own send box at the bottom of the page**. Its first token is a
+   small **edit marker** — `/edit#12` in an English interface, `/编辑#12` in a Chinese one, and both
+   spellings are accepted; the number is this prompt's record position in the session. After the marker
+   comes the prompt's text. The pencil icon on that message lights up so you know
+   which one is being edited. Everything the send box can already do is available: rewrite the text,
+   attach images and files, type `/` for commands, type `@` for file references, input methods,
+   paste, undo.
+4. Press **Enter** or the **Send** button in the send box to apply the edit. To back out, press the
+   **red ✕ button** that appears to the left of Send. It sits right after the model picker, and it is
+   really DSH's own plus button in another guise: the same 32px grey circle, the same official glyph,
+   simply turned 45° (a plus becomes a cross) and drawn in red, with the same spacing as everything
+   else in that row. It removes this edit from the send box and puts back whatever you had typed
+   there before.
+5. If the send box already held something when you pressed Edit, a confirmation dialog appears first.
+   It shows both the prompt you are about to edit and the draft that would be replaced, and offers
+   only **Replace** or **Cancel** — Cancel changes nothing at all.
 
-What happens:
+What happens once you send it:
 
-- The new text **takes the original message's place**. It is not a second copy of your question.
-- Everything after that message — the answer it got, later questions and answers — **leaves the live conversation**: the model no longer sees it and is not influenced by it.
-- The model **answers again**, starting from the edited text.
+- The new text **takes the place of** the original message instead of being sent as another one.
+- Everything that came after the original message (the answer, later questions and answers)
+  **leaves the live conversation**: the model no longer sees it and is no longer influenced by it.
+- The model **answers again** from the new text.
 
-Example: with `you A → model A → you B → model B → you C → model C`, editing B into B' leaves the live conversation as `you A → model A → you B' → a fresh answer`. The old `model B`, `you C` and `model C` no longer take part.
+For example: given `you A → model A → you B → model B → you C → model C`, editing B into B' leaves
+`you A → model A → you B' → a fresh answer`. The old `model B`, `you C` and `model C` no longer take part.
 
-## What you see
+## About the edit marker in the send box
 
-- The edited message carries a **version stepper** left of its timestamp: `< 2/2 >` (which version you
-  are viewing / how many versions exist). It opens on the newest version, and at that point the
-  transcript shows only the live conversation — the answers from the superseded version no longer sit
-  in the middle of it.
-- Press `<` to look back: that bubble switches to the older wording **and the conversation below it
-  switches to what that version actually produced at the time**. Version 1 is your original text, so
-  there is no separate "show original" control any more.
-- While you are looking at an older version you **cannot send a new message**: DSH's own composer is
-  locked and tells you why ("Viewing version 1 of the history: press > to return to the newest version
-  before sending."). Press `>` to return and it unlocks again.
-- Looking back is only looking: it changes neither the conversation nor what the model sees. The model
-  always works from the newest version.
-- Nothing extra clutters the transcript after an edit. DSH writes two records to make the edit happen
-  (a command trace and the continuation record that wakes the model); this plugin hides **the two rows it
-  produced**, so you never see lines like `edit-message …` or "Requested to continue generation".
-  Both records stay in the session journal, and they show again if you stop or uninstall this plugin.
-- The hiding is limited to those two rows of its own making: the hint line you get from pressing DSH's
-  own "continue generation", and command traces of other commands such as `/goal` or `/compact`, still
-  appear. When an edit is refused, its command line stays visible too, so you can read why it failed.
+- It is one of DSH's own **command markers** — the same mechanism as `/goal` — and it is a single
+  block: one Backspace removes the whole marker.
+- **Deleting the marker means leaving the edit.** The text stays in the send box for you to handle,
+  the red ✕ disappears, and pressing Enter then sends an ordinary new message instead of replacing
+  the prompt. To re-attach the marker, type `/` in the send box and pick
+  “Edit this prompt #12” from DSH's candidate list.
+- The number inside the marker is the record position of the prompt being edited, so both DSH and you
+  can tell which message this edit belongs to. After a page reload the marker and the edit state come
+  back (at that point the ✕ can only clear the send box — the draft from before the reload is gone).
+  The marker is one block, so the number inside it cannot be retyped: either delete the whole block or
+  attach a fresh one. If no marker was attached and you **typed** a leading `/edit#<position> …`
+  (or `/编辑#<position> …` — both spellings are recognized) whose position does not exist, sending is
+  refused with a clear reason instead of silently turning into a
+  new message.
+
+## `@` file references in the text
+
+- If you type `@` in the send box and pick a file (or **drag** a file from the workspace or desktop into
+  it), DSH puts a **file-name chip** into the text. It is really a `@path` piece of text, not an entry
+  in the attachment tray.
+- When you press Edit, that reference still shows as a file-name chip instead of one long
+  `@absolute\path` string — that string looks like a hyperlink and cannot even be clicked. The plugin
+  re-attaches DSH's own reference marker, so editing looks exactly like your first send did.
+- The chip only comes back when DSH confirms the path still exists. If the file was deleted, or the `@`
+  never named a path at all (mentioning another conversation's title), DSH keeps its plain text form.
+- Chip or no chip, **your text is untouched**: the message is sent with the very same `@path`, and the
+  model reads the same thing.
+- Cancelling with the red ✕, or disabling and removing the plugin, gives you back the chips that were in
+  **your own** draft at their original positions.
+- To change a reference, delete the whole chip and pick another one with `@`: a chip is one block, and
+  the text inside it cannot be retyped.
+
+## Attachments
+
+- After you press Edit, **every attachment this prompt carries shows up in DSH's own attachment tray
+  inside the send box** — same place and same DSH cards as the first send: DSH's thumbnail for an
+  image, DSH's "name + size" card for a file (in DSH only images can be previewed), and DSH's own
+  upload progress and remove button for both. Remove it there and this edit leaves it out.
+- What goes into the send box is the very same content (DSH stores attachments by content digest), so
+  editing once does not create a second copy of a picture or of a file.
+- Moving a stored **file** back into the send box means bringing its bytes to the browser first. DSH
+  only exposes that read path for images, so this plugin registers one read-only route on the host
+  side, `GET /session-expand/attachment`: it streams the bytes out through DSH's own attachment
+  service, and the browser then hands them to DSH's own file picker. The route is open only to
+  **your own authenticated connection**, only answers GET, and names an attachment by its content
+  digest — the plugin never uses it for anything else and never looks into DSH's storage directory.
+- **Only what genuinely cannot move into the send box is listed in the row just above it**: an
+  attachment whose bytes could not be read, or one DSH would not accept at that moment. Normally that
+  row **does not appear at all**. When it does, it shows name and size only, each with a "leave this
+  out" switch; touch nothing and it is kept.
+- **No fallback artwork**: for something that could not move in, the plugin does not draw its own card
+  instead — the attachment is kept exactly as it was and DSH's own notice line says so.
+- Pressing Edit again means taking over again: what went into the send box last time is withdrawn
+  first so the tray holds a single copy of each, and the switches start from "include" again.
+- Images and files you **add** in the send box still become attachments of the edited message
+  (DSH stores them), counted separately from that list.
+- If you toggle nothing, the attachments the original message had are **all kept** (by durable
+  reference, never re-uploaded) — and calling `/edit-message` without a keep list works the same way.
+- Dropping an attachment only stops **this new record** from referencing it: the earlier version in the
+  log still shows the image, and the replacement record does not grow a second copy of it. DSH does not
+  reclaim unreferenced objects today, but a future retention policy could clean them up, so do not count
+  on a dropped attachment staying recoverable forever.
+- Images and files that were **already staged in the send box** when you pressed Edit are not cleared;
+  they ride along with this edit, because DSH only replaces the text and leaves the attachment rail
+  alone. Remove them first if you do not want them.
+- Cancelling with the red ✕ puts the send box back the way it was before the edit: what we moved into
+  the tray is withdrawn, whatever you had staged there yourself stays, and the row above collapses
+  with the edit.
+
+## What you will see
+
+- An edited message grows a **version stepper** to the left of its timestamp: `< 2/2 >`
+  (current version / total versions). It starts on the newest version, and then the conversation shows
+  only the live conversation — older question-and-answer branches are not mixed in.
+- Press `<` to look back: the bubble switches to that version's wording **and the conversation below
+  switches to what that version had going on**. Version 1 is your original text, so there is no
+  separate "show the original message".
+- While you are looking at an older version you **cannot send a new message**: DSH locks the send box
+  and tells you why (“Viewing version 1 of the history: press > to return to the newest version before
+  sending.”). Pressing `>` restores it — and **pressing Edit also returns you to the newest version
+  first**, because an edit always replaces the newest one.
+- Looking back is only looking: it changes neither the conversation nor what the model sees, which
+  always uses the newest version.
+- After an edit the conversation holds no extra housekeeping rows. DSH writes two records that every
+  edit needs (the command trace and the follow-up record that wakes the model); this plugin hides
+  **its own** two rows from the view, so you never see `edit-message …` or
+  “Requested continuation”. The records stay in the session journal, and if you disable or uninstall
+  this plugin those two rows show up again.
+- Hiding only ever touches this plugin's own two rows: the row you get from pressing DSH's own
+  Continue button, and command records such as `/goal` or `/compact`, still show normally.
+  When an edit **fails**, its command row stays as feedback, and the send box shows the reason —
+  your text and attachments are kept, so you can fix it and send again.
 
 ## When editing is refused
 
-- While the model is answering, or is waiting for your approval or answer: stop this turn first.
-- While messages are queued for sending: clear the queue, or let it run out.
-- A wording that belongs to another version (it only appears while you look back at that version): saving always replaces the newest version, never the one you are browsing.
-- Phase one edits the **text of your own ordinary prompts** only. Model replies, tool results, injected context, skill prompts and compaction summaries are out of scope.
+- The model is still answering, or is waiting for your answer or approval: stop that turn first.
+- Messages are still queued: let the queue drain or clear it first.
+- The send box is in the short window where a message has been sent but not yet accepted: you just get
+  a note asking you to wait for it.
+- A wording that belongs to another version (it only appears while you are looking at that version):
+  saving always replaces the newest version.
+- Phase one only edits **ordinary prompts you sent yourself**. Model replies, tool results, injected
+  context, skill hints and compaction summaries cannot be edited.
 
-## How the counts behave
+## How counts work
 
-- **Context**: only the messages in the live conversation are counted. The replaced original and the rolled-back records do not add context, which matches what the model actually receives.
-- **Rounds**: the edited text keeps the original round, so editing does not add a round; the model's new answer counts as its own interaction.
-- The session list and Harness' own statistics panels read the durable log, which keeps every record including replaced and rolled-back ones, so their numbers are larger than the live view. This plugin publishes both counters of the live view — active prompt rounds and rolled-back records — in the state it sends to the interface.
+- **Context**: only messages in the live conversation are counted; the replaced original and rolled-back
+  records are excluded, which matches what the model actually receives.
+- **Turns**: the edited content occupies the original turn's slot, so no extra turn appears; the model's
+  fresh answer counts as a real interaction.
+- The session list and the framework's own statistics panels read the journal (which keeps everything,
+  replaced and rolled-back records included), so their numbers are larger than "currently live". The
+  state this plugin ships to the interface carries both the live prompt turn count and the number of
+  records that left the conversation.
 
-## Records and uninstalling
+## Records and removing the plugin
 
-- The log is an **append-only journal**: a sent message is never overwritten or deleted. An edit appends one replacement record that names every record it supersedes, so "which message was replaced and which were rolled back" can always be recomputed from the log.
-- Uninstalling this plugin clears no conversation data, because it stores nothing outside the conversation. After removal, replacements already in the log keep working (the model keeps following the live conversation); you simply lose the Edit entry, the version stepper, the composer lock that goes with looking back, and the two operation rows this plugin hides appear again as DSH normally shows them.
+- The journal is **append-only**: sent messages are never overwriting-edited or deleted. An edit appends
+  a "replacement" message that names exactly which records it supersedes, so "what was replaced and what
+  rolled back" can always be recomputed from the journal.
+- Uninstalling this plugin clears no conversation data, and it stores nothing outside the session.
+  On uninstall, a send box that still holds one of your edits gets its pre-edit draft back; if you have
+  already typed something else there, it is left alone. Replacement messages already written keep working
+  (the model keeps using the live conversation); you just lose the Edit entry point, the version stepper,
+  and the send-box lock while viewing an older version. The two housekeeping rows the plugin hides come
+  back to DSH's default display.
 
-## Scope of this release
+## Scope
 
-Version 0.0.1 implements "edit a sent user message and roll back everything after it". Forking a conversation, editing model replies, editing attachments or images inside a message, and restoring rolled-back records are not part of this release.
+Phase one (0.0.1) implements only "edit a sent user message and roll back what followed". Forking a
+conversation, editing model replies, and putting rolled-back records back into the session are out of scope.

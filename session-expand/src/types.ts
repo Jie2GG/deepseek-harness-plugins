@@ -271,23 +271,106 @@ export interface SessionsLike {
   flush(session: SessionLike): Promise<boolean>
 }
 
+/**
+ * 一条已入库**文件**的引用。字段与宿主的 `FileAttachmentRef` 一致
+ * （插件 API 目录 api-catalog.ts:8209：`{ attachmentId, name, bytes }`）。
+ * 读取时三项都要照原样给回去：存储会校验摘要、字节数，并要求名字就是当初那份叶子名
+ * （packages/attachment/attachment-local/src/file-store.ts:60-66、142-183）。
+ */
+export interface FileRefLike {
+  readonly attachmentId: string
+  readonly name: string
+  readonly bytes: number
+}
+
+/** 附件读取路由的查询解析结果：成了就是那份引用，没成给出可直接回给调用方的原因。 */
+export type ParsedFileRef = { readonly ok: true; readonly ref: FileRefLike } | { readonly ok: false; readonly reason: string }
+
+/**
+ * 附件存储的读取面（只用一个成员）。插件 API 目录 `attachments` 一节
+ * api-catalog.ts:505-509：`readFileStream(ref, signal?): AsyncIterable<Uint8Array>`，
+ * 有界分块产出并在读取中校验摘要与字节数；本地实现在
+ * packages/attachment/attachment-local/src/index.ts:265。
+ */
+export interface AttachmentsLike {
+  readFileStream(ref: FileRefLike, signal?: AbortSignal): AsyncIterable<Uint8Array>
+}
+
+/** 附件读取路由的依赖：宿主 `ctx.attachments` 里我们真正用到的那点能力。 */
+export interface AttachmentRouteDeps {
+  readonly attachments: AttachmentsLike
+}
+
+/** 浏览器 HTTP 请求在插件处理器里用到的成员（Node `IncomingMessage` 的一小块）。 */
+export interface HttpRequestLike {
+  readonly method?: string
+  readonly url?: string
+}
+
+/** 浏览器 HTTP 响应在插件处理器里用到的成员（Node `ServerResponse` 的一小块）。 */
+export interface HttpResponseLike {
+  statusCode: number
+  readonly headersSent?: boolean
+  setHeader(name: string, value: string | number | readonly string[]): void
+  write(chunk: Uint8Array | string): unknown
+  end(chunk?: Uint8Array | string): void
+  destroy?(): void
+}
+
+/**
+ * 发起这条请求的连接身份。宿主 `PeerScope` 的完整形状见 api-catalog.ts:9917
+ * （`{ id, ctx, principal, signal, interactions, dispose() }`）；这里只声明用到的两项。
+ */
+export interface PeerScopeLike {
+  readonly principal?: { readonly kind?: unknown }
+  readonly signal?: AbortSignal
+}
+
+/**
+ * 一条命名路由。同上 `WebRoute`（api-catalog.ts:12817-12821）：`kind` 只有
+ * `'exact' | 'prefix'` 两种，`auth` 这里只用到 `'required'`（由 webServer 先完成鉴权再把
+ * `peer` 交给处理器）。官方自注册路由的例子见 packages/host/open-in-app/src/index.ts:170-224。
+ */
+export interface WebRouteLike {
+  readonly kind: 'exact' | 'prefix'
+  readonly path: string
+  readonly auth?: 'required'
+  readonly handler: (req: HttpRequestLike, res: HttpResponseLike, peer?: PeerScopeLike) => void | Promise<void>
+}
+
+/** 浏览器 HTTP 载体（只用一个成员）。插件 API 目录 `webServer` 一节 api-catalog.ts:5611。 */
+export interface WebServerLike {
+  register(route: WebRouteLike): () => void
+}
+
   /** 人机命令的落定结果。packages/interaction/commands：`CommandResult`。 */
 export type CommandResult =
   | { readonly kind: 'success'; readonly text?: string; readonly sourceEventSeq?: Seq }
   | { readonly kind: 'error'; readonly text: string }
 
-/** 命令处理器拿到的调用信息。同上 `CommandInvocation`。 */
+/**
+ * 命令处理器拿到的调用信息。同上 `CommandInvocation`（index.ts:50-58）。
+ * `attachments` 是宿主**已经落成 durable 块**的图片/文件：只有定义声明了
+ * `input.attachments: true`，宿主才收附件，否则整次提交直接 settle 成错误
+ * （packages/interaction/commands/src/index.ts:389-421）。
+ */
 export interface CommandInvocation {
   readonly agent: AgentLike
   readonly rawInput: string
+  /** 随这条命令一起提交的附件块（图片 / 文件），按提交顺序。 */
+  readonly attachments: readonly BlockLike[]
   readonly signal: AbortSignal
 }
 
-/** 命令定义。同上 `CommandDefinition`（插件只用到的字段）。 */
+/**
+ * 命令定义。同上 `CommandDefinition`（index.ts:61-78），只用得到的字段；
+ * `input` 的形状是宿主的 `CommandInputDescriptor`
+ * （packages/interaction/commands/src/types.ts:20：`{ hint; attachments? }`）。
+ */
 export interface CommandDefinition {
   readonly name: string
   readonly description: string
-  readonly input?: { readonly hint: string }
+  readonly input?: { readonly hint: string; readonly attachments?: boolean }
   readonly recordInput?: boolean
   readonly handler: (invocation: CommandInvocation) => CommandResult | Promise<CommandResult>
 }
@@ -333,6 +416,10 @@ export interface PluginContext {
   readonly commands: CommandsLike
   readonly agents: AgentsLike
   readonly sessions: SessionsLike
+  /** 附件存储：只用 `readFileStream` 把已入库的文件字节流回浏览器（见 `attachment-route.ts`）。 */
+  readonly attachments: AttachmentsLike
+  /** 浏览器 HTTP 载体：只用 `register` 登记那条只读的附件读取路由。 */
+  readonly webServer: WebServerLike
   /** cordis 的副作用登记：卸载时按登记顺序回收。 */
   effect(fn: () => void | (() => void), label?: string): void
 }
@@ -345,4 +432,13 @@ export interface EditInput {
   readonly seq?: Seq
   /** 改后的正文。 */
   readonly text: string
+  /**
+   * 可选：这次编辑要**保留**哪些原消息自带的附件（按 `attachmentId` 点名）。
+   *
+   * 缺省就是"原附件一律保留"（本插件一直的口径）。给了清单就只留清单里那些，
+   * 而且**顺序仍按原消息里的顺序**，清单里多出来的、原消息没有的 id 直接忽略。
+   * 界面（发送框上方那条联动清单）用它表达"这次不带这张图"；
+   * 在 DSH 发送框里新加的附件不走这个字段，仍由宿主的提交附件通道交进来。
+   */
+  readonly keepAttachments?: readonly string[]
 }
