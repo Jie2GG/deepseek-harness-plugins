@@ -60,6 +60,12 @@ test('样式只用宿主主题变量，不写死颜色', () => {
   const cssStart = source.indexOf('const CSS = `')
   const cssEnd = source.indexOf('`', cssStart + 'const CSS = `'.length)
   const css = source.slice(cssStart, cssEnd)
+  // 样式是一大段模板串：里面混进一个反引号就会**提前截断**整段样式（真踩过一次：只在浏览器里显形，
+  // 类型检查与离线渲染都发现不了）。收尾只认"行首那枚反引号"，并回头确认整段里没有反引号。
+  const cssClose = source.indexOf('\n`\n', cssStart)
+  assert.ok(cssClose > 0, '找不到样式表的收尾反引号（样式模板串大概被中途截断了）')
+  const cssBlock = source.slice(cssStart + 'const CSS = `'.length, cssClose)
+  assert.ok(!cssBlock.includes('`'), '样式文本里不许出现反引号：那会把整段样式提前截断')
   // 注释里讲的是宿主的出处行号与口径，那里出现色值字样、!important、hex 都不算违规：
   // 只钉真正的声明。
   const cssCode = css.replace(/\/\*[\s\S]*?\*\//gu, '')
@@ -97,6 +103,12 @@ test('样式只用宿主主题变量，不写死颜色', () => {
   // 弹窗预览的字号要跟随设置里的字号偏好，别写死 14px。
   assert.match(css, /\.dshsession-dialog-text \{[^}]*font-size: var\(--dsh-content-font-size/u,
     '弹窗正文字号要用宿主内容字号变量')
+  // 删除确认框那两颗与那行原因：口径照宿主自己那台「删除工作目录」弹窗（描边按钮 + 主题错误色），
+  // 不自配色、也不加 !important（上面那条已经管住）。
+  assert.match(css, /\.dshsession-delete-action:not\(:disabled\) \{ color: var\(--dsw-alias-state-error-primary\)/u,
+    '删除那颗要用宿主错误色口径，且只在没禁用时才染红')
+  assert.match(css, /\.dshsession-delete-reason \{[^}]*color: var\(--dsw-alias-state-error-primary\)/u,
+    '框里那行拒绝原因也用宿主错误色')
   assert.match(css, /\.dshsession-action\[data-dshsession-state="active"\] \{ color: var\(--dsw-alias-brand-primary\)/u,
     '正在编辑那条要点亮，颜色用宿主品牌色')
 })

@@ -108,6 +108,36 @@ For example: given `you A → model A → you B → model B → you C → model 
   the tray is withdrawn, whatever you had staged there yourself stays, and the row above collapses
   with the edit.
 
+## Deleting a session you no longer want
+
+Hover the session in the sidebar and press its **“…”** button: the last row is **Delete session** —
+a trash glyph, red, sitting after DSH's own Archive row. That menu, the row, the glyph and the red are
+all DSH's; the plugin only registers one row with the host's menu service and draws nothing itself.
+
+Pressing it asks first. The dialog names the session it is about to remove and says plainly that the
+delete cannot be undone. Focus starts on **Cancel**, so deleting takes a deliberate second press;
+Escape or clicking outside also just cancels, and cancelling never touches the disk.
+
+The delete is **real**: this session's log is taken off the machine, every child session it spawned
+goes with it, and its leftovers are cleaned out of the workspace's session list plus the archive and
+pin sets. Afterwards the row is simply gone from the list.
+
+One case is **not touched**: the session is still open inside this DSH process — you are looking at it,
+or it has been opened since this DSH started. Then the dialog says so directly and offers a way out:
+archive it to get it out of the list, or delete it after restarting DSH. Nothing else happens —
+no half-deleted session, and your open session is not interrupted just because a delete was refused.
+
+The same “change nothing” rule applies when the session is a **child** someone else spawned (delete the
+session that spawned it and this one goes too), when this DSH stores sessions in a way the plugin cannot
+safely delete (many sessions sharing one file), when the session's on-disk location does not line up with
+its identity, or when it still has work that will not stop (a reply being generated, or jobs, child
+agents and reminders that have not settled). Nothing on the disk is touched in any of those cases.
+
+Deleting **does not** reach for two things: other sessions (one row at a time, plus the children that
+session itself spawned), and the attachment objects themselves — the same image can be referenced by
+other sessions, and DSH gives no verb for reclaiming them. Deleted sessions do not go to a trash bin:
+their logs really leave the machine.
+
 ## What you will see
 
 - An edited message grows a **version stepper** to the left of its timestamp: `< 2/2 >`

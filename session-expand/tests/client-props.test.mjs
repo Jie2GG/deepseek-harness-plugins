@@ -53,7 +53,28 @@ const hookNames = [...hooksBlock.matchAll(/([A-Za-z]\w*):\s*(?:mode|pending|view
   .map((match) => `use${(match[1] ?? '').charAt(0).toUpperCase()}${(match[1] ?? '').slice(1)}`)
 assert.ok(hookNames.includes('useEditMode') && hookNames.includes('usePendingOverwrite') && hookNames.includes('useEditView'),
   `hooks 舱要给出编辑态、覆盖确认与版本视图三份可观察源，实为：${hookNames.join(', ')}`)
-const derivedProps = new Set([...faceKeys.filter((key) => key !== 'hooks'), ...hookNames])
+
+/**
+ * 删除确认框那一处座位的注入面：**从声明读，不从字面量读**——那份成员少，写成对象简写时
+ * 值名与键名相同，按 `键: 值` 抠会抠不到。`hooks` 里的可观察源同样绑成 `use<名字>`。
+ */
+const deleteFaceDecl = (() => {
+  const start = source.indexOf('interface DeleteFace {')
+  assert.ok(start >= 0, '找不到删除确认框的注入面声明 DeleteFace')
+  return source.slice(start, source.indexOf('\n    }', start))
+})()
+const deleteHookNames = [...deleteFaceDecl.matchAll(/readonly hooks: \{([\s\S]*?)\n {6}\}/gmu)]
+  .flatMap((match) => [...(match[1] ?? '').matchAll(/readonly ([A-Za-z]\w*):/gmu)])
+  .map((match) => `use${(match[1] ?? '').charAt(0).toUpperCase()}${(match[1] ?? '').slice(1)}`)
+const deleteVerbNames = [...deleteFaceDecl.matchAll(/^ {6}([A-Za-z]\w*)[?]?[(]/gmu)].map((match) => match[1] ?? '')
+assert.deepEqual(deleteHookNames, ['useDeleteRequest'], '删除框的可观察源就一份：那份待确认的删除')
+assert.deepEqual(deleteVerbNames, ['settleDelete', 'removeSession'],
+  `删除框要的就这两个动作，实为：${deleteVerbNames.join(', ')}`)
+
+const derivedProps = new Set([
+  ...faceKeys.filter((key) => key !== 'hooks'), ...hookNames,
+  ...deleteHookNames, ...deleteVerbNames,
+])
 
 /**
  * 插件自己子组件之间的属性（不是宿主座位给的）：联动清单把每件附件交给画图的子组件时用这三个键。
@@ -89,13 +110,18 @@ test('固定名 hooks 舱的调用都带 selector（宿主绑定不接受空调�
   assert.match(source, /useProjection as \(key: string\)/u, '投影读数要走 keyed 家族的取键口径')
 })
 
-test('登记三处座位：用户行、发送框里的取消按钮、覆盖确认弹窗', () => {
-  const registrations = [...source.matchAll(/ctx\.slots\.register\(\{([\s\S]*?)\}, (UserRow|CancelButton|OverwriteDialog|AttachmentDock)\)/gu)]
+test('登记五处座位：用户行、取消按钮、覆盖确认、附件清单、删除确认', () => {
+  const registrations = [...source.matchAll(/ctx\.slots\.register\(\{([\s\S]*?)\}, (UserRow|CancelButton|OverwriteDialog|AttachmentDock|DeleteDialog)\)/gu)]
   const names = registrations.map((match) => match[2]).sort()
-  assert.deepEqual(names, ['AttachmentDock', 'CancelButton', 'OverwriteDialog', 'UserRow'],
-    '这四处缺一不可：编辑入口、取消按钮、覆盖确认、发送框上方的附件联动清单')
+  assert.deepEqual(names, ['AttachmentDock', 'CancelButton', 'DeleteDialog', 'OverwriteDialog', 'UserRow'],
+    '这五处缺一不可：编辑入口、取消按钮、覆盖确认、发送框上方的附件清单、删除确认框')
   for (const match of registrations) {
     const options = match[1] ?? ''
+    // 删除确认框不跟着会话走（它删的是"菜单里点中的那一条"），所以注入面是整页一份的 deleteFace。
+    if (match[2] === 'DeleteDialog') {
+      assert.ok(/inject:\s*\(\) => deleteFace/u.test(options), '删除确认框没有挂上那份 deleteFace')
+      continue
+    }
     assert.ok(/inject:\s*faceFor/u.test(options), `${match[2]} 的登记没有带上注入面`)
     assert.ok(/locale: NS/u.test(options), `${match[2]} 的登记没有声明文案命名空间`)
   }
@@ -262,12 +288,17 @@ test('行里的零件来自宿主官方件，不再由插件自绘外观', () =>
   const OFFICIAL_COMPONENTS = [
     'Button', 'IconCheckOutlineRegular', 'IconCopyOutlineRegular', 'IconEditOutlineRegular',
     'IconChevronLeftOutlineRegular', 'IconChevronRightOutlineRegular', 'IconCloseOutlineRegular',
-    'IconPlusOutlineMedium', 'Modal', 'Tooltip',
+    'IconPlusOutlineMedium', 'IconTrashOutlineRegular', 'Modal', 'Tooltip',
   ]
   for (const name of OFFICIAL_COMPONENTS) {
     // 允许出现在 h(…) 的参数位上：附件那个开关是在三元里挑 ✕ / ✓
     // （`h(kept ? IconCloseOutlineRegular : IconCheckOutlineRegular, {})`），不是自绘外观。
-    assert.ok(new RegExp(String.raw`\bh\([^)]*\b${name}\b`, 'u').test(source), `官方件 ${name} 取进来了却没被用上`)
+    // 也允许整组件交给宿主的座位渲染：图标就是这么挂到 keyed 图标槽上的
+    // （`ctx.slots.register({ name: 'contextMenu.icon', key }, IconTrashOutlineRegular)`，
+    // 宿主自己那几行同样这么写，packages/client/ui-workspace/src/client/index.ts:330-337）。
+    const used = new RegExp(String.raw`\bh\([^)]*\b${name}\b`, 'u').test(source)
+      || new RegExp(String.raw`\}, ${name}\)`, 'u').test(source)
+    assert.ok(used, `官方件 ${name} 取进来了却没被用上`)
   }
   // 复制要用宿主官方钩子，不能再去碰 navigator。
   assert.ok(!/navigator\.clipboard/u.test(source), '复制要走宿主官方 useClipboardCopy')
@@ -354,5 +385,86 @@ test('文件也搬进宿主发送框：图片走宿主公开接口，已入库�
   assert.match(routeSource, /req\.method !== 'GET'/u, '只读')
   for (const forbidden of ['attachments/v1', 'readFile(', 'createReadStream', 'node:fs', 'DSH_HOME']) {
     assert.ok(!routeSource.includes(forbidden), `别绕过宿主的附件服务去碰它的存储目录（发现 ${forbidden}）`)
+  }
+})
+
+test('删除那一行走宿主菜单服务的登记面：座位、图标、红色都不自己造', () => {
+  // 宿主的会话「…」菜单就是 ctx.contextMenus 那份贡献表（packages/client/ui-context-menu），
+  // 官方自己加行就是这么写：target 'session' + order + afterContent
+  // （packages/client/ui-workspace/src/client/session-actions/context-menus.tsx:22-90）。
+  assert.match(source, /ctx\.contextMenus\.register\(\{/, '那一行要登记进宿主的菜单服务，不是插件自己拼一个浮层')
+  assert.match(source, /target: 'session',/u, '这一行加在会话这类对象上')
+  assert.match(source, /order: 700,/u, '排在宿主那颗「归档」（order 600）之后：删比归档更重，就该在最后')
+  for (const flag of ['afterContent: true', 'separatorBefore: true', 'danger: true']) {
+    assert.ok(source.includes(flag), `菜单行少了 ${flag}：分组、分隔线与红色都归宿主给`)
+  }
+  assert.match(source, /icon: \{ key: DELETE_MENU_ID \}/u, '图标要走宿主的 keyed 图标槽，不画自己的垃圾桶')
+  assert.match(source, /name: 'contextMenu\.icon'/u, '图标就挂在宿主那枚 contextMenu.icon 上')
+  assert.match(source, /name: 'shell\.overlay'/u, '确认框挂在本插件没有的整帧浮层座位上（菜单点完就卸载，撑不住它）')
+  // 换语言时这一行的字要跟着换：宿主的菜单按 observe 的源重新裁决。
+  assert.match(source, /observe: \(\) => \[ctx\.locale\]/u, '菜单行没订阅语言服务，换个界面语言就会留旧文案')
+  // 老的 legacy 座位已经被菜单服务取代：再挂一份会出现两行删除。
+  assert.ok(!/inject\('sidebar\.workspaces\.session\.menu\.item'/u.test(source),
+    '别再往 legacy 座位挂一份，会和菜单服务那行重复')
+  // 用到的服务与模块行都要显式声明：少一项就是装配期直接抛错，比静默少功能好。
+  assert.match(source, /inject: \[[^\]]*'contextMenus'[^\]]*\]/u, '浏览器半区没声明 contextMenus')
+  const declared = pkg.dsh?.client?.inject ?? []
+  assert.ok(declared.includes('@deepseek-ai/dsh-client-ui-context-menu'),
+    'dsh.client.inject 没声明宿主的菜单模块行，那两个服务就不可能存在')
+})
+
+test('删除只点名会话 id：路径、目录、编码都不从界面来，也不假装宿主有删除动词', async () => {
+  const hostSource = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8')
+  const deleteSource = await readFile(new URL('../src/session-delete.ts', import.meta.url), 'utf8')
+  // 界面这一侧只交一个 id。
+  assert.match(source, /JSON\.stringify\(\{ sessionId \}\)/u, '请求体只准点一个会话 id：目录由宿主半区自己算')
+  assert.match(source, /const DELETE_ROUTE = 'session-expand\/delete'/u,
+    '浏览器侧要用文档相对写法取这条路由（跟附件那条同一个理由）')
+  assert.match(source, /method: 'POST'/u, '这是会改状态的动作，得用 POST')
+  // 宿主半区定位产物只靠宿主自己给的位置（快照里的 location）。
+  assert.match(deleteSource, /location\.path/u, '盘上位置要用 sessionPersistence 快照里的 location')
+  assert.match(deleteSource, /deps\.persistence\.list\(\)/u, '会话清单要走宿主公开的 list')
+  assert.match(deleteSource, /deps\.persistence\.stat\(id\)/u, '删完复查有没有长回来，也用公开的 stat')
+  assert.match(deleteSource, /await deps\.stop\(id\)/u, '停活动走宿主声明过的 workspace/session-stop')
+  assert.match(deleteSource, /await deps\.activity\(id\)/u, '有没有在跑要问宿主声明过的 workspace/session-activity')
+  assert.match(deleteSource, /detachSession\(id\)/u, '从属主工作目录账本里摘掉用 Workspace 实体那个公开的 detachSession')
+  assert.match(deleteSource, /unarchiveSession|unpinSession/u, '顺手把归档集与置顶集里的残留清掉（两个都是公开动词）')
+  // 反向：不发明动词，也不绕过宿主去猜目录。
+  for (const forbidden of ['sessionPersistence.remove', 'sessionPersistence.delete', 'sessions.delete', '.detach()', ".root", 'DSH_HOME', 'join(this.root']) {
+    assert.ok(!deleteSource.includes(forbidden), `宿主没给这个能力，别当它存在（发现 ${forbidden}）`)
+  }
+  for (const forbidden of ['node:path', 'node:fs']) {
+    assert.ok(!deleteSource.includes(`'${forbidden}'`), `删盘的动手处由 src/index.ts 注入，本模块保持纯逻辑好离线测（发现 ${forbidden}）`)
+  }
+  // 活会话这条边界：宿主没有「让一条活会话退场」的公开动词（真机量过：条目还在、产物删了行却留着），
+  // 所以一律在动手之前整单拒掉。要不要跨过那条内部边界由用户定，插件不自己决定，也不顺手摸私有字段。
+  assert.match(deleteSource, /code: 'session-live'/u, '活会话要有自己那个拒绝码，不能混在 busy 里')
+  assert.match(deleteSource, /const liveOn = tree\.ids\.filter\(\(id\) => deps\.live\(id\)\)/u,
+    '活会话要在动手前被挑出来，而且是整棵树一起判（不能删了叶子才发现母还在）')
+  assert.match(deleteSource, /if \(liveOn\.length > 0\)/u, '只要有一条还活着就整单拒')
+  // busy 那条仍然要有：冷会话名下也可能挂着没停的任务（job / 定时 / 子代理）。
+  assert.match(deleteSource, /code: 'busy'/u, '停不下来的活要有单独的码，别跟活会话混成一回事')
+  assert.ok(!hostSource.includes('.store') && !/\.detach\(/.test(hostSource),
+    '不许顺手摸宿主的私有字段：条目表 store 与条目上的 detach 都是实现细节')
+  assert.ok(!/reclaim|retireInternally/iu.test(hostSource), '借用退场那一步已经撤掉，等用户点头再放回来')
+  assert.ok(!source.includes('retireInternally'), '界面那侧根本不该知道有借用这回事')
+  // 拒绝码到文案的映射不能漏：活会话被拒时界面上得有人说人话。
+  assert.match(source, /'session-live': \(t\) => t\('deleteReasonLive'\)/u, '活会话被拒时界面上没说人话')
+  // 这两样是可选依赖：写成硬 inject 会让没装它们的装配连编辑功能都不激活。
+  assert.match(hostSource, /ctx\.get\('sessionPersistence'\)/u, '会话存储按次取，不做硬依赖')
+  assert.match(hostSource, /ctx\.get\('workspaceRegistry'\)/u, '工作目录登记处同样按次取')
+  assert.ok(!/export const inject = \[[^\]]*sessionPersistence/.test(hostSource),
+    'sessionPersistence 不该进宿主半区的 inject 清单')
+})
+
+test('删除的每一种拒绝码都有一句话：宿主半区只回码，话由界面按当前语言说', async () => {
+  const hostTypes = await readFile(new URL('../src/types.ts', import.meta.url), 'utf8')
+  const block = /export type DeleteCode =([\s\S]*?)\n\n/u.exec(hostTypes)?.[1] ?? ''
+  const codes = [...block.matchAll(/'([a-z][a-z-]*)'/gu)].map((match) => match[1] ?? '')
+  assert.ok(codes.length >= 12, `宿主半区的拒绝码少了，只有 ${String(codes.length)} 个：${codes.join(', ')}`)
+  const table = /const DELETE_REASONS: Record<string, \(t: Say\) => string> = \{([\s\S]*?)\n {4}\}/u.exec(source)?.[1] ?? ''
+  for (const code of codes) {
+    assert.ok(new RegExp(`^ {6}'?${code}'?: \\(t\\) => t\\('\\w+'\\),`, 'mu').test(table),
+      `码 ${code} 在界面上没有对应的一句话（漏一条就等于把内部术语丢给用户）`)
   }
 })

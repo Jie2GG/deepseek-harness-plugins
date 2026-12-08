@@ -259,6 +259,10 @@ export interface AgentLike {
     readonly nextTurn: readonly unknown[]
     readonly nextStep: readonly unknown[]
   }
+  // 备注：宿主的 Agent 运行时面上还有 status / cancel / whenIdle / ctx 这几个成员
+  // （packages/core/agent/src/runtime-types.ts:191-221 对 Agent 的模块增强）。
+  // 「删除会话」本来想靠它们把一条活会话送下去，真机量过之后没用上——退场能力不在插件手里，
+  // 依据写在 src/session-delete.ts 头注，所以这里不再声明用不到的成员。
 }
 
 /** packages/core/agent/src/index.ts:311 `turnBoundaryOf`。 */
@@ -269,6 +273,145 @@ export interface AgentsLike {
 /** packages/core/session/src/index.ts `SessionStore.flush`——落盘检查点。 */
 export interface SessionsLike {
   flush(session: SessionLike): Promise<boolean>
+  /**
+   * 这条会话在这个进程里还活着吗。`SessionStore.get`（packages/core/session/src/index.ts:1121）；
+   * 返回的就是那个 `Session`，插件只按需要读它的 `surface`，别的一律当未知。
+   */
+  get(id: string): SessionLike | undefined
+}
+
+/* --------------------------- 删除会话用到的宿主接缝 --------------------------- */
+
+/**
+ * 一条已入库会话的快照，即 `ctx.sessionPersistence.list()` / `stat()` 的返回项。
+ * 宿主形状见 packages/session/session-persistence/src/index.ts:51-68（`SessionPersistenceSnapshot`）：
+ * `header` 是那份不可变抬头，`location` 是**后端自己算出来的**产物位置（`{ kind, path }`，
+ * 同文件 62-67 的注释：它只为诊断与导出存在，读取日志仍要走 handle）。
+ * 这里只声明插件用到的字段，且全部写成可选：宿主对未落库的空白会话就不给 `location`
+ * （packages/session/session-persistence-jsonl/src/index.ts:640-642 只带 header/revision）。
+ */
+export interface SessionSnapshotLike {
+  readonly header?: {
+    readonly id?: string
+    readonly cwd?: string
+    /** `'subagent'` 是子代理会话，`'side'` 是旁路对话；缺席就是普通会话。 */
+    readonly origin?: string
+    /** 直接派生来源；普通分叉不带这个字段（packages/core/session/src/types.ts:109-127）。 */
+    readonly parentSession?: string
+  }
+  readonly location?: {
+    readonly kind?: string
+    readonly path?: string
+  }
+}
+
+/**
+ * 会话存储（`ctx.sessionPersistence`，插件 API 目录 `sessionPersistence` 一节）。
+ * 抽象基类只有 create / open / flush / stat / list 五个动词
+ * （packages/session/session-persistence/src/index.ts:160-236）——**没有删除**，
+ * 这正是本插件必须自己动盘的原因，见 src/session-delete.ts 头注。
+ */
+export interface SessionPersistenceLike {
+  list(): Promise<readonly SessionSnapshotLike[]>
+  stat(id: string): Promise<SessionSnapshotLike | undefined>
+}
+
+/**
+ * 一个工作目录实体（`ctx.workspaceRegistry.list()` 的元素）。
+ * 宿主形状见 packages/workspace/workspace/src/types.ts:88-158：`sessionIds` 是这份账本的
+ * 有序成员清单，`detachSession` 是公开的摘除动词（同文件 142-150：幂等、明确「不碰会话自己的日志」）。
+ */
+export interface WorkspaceLike {
+  readonly id: string
+  readonly sessionIds: readonly string[]
+  detachSession(sessionId: string): Promise<void>
+}
+
+/**
+ * 工作目录登记处（`ctx.workspaceRegistry`）。只用到三个动词：`list` 取实体、
+ * `unarchiveSession` / `unpinSession` 把归档集与置顶集里的残留清掉
+ * （两者都在「不在集合里就直接兑现、不写盘」，packages/workspace/workspace/src/index.ts:419-441）。
+ */
+export interface WorkspaceRegistryLike {
+  list(): readonly WorkspaceLike[]
+  unarchiveSession(sessionId: string): Promise<void>
+  unpinSession(sessionId: string): Promise<void>
+}
+
+/**
+ * 删除会话这件事的所有可能拒绝码。界面按这个码查自己的字典（`deleteReason.<code>`），
+ * 所以同一次拒绝在不同语言的 DSH 里会说不同语言的话；`message` 只是技术细节，
+ * 字典没有这一项时才兜底显示。逐条产生位置见 src/session-delete.ts。
+ */
+export type DeleteCode =
+  // 请求自己的守卫。
+  | 'body-invalid'
+  | 'session-id-invalid'
+  | 'cross-origin'
+  | 'forbidden'
+  // 认会话与算路径。
+  | 'store-unavailable'
+  | 'list-failed'
+  | 'unknown-session'
+  | 'subagent-session'
+  | 'location-unknown'
+  | 'backend-unsupported'
+  | 'location-shape'
+  // 停不下活、删不动盘、插件自己出意外。
+  | 'stop-failed'
+  | 'busy'
+  | 'remove-failed'
+  | 'internal-failed'
+
+/** 删除会话时真正落到盘上的两个动作；离线测试替身就在这里插进来。 */
+export interface DeleteFsLike {
+  /** 递归删一个目录；不存在不算错（宿主也是这么用 `force: true` 的）。 */
+  removeDir(path: string): Promise<void>
+  /** 只问两件事：是不是符号链接、是不是目录。lstat 才看得出符号链接，stat 会把目标跟过去。 */
+  inspect(path: string): Promise<{ symbolic: boolean; directory: boolean } | undefined>
+}
+
+/** 删除引擎的依赖：宿主能力一律先在 src/index.ts 里包成窄函数再交进来，本模块不碰 ctx。 */
+export interface DeleteEngineDeps {
+  /** `ctx.sessionPersistence`；缺席（没装存储的装配）就报 `store-unavailable`。 */
+  persistence: SessionPersistenceLike | undefined
+  /** `ctx.workspaceRegistry`；缺席就只删产物、不动账本，并在 `warnings` 里点名。 */
+  registry: WorkspaceRegistryLike | undefined
+  /** 会话还活着吗（`ctx.sessions.get`）。 */
+  live(id: string): boolean
+  /** 这条会话此刻有没有一个还没收口的轮（`ctx.agents.turnBoundaryOf`）。 */
+  openTurn(id: string): boolean
+  /** 有没有别家在跑活（`ctx.waterfall('workspace/session-activity', …)`）。 */
+  activity(id: string): Promise<readonly string[]>
+  /** 请宿主停掉这条会话的活（`ctx.parallel('workspace/session-stop', …)`）。 */
+  stop(id: string): Promise<void>
+  /** 盘上动作。 */
+  fs: DeleteFsLike
+  /** 等一小会儿（宿主取消是异步落地的，立刻复查会把每次删除都判成"还在跑"）。 */
+  wait(ms: number): Promise<void>
+}
+
+/** 删除这件事的可能结果。`code` 是给界面字典查句子的键，`message` 只是技术细节。 */
+export interface DeleteOutcome {
+  readonly ok: boolean
+  readonly code?: string
+  readonly message?: string
+  /** 已经删掉的会话 id，**先删的排在前面**（子代理先走，根最后）。 */
+  readonly deleted?: readonly string[]
+  /** 其中属于子代理的那几个。 */
+  readonly subagents?: readonly string[]
+  /** 真的从盘上拿走几个目录。 */
+  readonly removedDirs?: number
+  /** 拒删时点出来的"还活在这台进程里"的那几条（一个文件都没碰，见 `session-live`）。 */
+  readonly liveOn?: readonly string[]
+  /** 产物已经删掉、但收尾没做成的小事（账本、归档/置顶集）。 */
+  readonly warnings?: readonly string[]
+}
+
+/** 删除路由的依赖：一条把活儿全包起来的函数，路由本身只管守门与回话。 */
+export interface DeleteRouteDeps {
+  /** @param sessionId - 请求点名的那条会话；目录与路径都由宿主半区自己算。 */
+  remove(sessionId: string): Promise<DeleteOutcome>
 }
 
 /**
@@ -305,6 +448,8 @@ export interface AttachmentRouteDeps {
 export interface HttpRequestLike {
   readonly method?: string
   readonly url?: string
+  /** 小写键名，Node 的口径；删会话这条路由要用 `origin` / `host` 挡跨站。 */
+  readonly headers?: Record<string, string | string[] | undefined>
 }
 
 /** 浏览器 HTTP 响应在插件处理器里用到的成员（Node `ServerResponse` 的一小块）。 */
@@ -420,6 +565,17 @@ export interface PluginContext {
   readonly attachments: AttachmentsLike
   /** 浏览器 HTTP 载体：只用 `register` 登记那条只读的附件读取路由。 */
   readonly webServer: WebServerLike
+  /**
+   * 按服务键取宿主能力。**可选依赖就这么读**：`workspaceRegistry` / `sessionPersistence`
+   * 不进 `inject`，否则没装这两样的装配会连编辑功能一起不激活
+   * （宿主自己也这么用，packages/client/ui-workspace/src/client/index.ts:287
+   * `ctx.get('productAnalytics')?.track(...)`）。
+   */
+  get(key: string): unknown
+  /** 发一条声明过的并行事件（`workspace/session-stop`）。 */
+  parallel(name: string, payload: unknown): Promise<unknown>
+  /** 问一条声明过的瀑布事件（`workspace/session-activity`）。 */
+  waterfall<T>(name: string, payload: unknown, initial: () => T | Promise<T>): Promise<T>
   /** cordis 的副作用登记：卸载时按登记顺序回收。 */
   effect(fn: () => void | (() => void), label?: string): void
 }

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session Expand",
-    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point.",
+    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. It also adds Delete session to the session menu (the log and its child sessions leave the disk; a session this DSH still holds open is refused with the reason).",
     "detail": "docs/DETAIL.md"
   }
 }

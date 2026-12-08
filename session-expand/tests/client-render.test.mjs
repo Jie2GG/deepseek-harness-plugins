@@ -112,6 +112,9 @@ const PRIMITIVES = {
   IconPlusOutlineMedium: function IconPlusOutlineMedium() {
     return null
   },
+  IconTrashOutlineRegular: function IconTrashOutlineRegular() {
+    return null
+  },
   IconCopyOutlineRegular: function IconCopyOutlineRegular() {
     return null
   },
@@ -184,10 +187,28 @@ globalThis.DataTransfer = FakeDataTransfer
 // 「没搬成」：那一排上看得见，而且仍会从替换记录里原样带上。
 const fetches = []
 const fileBytes = new Map()
-globalThis.fetch = async (input) => {
+/**
+ * 宿主半区那条删除路由的替身。默认答"删成了"；每条测试自己改 `deleteReply`：
+ * 改成 `{ok:false, code:'…'}` 验拒绝，改成 `failure:'transport'` 验断线，
+ * 改成 `notJson` 验回来的不是 JSON（旧宿主半区还没重启到新版本时就是这种）。
+ */
+let deleteReply = { ok: true }
+const deleteCalls = []
+globalThis.fetch = async (input, init) => {
   const url = String(input)
   fetches.push(url)
-  const params = new URL(url, 'http://localhost').searchParams
+  const parsed = new URL(url, 'http://localhost')
+  if (parsed.pathname === '/session-expand/delete') {
+    deleteCalls.push({ url, method: String(init?.method ?? ''), body: JSON.parse(String(init?.body ?? '{}')) })
+    if (deleteReply.failure === 'transport') throw new TypeError('failed to fetch')
+    if (deleteReply.notJson === true) return { ok: false, status: 404, json: async () => null }
+    return {
+      ok: deleteReply.ok === true,
+      status: deleteReply.ok === true ? 200 : 403,
+      json: async () => deleteReply,
+    }
+  }
+  const params = parsed.searchParams
   const data = fileBytes.get(params.get('id') ?? '')
   if (data === undefined) {
     return { ok: false, status: 403, arrayBuffer: async () => new ArrayBuffer(0) }
@@ -544,6 +565,10 @@ async function hostSend(argsText, attachments = []) {
 
 const registrations = new Map()
 const executed = []
+/** 本插件向宿主菜单服务登记的贡献（会话「…」菜单里那一行删除）。 */
+const menuRegistrations = []
+/** 宿主菜单服务那条通知条被叫到的次数与文案。 */
+const menuNotices = []
 /** 宿主被问过哪些路径的存在性（同一会话同一条路径只该问一次）。 */
 const stats = []
 /** 每条路径怎么答：present / directory / absent（默认）/ unknown / throw。 */
@@ -689,6 +714,11 @@ const ctx = {
     bind: true,
     /** 哪些 durable id 读得出字节；默认一个都不给（"取不回就不退化作图"那条路也要测）。 */
     readable: new Map(),
+    /** 删完成功后该被叫去重新拉一次清单（宿主公开的 `ISessions.refresh`）。这里数一下被叫了几次。 */
+    refreshes: 0,
+    async refresh() {
+      this.refreshes += 1
+    },
     binding() {
       if (!this.bind) return undefined
       const readable = this.readable
@@ -718,6 +748,22 @@ const ctx = {
       }
     },
   },
+  /**
+   * 宿主那份「点一个明确对象」的菜单服务（会话「…」菜单就是它）。替身只留本插件用到的两面：
+   * 登记面 `register`（返回只摘掉自己那份的 disposer，照宿主口径）与通知条 `notify`。
+   */
+  contextMenus: {
+    register(contribution) {
+      menuRegistrations.push(contribution)
+      return () => {
+        const at = menuRegistrations.indexOf(contribution)
+        if (at >= 0) menuRegistrations.splice(at, 1)
+      }
+    },
+    notify(text, success) {
+      menuNotices.push({ text, success })
+    },
+  },
   slots: {
     inject(name, build) {
       build()
@@ -742,8 +788,9 @@ const plugin = captured.factory((specifier) => {
 // 会话作用域（sessions）、发送框控制面（conversation）、补全通道（inputTriggers），
 // 还有查路径在不在的 workspaceFiles 都要显式声明。
 assert.deepEqual([...plugin.inject].sort(),
-  ['conversation', 'inputTriggers', 'locale', 'remote', 'remote.commands', 'remote.workspaceFiles',
-    'sessions', 'slots', 'uiConversation'])
+  ['contextMenus', 'conversation', 'inputTriggers', 'locale', 'remote', 'remote.commands',
+    'remote.workspaceFiles', 'sessions', 'slots', 'uiConversation'],
+  '用到的宿主服务都要显式声明：少一项 cordis 会在装配期直接抛，不会静默少功能')
 
 plugin.apply(ctx)
 
@@ -751,12 +798,19 @@ const userSeat = registrations.get('conversation.chat.node#user')
 const cancelSeat = registrations.get('conversation.input.right#session-expand.cancel')
 const dialogSeat = registrations.get('conversation.input.overlay#session-expand.overwrite-dialog')
 const dockSeat = registrations.get('conversation.input.dock#session-expand.attachments')
+/** 删除那一行的图标与确认框：图标挂在宿主的 keyed 图标槽上，确认框挂在整帧浮层座位上。 */
+const deleteSeat = registrations.get('shell.overlay#session-expand.delete-dialog')
+const deleteIconSeat = registrations.get('contextMenu.icon#session-expand.delete')
 assert.ok(userSeat !== undefined, `没有登记用户消息行座位，已登记：${[...registrations.keys()].join(', ')}`)
 assert.ok(cancelSeat !== undefined, `没有登记发送框里的取消按钮：${[...registrations.keys()].join(', ')}`)
 assert.ok(dialogSeat !== undefined, `没有登记覆盖确认弹窗：${[...registrations.keys()].join(', ')}`)
 assert.ok(dockSeat !== undefined, `没有登记发送框上方的附件联动清单：${[...registrations.keys()].join(', ')}`)
-assert.equal(registrations.size, 4, `座位登记应只有这四处，实为 ${String(registrations.size)} 处`)
+assert.ok(deleteSeat !== undefined, `没有登记删除确认弹窗：${[...registrations.keys()].join(', ')}`)
+assert.ok(deleteIconSeat !== undefined, `没有把删除那行的图标挂上宿主的 keyed 图标槽：${[...registrations.keys()].join(', ')}`)
+assert.equal(registrations.size, 6, `座位登记应只有这六处，实为 ${String(registrations.size)} 处`)
+assert.equal(deleteIconSeat.Component, PRIMITIVES.IconTrashOutlineRegular, '图标要用宿主官方那枚垃圾桶，不自己画')
 assert.equal(registeredSources.length, 1, '应当向宿主登记且只登记一个 `/` 补全源')
+assert.equal(menuRegistrations.length, 1, '会话菜单里只该由本插件加一行删除')
 
 /** 注入面的真身从这里取：宿主按会话调 faceFor，测试也照这个方式调。 */
 const faceFor = userSeat.options.inject
@@ -930,6 +984,13 @@ function freshSession(label) {
   ctx.sessions.readable.clear()
   fetches.length = 0
   fileBytes.clear()
+  // 删除这条路的替身也回到"没点过、一次都没问、删得成"的起点。
+  deleteReply = { ok: true }
+  deleteCalls.length = 0
+  menuNotices.length = 0
+  ctx.sessions.refreshes = 0
+  // 待确认那份请求也收掉：它是整页共用的一份，上一行测试点出来的不该串到下一行。
+  deleteSeat.options.inject().hooks.deleteRequest.set(null)
   refsBlocked = false
   resetComposerDoc()
   rejectBegin = false
@@ -944,6 +1005,155 @@ function freshSession(label) {
 
 /** 把发送框里此刻的"活认领"取出来（宿主提交机在 claimed 相位就是拿它执行发送的）。 */
 const activeClaim = () => liveClaim
+
+// ---- 删除会话：菜单那一行、确认框与宿主半区那条路由 -------------------------
+
+/**
+ * 宿主给一个 root 座位（`shell.overlay`）的属性：只有文案与本条目注入面平铺出来的成员，
+ * 没有 sessionId —— 确认框删的是"哪一条"由菜单那一行点中的对象决定。
+ */
+function deleteFaceProps() {
+  const face = deleteSeat.options.inject()
+  return {
+    t: (key, params) => `${key}${params === undefined ? '' : `:${JSON.stringify(params)}`}`,
+    useDeleteRequest: (selector) => selector(face.hooks.deleteRequest.getSnapshot()),
+    settleDelete: face.settleDelete,
+    removeSession: face.removeSession,
+  }
+}
+
+/** 待确认那份请求；没有就是 null。 */
+const deletePending = () => deleteSeat.options.inject().hooks.deleteRequest.getSnapshot()
+
+/** 等一轮微任务队列跑完（宿主路由那条 fetch 是异步的）。 */
+const settleMicrotasks = async () => {
+  for (let round = 0; round < 8; round += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+test('会话菜单里那一行：走宿主菜单服务的登记面，图标、危险色、排在归档之后都不自己来', () => {
+  const contribution = menuRegistrations[0]
+  assert.equal(contribution.id, 'session-expand.delete', '贡献 id 要带插件前缀，别撞宿主的')
+  assert.equal(contribution.target, 'session', '这一行是加在会话「…」菜单里的')
+  assert.ok(contribution.order > 600, `要排在宿主那颗「归档」（order 600）之后，实为 ${String(contribution.order)}`)
+  assert.equal(typeof contribution.observe, 'function', '换界面语言时要重新裁决这一行的文字')
+
+  const actions = contribution.resolve({ sessionId: 'session-gone-soon', displayTitle: '天空什么颜色' })
+  assert.equal(actions.length, 1, '这一条贡献只加一行删除')
+  const [action] = actions
+  assert.equal(action?.label, 'menuDelete', '行名要走本插件字典，不写死字面词')
+  assert.equal(action?.icon?.key, 'session-expand.delete', '图标要用宿主的 keyed 图标槽挂上去')
+  assert.equal(action?.danger, true, '破坏性动作交给宿主打红，插件不自己调一份红')
+  assert.equal(action?.separatorBefore, true, '删是最后一组动作，前面要隔开')
+  assert.equal(action?.afterContent, true, '要排在宿主自己那几行之后（跟归档同一组）')
+
+  // 点一下只是立起一次待确认：菜单一关就整个卸载，真正的框在 shell.overlay 里。
+  assert.equal(deletePending(), null, '还没点就不该有待确认')
+  action?.run()
+  assert.deepEqual(deletePending(), { sessionId: 'session-gone-soon', displayTitle: '天空什么颜色' })
+})
+
+test('删除确认框：没点删除时这一座位什么都不画，画出来用的是宿主 Modal', () => {
+  freshSession('se-delete-idle')
+  const props = deleteFaceProps()
+  assert.equal(deleteSeat.Component(props), null, '没有待确认的删除时不该渲染任何东西')
+
+  menuRegistrations[0].resolve({ sessionId: 'session-42', displayTitle: '那条不要的会话' })[0]?.run()
+  const shown = deleteSeat.Component(props)
+  assert.equal(shown?.type, PRIMITIVES.Modal, '确认框要用宿主那个 Modal：遮罩、Esc、焦点归还都归它')
+  const tree = flatDialog(shown)
+  assert.equal(tree.props.title, 'deleteTitle')
+  assert.equal(tree.props.description, 'deleteBody', '要把"删掉不能还原"讲在前面')
+  assert.equal(tree.props.tone, 'warning', '这是不可逆动作，用宿主的警示语气')
+  assert.equal(tree.props.closeLabel, 'deleteCancel')
+  const texts = textsOf(tree)
+  assert.ok(texts.includes('deleteTarget') && texts.includes('那条不要的会话'),
+    `框里要点名删的是哪一条，实为：${texts.join(' | ')}`)
+  assert.ok(buttonLabeled(tree, 'deleteCancel') !== undefined && buttonLabeled(tree, 'deleteConfirm') !== undefined,
+    '取消与删除两颗按钮都要在')
+  assert.equal(buttonLabeled(tree, 'deleteCancel').props['data-modal-autofocus'], true,
+    '初始焦点要放在安全的那颗（宿主的 data-modal-autofocus 口径）')
+})
+
+test('删除那一颗按下去：POST 走宿主半区那条路由，只点名会话 id', async () => {
+  freshSession('se-delete-post')
+  const props = deleteFaceProps()
+  menuRegistrations[0].resolve({ sessionId: 'session-42', displayTitle: '那条不要的会话' })[0]?.run()
+  const tree = flatDialog(deleteSeat.Component(props))
+  actionNamed(tree, 'delete-confirm')[0].props.onClick()
+  await settleMicrotasks()
+
+  assert.equal(deleteCalls.length, 1, '一次确认只该问宿主半区一次')
+  const [call] = deleteCalls
+  assert.equal(call?.method, 'POST', '这是一次会改状态的调用，不能是 GET')
+  assert.equal(new URL(call?.url ?? '', 'http://localhost').pathname, '/session-expand/delete',
+    '要打到本插件自己登记的那条路由')
+  assert.deepEqual(call?.body, { sessionId: 'session-42' },
+    '请求体只点一个会话 id：目录、路径都不许由界面决定')
+})
+
+test('删成了：框收掉、让宿主重新拉一次会话清单、用宿主的通知条报一句', async () => {
+  freshSession('se-delete-ok')
+  const props = deleteFaceProps()
+  menuRegistrations[0].resolve({ sessionId: 'session-42', displayTitle: '那条不要的会话' })[0]?.run()
+  const tree = flatDialog(deleteSeat.Component(props))
+  actionNamed(tree, 'delete-confirm')[0].props.onClick()
+  await settleMicrotasks()
+
+  assert.equal(deletePending(), null, '删成了要把待确认收掉，框跟着消失')
+  assert.equal(deleteSeat.Component(props), null, '这一座位这时什么都不该画')
+  assert.equal(ctx.sessions.refreshes, 1, '要用宿主公开的 refresh 让列表里的这一行走掉')
+  assert.deepEqual(menuNotices.map((notice) => notice.text),
+    ['deleteDone:{"name":"那条不要的会话"}'], '成功那一句要走宿主菜单服务自己的通知条')
+  assert.equal(menuNotices[0]?.success, true)
+})
+
+test('宿主半区拒绝：框留着不关，也不刷新清单', async () => {
+  for (const code of ['busy', 'unknown-session', 'backend-unsupported', 'location-shape', 'remove-failed']) {
+    freshSession(`se-delete-${code}`)
+    deleteReply = { ok: false, code, message: `technical detail for ${code}` }
+    const props = deleteFaceProps()
+    menuRegistrations[0].resolve({ sessionId: 'session-42', displayTitle: '那条不要的会话' })[0]?.run()
+    const tree = flatDialog(deleteSeat.Component(props))
+    actionNamed(tree, 'delete-confirm')[0].props.onClick()
+    await settleMicrotasks()
+
+    assert.notEqual(deletePending(), null, `${code} 这类拒绝不该把框关掉：用户还没看到原因`)
+    assert.ok(deleteSeat.Component(props) !== null, `${code} 时确认框要还在场上`)
+    assert.equal(ctx.sessions.refreshes, 0, `${code} 被拒之后不该去刷新会话清单`)
+    assert.deepEqual(menuNotices, [], `${code} 被拒之后不该报"已删除"那条通知`)
+  }
+})
+
+test('点「取消」或按 Esc 都不发请求：那条会话原样留着', () => {
+  freshSession('se-delete-cancel')
+  const props = deleteFaceProps()
+  menuRegistrations[0].resolve({ sessionId: 'session-42', displayTitle: '那条不要的会话' })[0]?.run()
+  const tree = flatDialog(deleteSeat.Component(props))
+  buttonLabeled(tree, 'deleteCancel').props.onClick()
+  assert.equal(deletePending(), null, '点取消要收掉待确认')
+  assert.deepEqual(deleteCalls, [], '取消这一步不该碰宿主半区')
+
+  menuRegistrations[0].resolve({ sessionId: 'session-42', displayTitle: '那条不要的会话' })[0]?.run()
+  flatDialog(deleteSeat.Component(props)).props.onClose()
+  assert.equal(deletePending(), null, '按 Esc 或点遮罩同样只是收起，不删')
+  assert.deepEqual(deleteCalls, [], '这条路也一样不该发请求')
+})
+
+test('路由不通时也说人话：断线与回来的不是 JSON 都算没删，框留着', async () => {
+  for (const broken of [{ failure: 'transport' }, { notJson: true, ok: false, status: 404 }]) {
+    freshSession('se-delete-broken')
+    deleteReply = broken
+    const props = deleteFaceProps()
+    menuRegistrations[0].resolve({ sessionId: 'session-42', displayTitle: '那条不要的会话' })[0]?.run()
+    const tree = flatDialog(deleteSeat.Component(props))
+    actionNamed(tree, 'delete-confirm')[0].props.onClick()
+    await settleMicrotasks()
+
+    assert.notEqual(deletePending(), null, '没连上宿主半区时不能假装删成了')
+    assert.equal(ctx.sessions.refreshes, 0, '没删成就不该去刷新清单')
+    assert.deepEqual(menuNotices, [], '没删成就不该报"已删除"')
+  }
+})
 
 test('普通用户消息行：正文交回宿主官方工厂，行动条用宿主官方图标与复制钩子，没有版本切换器', () => {
   const props = rowProps()

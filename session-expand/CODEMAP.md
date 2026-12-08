@@ -27,12 +27,36 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
     - 三个查询参数就是 durable 引用的原样字段 `id` / `name` / `bytes`：**名字必须照原样**，
       宿主按 `<digest>/<name>` 那条只读硬链接定位（`attachment-local/src/file-store.ts:60-66、142-183`）
     - `inject` 因此多了 `'attachments'` 与 `'webServer'` 两项：改了宿主半区要**重启实例**才生效
+  - `ctx.effect(() => ctx.webServer.register({kind:'exact', auth:'required', path: DELETE_ROUTE_PATH,
+    handler: deleteHandler({remove: (id) => deleteSession(engine(), id)})}))` → `src/session-delete.ts`
+    （`DELETE_ROUTE_PATH = '/session-expand/delete'`、`deleteHandler(deps)`、`deleteSession(deps, id)`，
+    纯逻辑另导出 `parseDeleteRequest` / `buildDeleteTree` / `artifactDirOf` / `encodeSegment` / `sameOrigin`）
+    - 为什么要这条路由：这版 DSH **没有删除会话这个动词**——存储抽象基类只有 create/open/flush/stat/list
+      （`session-persistence/src/index.ts:160-236`）、人机接口侧只有归档/置顶/改名/分叉
+      （`api/session-controller/src/index.ts` 那份 `@Remote` 清单）、唯一的 `delete` 是删工作目录
+      （`api/workspace-controller/src/index.ts:129`）、会话存储本体连退场动词都没有
+      （`core/session/src/index.ts:822-1221`：`enter()` 的 disposer 只交属主，条目表 `store` 是私有字段）
+    - 守门：**只认 POST**（405 带 `Allow`）→ **先同源**（`sameOrigin`，缺席算同源）→ **再本人**
+      （`peer.principal.kind === 'owner'`）。真机实测宿主 webServer 自己也会把跨源请求挡成非本人，
+      所以接口层那条检查只断言"被拒在门外"，先后顺序由离线门禁钉
+    - 路径**从不来自请求**：只认 `sessionId`；目录取自 `sessionPersistence.list()` 快照里后端自己算出来的
+      `location`，再核 `kind === 'jsonl'`、日志名形状 `session.v<N>.jsonl[.zstd]`、
+      **目录名必须等于该 id（或其 `encodeSegment` 形态）**、是真目录且不是符号链接
+    - 顺序：认会话 → 建删除树 → **活会话整单拒（`session-live`，排在停活之前）** → 逐条验路径 →
+      `ctx.parallel('workspace/session-stop')` → 有界窗口复查 `workspace/session-activity` +
+      `turnBoundaryOf`（`busy`）→ 先叶子后根 `rm` → 收尾 `detachSession` / `unarchiveSession` /
+      `unpinSession` → `stat` 复查有没有"又出现了"。收尾失败只降级成 `warnings`
+    - `sessionPersistence` 与 `workspaceRegistry` 是**按次 `ctx.get(...)` 取的可选依赖**（不进 `inject`）：
+      写成硬依赖会让没装它们的装配连编辑功能都不激活；取不到就回 `store-unavailable` / 记一条 warning
+    - 盘上动作（`node:fs/promises` 的 `rm` / `lstat`）只在 `src/index.ts` 里包成 `DeleteFsLike` 注入，
+      `src/session-delete.ts` 自己不 import node，便于离线整测
 - 浏览器半区：`src/client.ts` — `window.__ModuleLoader__.load({id, factory})`，factory 返回 `{inject, apply}`
   - 运行期 require：`react` 与宿主通用组件包 `@deepseek-ai/dsh-client-ui-primitives/client`
     （官方 `Button` / `Modal` / `Tooltip` / `useClipboardCopy` / 图标含 chevron 与 close）。它是模块表基座成员
     （`packages/client/web/src/platform.ts:12-19`），`<id>/client` 与裸包名解析到同一份导出
     （`packages/client/modules/src/client/manifest.ts:271-279`）；取不到就整体不激活，用户行退回宿主官方渲染
-  - **三处座位登记**（都带 `locale: NS` 与 `inject: faceFor`）：
+  - **座位登记**（会话级那四处都带 `locale: NS` 与 `inject: faceFor`；删除那两处是整帧一份的，
+    注入面是 `apply()` 里建好的 `deleteFace`）：
     1. `conversation.chat.node` + `key:'user'` + `priority:-1` → `UserRow`（接管宿主用户行）
        - 顶替宿主的 keyed 座位必须写**比宿主 0 更低的 priority**：同 key 同 priority 宿主直接抛错，
          最低的那个才渲染（`ui-slots/src/client/index.ts:815`、`SlotCore.register` 的 1286-1292）
@@ -116,6 +140,38 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
          `ui-attachment/src/FileCard.tsx:33-38` 同一口径）：**不做退化作图**，搬不成的图片也不在
          这里另画一份；预览地址仍只能走 `ctx.uiConversation.imageUrl` / `peekImageUrl`
          （`assembly.ts:390-413`，生命周期归宿主）
+    5. `shell.overlay` + `id: 'session-expand.delete-dialog'` → `DeleteDialog`（删除确认框）
+       - 为什么挂这儿：菜单一点完就整个卸载，撑不住一个比它活得更久的框；宿主自己的改名 / 归档确认框
+         也都在这个座位（`ui-workspace/src/client/index.ts:412-421`）
+       - 注入面 `DeleteFace = { hooks: { deleteRequest }, settleDelete, removeSession }`：
+         宿主把成员**平铺**成属性、`hooks` 里的源绑成 `useDeleteRequest(selector)`，
+         所以组件里只读 `props.useDeleteRequest` / `props.removeSession` / `props.settleDelete`
+       - `deleteRequest` 是**整页一份**的可观察源（`createStore<DeleteRequest | null>()`）：
+         菜单那一行的 `run` 只 `set({sessionId, displayTitle})`，删成 / 取消才 `set(null)`
+       - 框的外观全交给宿主：官方 `Modal`（`tone: 'warning'`）+ 官方 `Button`，确认那颗只加一条
+         `.dshsession-delete-action:not(:disabled) { color: var(--dsw-alias-state-error-primary) }`，
+         口径照宿主那台「删除工作目录」弹窗（`rows/WorkspaceDialogs.tsx:115-139` 与
+         `rows/WorkspaceBrowser.module.css:594-609`）；「取消」带 `data-modal-autofocus`
+       - 拒绝码 → 文案：`DELETE_REASONS` 把 `src/types.ts:DeleteCode` 每一个都映射成一次
+         字面量 `t('deleteReason…')`（写成字面量才经得起文案对账，也不会拼出字典里没有的键）；
+         字典没有这个码就退回 `deleteReasonFallback` 带上宿主给的 `message`
+    6. `contextMenu.icon` + `key: 'session-expand.delete'` → 官方 `IconTrashOutlineRegular`
+       - 宿主菜单行的图标就是这么挂的（`ui-workspace/src/client/index.ts:330-338`），
+         组件整体交给座位渲染，不在 `h(…)` 里出现
+  - **会话菜单那一行**：`ctx.effect(() => ctx.contextMenus.register({ id: DELETE_MENU_ID,
+    target: 'session', order: 700, observe: () => [ctx.locale], resolve }))`
+    - `order: 700` 排在宿主那颗「归档」（`session-actions/context-menus.tsx:81-90` 用的是 600）之后，
+      `afterContent: true` 与它同组；`separatorBefore` + `danger` 给分隔线与红色，插件不调色
+    - 行的 target 由宿主给：`{ sessionId, displayTitle }`（`ui-context-menu/src/client/types.ts:30`），
+      所以删的是"点中的那一条"，与当前显示的是哪条无关
+    - 删成之后只做两件公开的事：`ctx.sessions.refresh()`（`contract/sessions.ts:124-130`）与
+      `ctx.contextMenus.notify(t('deleteDone'), true)`（同包 `types.ts:159-164`，宿主自己的通知条）；
+      **不替宿主切视图**——被删的正是当前看着那条时，宿主的输入区会自己进入 removed 的锁定样子
+      （`ui-conversation/src/client/skeleton/InputBar.tsx:86、159-165`，实测 `contenteditable=false`）
+    - 服务与模块行都要声明：客户端 `inject` 多 `'contextMenus'`，
+      `package.json` 的 `dsh.client.inject` 多 `@deepseek-ai/dsh-client-ui-context-menu`
+    - 宿主的 legacy 座位 `sidebar.workspaces.session.menu.item` **没碰**：那一行已由菜单服务取代，
+      再挂一份会出现两行删除
 
   - **编辑怎么进发送框**（`faceFor` 里的 `armSessionEdit`，全用宿主公开门面）：
     1. `composerFor(sessionId)` = `ctx.conversation.input.for(ctx.sessions.binding(id).ctx)` → `SessionInput`
@@ -194,7 +250,11 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
 | `src/state.ts` | `EMPTY_STATE` `foldEvent()` `viewOf()` `stateSchema` `viewSchema` | 纯折叠：surface 成员表 + `turnStarts`（宿主 `turn/start` 换算）+ 真人提问登记 + 编辑记录 + **两行操作提示的身份**（`openCommands` 待配对的命令 id → `command/done` 成功才转进 `commandIds`；`wakeArmed` 时间窗内的第一条空正文 retry 转进 `wakeIds`，`turn/end` 关掉这个窗）；读数 `statuses`、`positions`（版本清单）与 `quiet`（要点名的 id）；memo 在 `viewCache`（WeakMap） |
 | `src/state.ts` | `blocksOf` `messageIdOf` `sourceKindOf` `textOf` `nonTextBlocksOf` | 事件载荷读数（只有 `user/message` 的 data 就是消息本体）；命令载荷另走 `asCommandRecord` / `commandIdOf` |
 | `src/edit.ts` | `parseRequest()` `mergedContent()` `planEdit(…, attachments)` `runEdit(…, attachments)` `refusalText()` `successText()` | 纯计划（区间/守卫/**附件合并**）+ 落账（append → flush → followup）。`mergedContent` 定块序：原附件 → 新附件 → 正文（照宿主发送框 `ui-conversation/src/client/service.ts:307`）；正文为空不写空 text 块 |
-| `src/client.ts` | `UserRow` `CancelButton` `OverwriteDialog` `contentParts` `readView` `pickVersion` `collectHides` `applyHideStyles` `writeSessionStyle` `chatNodeKey` `quietRowKeys` `stringsOf` `createStore` `faceFor` `faceOf`-族动词 `makeClaim` `editToken` `editLine` `parseEditToken` `mentionRefs` `composerFor` `chip` `applyMentionChips` `mentionPresent` `reinsertChips` `replaceAndChip` `backupOf` `restoreBackup` `linkClaims` `linkBlocks` `formatClock` `pad2` | 三处座位的渲染 + 发送框流程（含正文里 `@` 引用复原成芯片）。会话级 store 三份（`editMode` / `pendingOverwrite` / `editView`）；`faces: Map<sessionId, EditFace>`、`draftBackups`（含 `occurrences`）、`presence`（路径存在性缓存）、`disposed` 收尾标志；样式只剩一类（点名隐藏 `data-dshsession-style`）。旧的气泡编辑器、补全事件转发、菜单锚定三套都已删除 |
+| `src/attachment-route.ts` | `ATTACHMENT_ROUTE_PATH` `attachmentHandler(deps)`（内部 `parseFileRef` / `requestParams` / `sendJson` / `sendMethodNotAllowed` / `hasControlChar`） | 已入库**文件**字节交回浏览器的那条只读 GET 路由：方法限定、本人限定、三个参数逐项守卫、分块流式、第一块之前才允许改口成状态码 |
+| `src/session-delete.ts` | `DELETE_ROUTE_PATH` `deleteHandler(deps)` `deleteSession(deps, id)` `parseDeleteRequest()` `buildDeleteTree()` `artifactDirOf()` `encodeSegment()` `sameOrigin()` `sleep()`（内部 `refuse` / `detail` / `busyReason` / `inspectDir` / `isAbsoluteSafe` / `lastSegment` / `parentPath`，常量 `SETTLE_DELAYS_MS` / `LOG_FILE_PATTERN` / `MAX_SESSION_ID_LENGTH` / `MAX_BODY_LENGTH`） | 删除一条会话的全部决定：只认 id 不认路径、位置形状逐条验、活会话整单拒（`session-live`）、有界窗口复查停活、先叶子后根删、收尾降级、删完复查复活。盘上两个动作由 `src/index.ts` 注入成 `DeleteFsLike`，本模块不 import node，纯离线可测 |
+| `src/types.ts` | `SessionSnapshotLike` `SessionPersistenceLike` `WorkspaceLike` `WorkspaceRegistryLike` `DeleteFsLike` `DeleteEngineDeps` `DeleteOutcome` `DeleteRouteDeps` `DeleteCode` | 删除这条路的宿主接缝与回执形状。`DeleteCode` 是宿主半区与界面之间的**唯一暗号表**：界面按它查文案（`src/client.ts:DELETE_REASONS` 必须逐条覆盖，`client-props` 层跨文件核对） |
+| `src/client.ts` | `UserRow` `CancelButton` `OverwriteDialog` `AttachmentDock` `DeleteDialog` `contentParts` `readView` `pickVersion` `collectHides` `applyHideStyles` `writeSessionStyle` `chatNodeKey` `quietRowKeys` `stringsOf` `createStore` `faceFor` `faceOf`-族动词 `makeClaim` `editToken` `editLine` `parseEditToken` `mentionRefs` `composerFor` `chip` `applyMentionChips` `mentionPresent` `reinsertChips` `replaceAndChip` `backupOf` `restoreBackup` `linkClaims` `linkBlocks` `formatClock` `pad2` `previewText` `deleteReasonOf` `askHostDelete` `afterHostDelete` `deleteFace` | 六处登记的渲染（四处会话级座位 + 整帧的删除确认框 + keyed 图标槽）+ 发送框流程（含正文里 `@` 引用复原成芯片）+ 会话菜单里那一行删除。会话级 store 三份（`editMode` / `pendingOverwrite` / `editView`），整页一份的 `deleteRequest`；`faces: Map<sessionId, EditFace>`、`draftBackups`（含 `occurrences`）、`presence`（路径存在性缓存）、`disposed` 收尾标志；样式只剩一类（点名隐藏 `data-dshsession-style`）加删除框那两行宿主口径。旧的气泡编辑器、补全事件转发、菜单锚定三套都已删除 |
+| `src/client.ts` | `DELETE_REASONS` `DeleteReply` `DeleteRequest` `DeleteFace` `Say` | 删除这件事在界面上的三份表：待确认的形状、注入面、**拒绝码 → 那一句人话**的映射（每个码都写成一次字面量 `t('deleteReason…')`，漏一个码 `client-props` 就红） |
 
 ## 关键流程
 
@@ -331,6 +391,40 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
 取消/卸载还草稿走另一条：备份里存的是宿主 `occurrences`（剪贴板坐标，只投影真芯片），
 `setDraft(备份正文)` 之后框里没有芯片，两套坐标此刻重合，所以 `reinsertChips()` 直接照
 `offset / offset+length` 从后往前贴，`invalid` 的那枚跳过。
+
+### 删掉一条不要的会话（这一轮新增）
+
+侧栏那一行「…」→ 宿主菜单服务按 target 裁决 → 本插件的贡献给出「删除会话」（`order: 700`、
+`afterContent`、`separatorBefore`、`danger`，图标从 keyed 槽 `contextMenu.icon` 取那枚官方垃圾桶）
+→ `run` 只 `deleteRequest.set({sessionId, displayTitle})`（菜单点完就卸载，框活在那之后）
+→ `shell.overlay` 里的 `DeleteDialog` 用宿主 `Modal` 问一句 → 点「删除」才
+`fetch('session-expand/delete', {method:'POST', body:{sessionId}})`（**只交 id，不交路径**）
+→ 宿主半区 `deleteSession()`：`sessionPersistence.list()` 认会话 → `buildDeleteTree()` 算出
+「后代在前、根在后」的整树 → **树里有任何一条还活着就整单拒 `session-live`**（排在停活之前）
+→ 逐条 `artifactDirOf()` + `lstat` 验位置（不是 jsonl 后端 / 形状不对 / 符号链接都拒）
+→ 逐条 `ctx.parallel('workspace/session-stop')` → 按 `SETTLE_DELAYS_MS` 有界窗口复查
+（`workspace/session-activity` + `turnBoundaryOf`）→ 仍忙则拒 `busy`
+→ 先叶子后根 `rm(dir, {recursive:true, force:true})` → 逐条 `detachSession` + `unarchiveSession` +
+`unpinSession`（这三步失败只进 `warnings`）→ `stat` 复查，又认得就再补一条 warning
+→ 回执 `{ok, deleted, subagents, removedDirs, warnings}` 回界面
+→ `ok:true` 才收框 + `ctx.sessions.refresh()` + 宿主通知条；`ok:false` 留着框、按 `DELETE_REASONS`
+把那个码翻成当前界面语言的一句话（`role="alert"`），既不刷新也不报喜。
+
+为什么这条链有一半只能拒：**宿主没有删除会话的动词，也没有让活会话退场的动词**。
+产物删得掉（Windows 那把写锁是按路径命名的内核信号量，不拦删目录，
+`session-persistence-jsonl/src/lease.ts:1-27`），但活会话的存储条目退不下去（`enter()` 的 disposer
+只交属主，`core/session/src/index.ts:977-1009`），删了就成"产物没了、行还在"的半态。
+界面被拒时不搅动那条会话：连"请它停活"都排在活会话检查之后。
+
+删掉的是**当前正看着的那条**时不替宿主切视图，也不替宿主搬家当：本插件界面上那条路今天只会撞见
+"还活着"（这个窗口正看着它 ⇒ 必然活），当场被拒，所以现场看到的是"那一行照旧在、发送框照常能用"
+（浏览器层实测 `contenteditable=true`）。真要删掉当前这条，"离开当前会话"这件事宿主只把
+`clearMain()` 留成私有（`ui-workspace/src/client/navigation.ts:544-551`），公开的那两个动词
+（`startSession` / `openSession`）都会**另开一条会话**，插件不该替用户做这个决定。
+按宿主的接线，一旦存储条目真的退场（`session/disposed` → `api-session/removed`，
+`api/session-controller/src/index.ts:200-202`），宿主的输入区会自己进入 removed 的锁定样子
+（`InputBar.tsx:86、159-165`）——**这一条是从宿主源码读出来的，本插件界面上还没实测到过**
+（要走通它就得借那步内部能力，见下面「修改影响范围」）。
 
 ## 状态与生命周期
 
@@ -472,6 +566,32 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   正文里原有引用能不能贴回芯片（`[data-composer-chip="reference"]` 有、`[data-composer-text-ref]` 归零），
   离线替身只测得出接线形状（替身是照 `facade.ts` / `machine.ts` / `projection.ts` 的门槛写死的）。
   另外「模型重新回答」的等待判据要同时看"出现新词"与"不再深度求索中"，否则会在这一轮没收完时放行。
+- 想**删掉宿主正握着的会话**（活会话）→ 今天的答案是"删不了，整单拒"：DSH 0.2.3-alpha.3 没有
+  让存储条目退场的公开动词（`SessionStore.enter()` 的 disposer 只交属主、`AgentHandle.dispose()`
+  的文档写明那是属主的能力），实测只用 `Agent` 声明过的公开成员（`cancel` / `whenIdle` /
+  `ctx.fiber.dispose`）退不下去。要跨过"借条目上那个 `detach()`"这条内部边界必须先由用户点头；
+  真点头了只动三处：`src/index.ts` 的 `engine()` 里加回那一步、`src/session-delete.ts` 在拒之前
+  先试它并把办成的点名列进回执、界面那句 `deleteReasonLive` 换成成功话术。**别**顺手把
+  `liveOn` 那次整单拒删掉——它是"不许留半态"这条红线的守卫（产物删了而清单里那一行还在，
+  就是真机量出来的那个半态），`tests/session-delete.test.mjs` 里三条活会话检查钉的就是它。
+- 改删除的**判据或顺序**（活会话检查、路径核验、停活复查）→ 同步 `src/types.ts:DeleteCode`、
+  `src/client.ts:DELETE_REASONS`（少一个码 `client-props` 那三条跨文件核对就红）、
+  `src/client.ts` 字典里那句文案（中英两份都要）、`tests/session-delete.test.mjs`、
+  两个真机脚本里的现场核对。顺序上只有一种错法要盯：**任何"先删了再说"都会造半态**，
+  接口层"活会话被拒时目录必须还在、清单必须还在"那两条会当场红。
+- 想改成**批量删**（按时间 / 按工作区清一批）→ 别在界面侧自己凑列表：清单归宿主的 `sessionQuery`
+  与 `session/list` 管，插件只认 `sessionPersistence` 的快照；批量就是逐条 POST，
+  但每条活会话都会被单独拒（今天的行为），要批量清的是"这台 DSH 开机后没碰过"的那些存量。
+  真要加批量路由记得串行发（宿主的账本写在同一条域写链上，并发摘账本只会互相挤）。
+- 删除那条路由属于**宿主半区** → 改了必须**重启实例**才生效（不重启就是 404 或旧行为，
+  接口层那几条当场红，很容易被误判成插件逻辑错）；只改浏览器半区与样式则 `pnpm run build`
+  再刷新页面即可（两种改法本轮都实测过）。
+- 想再往会话菜单加一行、或换图标 → 只用 `ctx.contextMenus.register` 与 keyed 槽 `contextMenu.icon`，
+  **别**去挂 legacy 座位 `sidebar.workspaces.session.menu.item`（那份已被菜单服务取代，两处都挂
+  会出现两行删除）；要排在宿主那几行之后就用比 600（「归档」）更大的 order。新用到 `contextMenus`
+  服务必须同时加 `src/client.ts` 的 `inject` 与 `package.json` 的 `dsh.client.inject`
+  （缺后者的话页面模块表里没那一行，服务永远不存在，整个浏览器半区不激活 ——
+  `api-e2e.mjs` 会核对来路清单）。
 
 ## 测试位置
 
@@ -495,6 +615,23 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   连接的取消信号带上、分块按序拼回原字节、`content-length` 照引用报且 `cache-control` 带
   `immutable`、零字节文件也算读成、第一块就拿不到时改口 500、开流之后才失败就断掉响应不再补 JSON、
   客户端已取消时不记 500。
+- `tests/session-delete.test.mjs` — 删除这件事本身（30 项，全靠假宿主，不起 DSH）。
+  替身把宿主那几样接缝做成可控开关：清单里有哪些会话（`snapshots`）、谁活着（`live`）、
+  谁有一个没收口的轮（`running`）、哪家还有活（`activity`）、停不停得下来（`stopKeepsRunning`）、
+  盘上哪条是真目录 / 符号链接 / 不存在（`dirs`）、哪一次 `rm` 要抛错（`removeThrows`）、
+  哪几个收尾动词要假装失败（`missing: ['detach'|'unarchive'|'unpin']`）、删完 `stat` 还认不认得（`statAfter`）。
+  钉的是"什么时候坚决不删"：守门先后（非 POST → 405 + `Allow`；先同源再本人；两条都不问引擎）、
+  跨源只比 host:port（不带 `Origin` 算同源，只换协议不算外站，端口不同才算）、
+  请求体只认一个形状合适的 id（带斜杠与控制字符、超长、空、非对象各自 400）、
+  服务层的拒绝回 200 而不是 HTTP 错误、引擎自己抛意外也收成一条 `internal-failed`
+  （不让一次删除在浏览器控制台里冒成 error）、没装存储 / 清单读不出都拒且不碰盘、
+  **活会话整单拒排在停活与验路径之前**（一条都不许多做：不停手、不问活、不验路径、不删、不摘账本）、
+  一棵树里有一条活着就整棵不删、子会话不单独删、位置形状不对一律不碰盘也不停活、
+  请了停活按有界窗口复查（`wait` 被叫过）仍忙则拒并把"什么在跑"写进原因、
+  删一半失败时说清已删与剩余且不动账本、产物已没了收尾失败只降级成 `warnings`、
+  没给工作目录登记处时把"账本没清"说明白、删完清单又认得它就点名"又出现了"、
+  多个会话共用一个库文件的后端整单拒、`parentSession` 串成环不死循环、
+  `encodeSegment` 与宿主的目录编码一致。路由与引擎之间只传 id，路径全在半区自己算。
 - `tests/client-copy.test.mjs` — 客户端用到的 `t()` 键与中英字典双向对账 + 经典脚本形状约束 +
   CSS 变量白名单（`--dsw-alias-*` / `--dsw-radius-*` / `--dsh-content-font-*` / `--dsh-composer-*`，
   本轮起再放行 `--dsw-specific-*` —— 宿主那颗加号的底色就在这一族）；现在钉的是「取消那颗的**底色**用
@@ -600,7 +737,7 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   断言替换记录被宿主接受、`deriveMessages()` 只剩「A → 模型 A → 改后的 B」、原记录仍在流水账里、
   `foldEvent` 的成员表与 `session.surface.nodes` / `foldSurface` 逐次对齐；读数里的块序按
   「附件在前、正文在后」断言。
-- `tests/live/api-e2e.mjs` — 真机接口层（现 62 项）：新建会话 → 发问 → 用界面同一份形状
+- `tests/live/api-e2e.mjs` — 真机接口层（现 80 项）：新建会话 → 发问 → 用界面同一份形状
   （`{"seq":…,"text":"…"}` + `submittedAttachments` 一张 1×1 PNG）跑 `/edit-message` →
   核对宿主收下带附件的命令、图片被落成 durable 附件、替换记录块序、区间与 `sourceEventSeqs`、
   模型重新回答、追问只记得新内容、读数 `statuses`/`quiet`/`positions` 与日志逐条对账；
@@ -626,7 +763,7 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 84 项，`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 109 项，`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →

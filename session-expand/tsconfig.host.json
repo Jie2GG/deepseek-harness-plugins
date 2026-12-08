@@ -26,6 +26,8 @@
     "src/index.ts",
     "src/state.ts",
     "src/edit.ts",
+    "src/attachment-route.ts",
+    "src/session-delete.ts",
     "src/types.ts"
   ]
 }

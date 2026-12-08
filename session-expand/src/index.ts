@@ -21,9 +21,18 @@
  *   已入库文件没有任何 durable→浏览器 的取回接口（也没有附件 GET 路由）。
  *   于是我们只用公开能力补这一趟运输：路由要求本人连接，读取由宿主的 `readFileStream`
  *   校验摘要与字节数，细节与依据见 src/attachment-route.ts 的头注。
+ * - `ctx.webServer.register(...)` 的第二条路由 `POST /session-expand/delete`：把一条会话删掉。
+ *   为什么要插件自己删：**这版 DSH 没有删除会话这个动词**（存储侧只有 create/open/flush/stat/list，
+ *   人机接口侧只有归档/置顶/改名/分叉，唯一的 `delete` 是删工作目录）。这条路由只认宿主自己给的
+ *   产物位置（`ctx.sessionPersistence` 快照里的 `location`），先请宿主停活（声明事件
+ *   `workspace/session-stop`）、再删盘、最后用 `ctx.workspaceRegistry` 的公开动词收尾
+ *   （`detachSession` / `unarchiveSession` / `unpinSession`）。附件与投影缓存这两处宿主自己的
+ *   家当一律不碰（没有公开的删除动词，删错比留着更糟），细节与全部依据见 src/session-delete.ts 头注。
  *
  * @module @jie2gg/dsh-plugin-session-expand
  */
+
+import { lstat, rm } from 'node:fs/promises'
 
 import {
   EMPTY_STATE, foldEvent, stateSchema, viewOf, viewSchema,
@@ -32,9 +41,13 @@ import {
   parseRequest, refusalText, runEdit, successText,
 } from './edit.ts'
 import { ATTACHMENT_ROUTE_PATH, attachmentHandler } from './attachment-route.ts'
+import {
+  DELETE_ROUTE_PATH, deleteHandler, deleteSession, sleep,
+} from './session-delete.ts'
 import { EDIT_COMMAND_NAME } from './types.ts'
 import type {
   CommandResult, EditState, PluginContext, SessionLike, SessionEditView,
+  DeleteFsLike, SessionPersistenceLike, WorkspaceRegistryLike,
 } from './types.ts'
 
 /** 插件 id；与 cordis.patch.yml 里的行 id 一致。 */
@@ -45,6 +58,12 @@ export const name = 'session-expand'
  * `cannot get property "..." without inject`，不会静默少功能。
  * 后两项只服务一件事：把已入库的**文件**字节交回浏览器（`attachments.readFileStream`
  * 读、`webServer.register` 登记那条只读路由），依据见 src/attachment-route.ts 头注。
+ *
+ * 删除会话要用的 `sessionPersistence` 与 `workspaceRegistry` **刻意不进这份清单**：
+ * 它们只在用户点「删除」那一刻才需要，写成硬依赖会让没装这两样的装配连编辑功能都不激活。
+ * 所以走 `ctx.get(...)` 按次取，取不到就在回执里如实报 `store-unavailable`
+ * （宿主自己也这么用可选依赖：packages/client/ui-workspace/src/client/index.ts:287
+ * `ctx.get('productAnalytics')?.track(...)`）。
  */
 export const inject = ['sessionProjections', 'commands', 'agents', 'sessions', 'attachments', 'webServer']
 
@@ -125,4 +144,75 @@ export async function apply(ctx: PluginContext): Promise<void> {
     path: ATTACHMENT_ROUTE_PATH,
     handler: attachmentHandler({ attachments: ctx.attachments }),
   }), `session-expand: GET ${ATTACHMENT_ROUTE_PATH}`)
+
+  // —— 删除会话：引擎要的每样宿主能力都在这里包成窄函数，src/session-delete.ts 自己不碰 ctx ——
+
+  /** 盘上动作：只用到两个动作，不存在算"没痕迹"而不是算失败。 */
+  const deleteFs: DeleteFsLike = {
+    removeDir: (path) => rm(path, { recursive: true, force: true }),
+    inspect: async (path) => {
+      try {
+        const info = await lstat(path)
+        return { symbolic: info.isSymbolicLink(), directory: info.isDirectory() }
+      } catch (error: unknown) {
+        if ((error as { code?: string }).code === 'ENOENT') return undefined
+        throw error
+      }
+    },
+  }
+
+  /**
+   * 这条会话有没有一个还没收口的轮。**不引第三方判断**：用的就是编辑功能一直在用的那把
+   * 权威尺子 `ctx.agents.turnBoundaryOf(...).openTurnStartSeq`（宿主给的"这一轮还没关"）。
+   */
+  const openTurn = (id: string): boolean => {
+    const session = ctx.sessions.get(id)
+    if (session === undefined) return false
+    try {
+      return ctx.agents.turnBoundaryOf(session).openTurnStartSeq !== null
+    } catch {
+      // 拿不到判断就当没有开轮：停活之后的复查还会兜一遍。
+      return false
+    }
+  }
+
+  /** 每次调用都现取一次可选服务：装配顺序不该由我们假设。 */
+  const engine = () => ({
+    persistence: ctx.get('sessionPersistence') as SessionPersistenceLike | undefined,
+    registry: ctx.get('workspaceRegistry') as WorkspaceRegistryLike | undefined,
+    live: (id: string) => ctx.sessions.get(id) !== undefined,
+    openTurn,
+    // 宿主的"这家还有活吗"瀑布事件：归档用的就是它（packages/workspace/workspace/src/index.ts:399-402）。
+    activity: async (id: string) => {
+      const answer = await ctx.waterfall<unknown>(
+        'workspace/session-activity', { sessionId: id }, () => Promise.resolve([]),
+      )
+      if (!Array.isArray(answer)) return []
+      return answer
+        .map((entry) => String((entry as { kind?: unknown })?.kind ?? ''))
+        .filter((kind) => kind !== '')
+    },
+    // 宿主的"请停掉这家"并行事件：归档 stopActivity 走的就是它
+    // （packages/workspace/workspace/src/index.ts:513 起，各家的 archive-admission 都监听这一条）。
+    stop: async (id: string) => {
+      await ctx.parallel('workspace/session-stop', { sessionId: id })
+    },
+    // 这里**不设**"让活会话退场"这一步：宿主没把这件事交成公开动词——存储条目的 disposer 只在
+    // 属主手里（packages/core/session/src/index.ts:977-1009，调它的是 agentLoop 的建场流程，
+    // 见 packages/core/agent-loop/src/index.ts:627），`AgentHandle.dispose()` 的文档也写明那是属主
+    // 的能力（packages/core/agent/src/index.ts:158-173）。真机试过只用公开成员（Agent 的
+    // cancel / whenIdle / ctx.fiber.dispose，packages/core/agent/src/runtime-types.ts:191-221）：
+    // 条目没下去，产物删掉了清单里那一行却还留着，成了半态。所以活会话一律由删除引擎在动手之前
+    // 整单拒掉（code `session-live`），要不要跨过那条内部边界由用户另定，插件不自己决定。
+    fs: deleteFs,
+    wait: sleep,
+  })
+
+  // 这条路由会毁数据，所以守门比只读那条更严：POST、本人、同源，逐条见 src/session-delete.ts。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    auth: 'required',
+    path: DELETE_ROUTE_PATH,
+    handler: deleteHandler({ remove: (id) => deleteSession(engine(), id) }),
+  }), `session-expand: POST ${DELETE_ROUTE_PATH}`)
 }

@@ -4,7 +4,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "Edits a message you already sent: the edited text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point.",
+  "description": "Edits a message you already sent, and deletes the sessions you no longer want: the edited text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point.",
   "keywords": [
     "dsh",
     "dsh-bundle",
@@ -12,7 +12,8 @@
     "conversation",
     "message",
     "edit",
-    "rewind"
+    "rewind",
+    "delete"
   ],
   "license": "Apache-2.0",
   "repository": {
@@ -81,7 +82,8 @@
         "@deepseek-ai/dsh-client-ui-chat",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-api-session-controller",
-        "@deepseek-ai/dsh-client-ui-input-trigger"
+        "@deepseek-ai/dsh-client-ui-input-trigger",
+        "@deepseek-ai/dsh-client-ui-context-menu"
       ]
     }
   }

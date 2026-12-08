@@ -11,7 +11,8 @@
  * 用法：
  *   node tests/live/api-e2e.mjs --url "http://127.0.0.1:PORT/?token=…"
  * `--url` 直接用 DSH 启动时打印的那一行「dsh web: http://…?token=…」整条。
- * 可选 `--keep` 保留它新建的会话（默认也保留：本脚本不删会话）。
+ * 本脚本会为验收另建一条一次性会话并**真的把它删掉**（这是「删除会话」那条路由的现场核对：
+ * 清单里没了、盘上产物目录也没了、过几秒还没复活）；主线那条会话照旧留着。
  *
  * 这条脚本会真发模型请求（三次），所以它不在离线门禁里；接口形状核对
  * packages/api/session-controller/src/types.ts（`SessionPageRequest.address`、`SessionPromptRequest`）
@@ -19,6 +20,9 @@
  *
  * @module tests/live/api-e2e
  */
+
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 
 const argv = process.argv.slice(2)
 const at = argv.indexOf('--url')
@@ -389,6 +393,8 @@ if (carriedId !== '') {
 // 实例没重启过就还是老样子，这几项会当场红（文件字节的真实往返由浏览器层用真 txt 验）。
 const ROUTE = '/session-expand/attachment'
 const GHOST_ID = `sha256:${'0'.repeat(64)}`
+/** 一条形状对、但这台机器上没有的会话 id：拿来验"认不出就拒"，不拿它真删东西。 */
+const ID_GHOST = 'session-dead0000-0000-4000-8000-000000000000'
 const refQuery = (id, name, bytes) => `id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}&bytes=${String(bytes)}`
 const unauthed = await fetch(`${origin}${ROUTE}?${refQuery(GHOST_ID, 'a.txt', 1)}`, { redirect: 'manual' })
 check('没登录的连接在这条路由上被 webServer 挡在外面（不是 200）',
@@ -414,6 +420,187 @@ const ghost = await fetch(`${origin}${ROUTE}?${refQuery(GHOST_ID, 'a.txt', 1)}`,
 const ghostBody = await ghost.text()
 check('形状对但存储里没这件：答 500 说明读失败，不返回一份假字节',
   ghost.status === 500 && ghostBody.includes('attachment_read_failed'), `HTTP ${String(ghost.status)}：${ghostBody.slice(0, 120)}`)
+
+// ---- 删除会话那条路由：先验守门，再真删一条刚建好的会话，并到现场去核对盘上没了 ----
+const DELETE_API = '/session-expand/delete'
+/** 打一次这条路由；`cookie:false` 用来验没登录的连接进不来。 */
+const postDelete = async (body, options = {}) => {
+  const headers = { 'content-type': 'application/json' }
+  if (options.cookie !== false) headers.cookie = cookie
+  for (const [name, value] of Object.entries(options.headers ?? {})) headers[name] = value
+  const method = options.method ?? 'POST'
+  // GET 这条要单独走：fetch 不允许 GET 带请求体（真宿主的守门正是在方法那一步就收手）。
+  const withBody = method !== 'GET' && method !== 'HEAD'
+  const response = await fetch(`${origin}${DELETE_API}`, {
+    method,
+    headers,
+    ...(withBody ? { body: options.raw ?? JSON.stringify(body ?? {}) } : {}),
+    redirect: 'manual',
+  })
+  const text = await response.text()
+  let payload = null
+  try {
+    payload = JSON.parse(text)
+  } catch { /* 回来的不是 JSON 时让断言去说这件事 */ }
+  return { status: response.status, allow: response.headers.get('allow') ?? '', text, payload }
+}
+
+const anonDelete = await postDelete({ sessionId: ID_GHOST }, { cookie: false })
+check('删除这条路由也要先过鉴权：没登录的连接进不来',
+  anonDelete.status === 401 || anonDelete.status === 403 || anonDelete.status >= 300, `HTTP ${String(anonDelete.status)}`)
+const getDelete = await postDelete({}, { method: 'GET' })
+check('删除只认 POST：拿 GET 去点它得吃 405，并带上 Allow',
+  getDelete.status === 405 && getDelete.allow.includes('POST'), `HTTP ${String(getDelete.status)} allow=${getDelete.allow || '(空)'}`)
+const emptyBody = await postDelete(undefined, { raw: '' })
+check('空请求体直接拒：连会话 id 都没点名，不去猜',
+  emptyBody.status === 400 && emptyBody.text.includes('body-invalid'), `HTTP ${String(emptyBody.status)}：${emptyBody.text.slice(0, 120)}`)
+const pathyBody = await postDelete({ sessionId: 'session-1/../secret' })
+check('id 里带路径分隔符就拒：这条路由不接收路径',
+  pathyBody.status === 400 && pathyBody.text.includes('session-id-invalid'), `HTTP ${String(pathyBody.status)}：${String(pathyBody.text).slice(0, 120)}`)
+const crossSite = await postDelete({ sessionId: ID_GHOST }, { headers: { origin: 'http://evil.example' } })
+// 真机上这条只保证"被拒在门外"：具体报 cross-origin 还是 forbidden，取决于宿主 webServer
+// 先把哪一层判掉（Node 侧 fetch 还会自己补一个 Origin）。判定顺序本身由离线门禁钉死：
+// tests/session-delete.test.mjs 里那条「先验来路再验身份」。
+check('别的地方的页面 POST 过来会被拒在门外（403）',
+  crossSite.status === 403 && (crossSite.text.includes('cross-origin') || crossSite.text.includes('forbidden')),
+  `HTTP ${String(crossSite.status)}：${crossSite.text.slice(0, 120)}`)
+const unknownDelete = await postDelete({ sessionId: ID_GHOST })
+check('认不出这条会话：200 加一句拒绝（那是界面该显示的答案，不是 HTTP 错误）',
+  unknownDelete.status === 200 && unknownDelete.payload?.ok === false && unknownDelete.payload?.code === 'unknown-session',
+  `HTTP ${String(unknownDelete.status)}：${unknownDelete.text.slice(0, 120)}`)
+
+/**
+ * 会话产物在盘上的目录：按 id 去宿主的 sessions 根下找（项目目录名由宿主自己编码，测试不去猜）。
+ * 这里**只是核对现场**——插件本身从不拼这个路径，它只认宿主 `sessionPersistence` 快照给的位置。
+ */
+const sessionsRoot = process.env.DSH_SESSIONS_ROOT ?? 'D:\\dsh-test\\deepseek-harness-home\\sessions'
+const artifactDir = (id) => {
+  try {
+    for (const project of readdirSync(sessionsRoot, { withFileTypes: true })) {
+      if (!project.isDirectory()) continue
+      const dir = join(sessionsRoot, project.name, id)
+      if (existsSync(dir)) return dir
+    }
+  } catch { /* 读不到根目录就当作没有 */ }
+  return ''
+}
+
+// 建一条一次性的会话：发一句话让它把日志落到盘上（还没落库的空白会话没有产物可删），
+// 再取消那一轮，别把验收拖成等模型跑完。它同时是"活着的一条会话"——
+// 删掉它正好撞在本功能唯一那条不确定的边界上。
+async function spawnDoomed(tag) {
+  const createdDoomed = await call('session', 'create', { request: { cwd: 'D:/dsh-test' } })
+  const doomedId = createdDoomed?.sessionId
+  if (typeof doomedId !== 'string') {
+    check(`为验收另建了一条一次性会话（${tag}）`, false, brief(createdDoomed))
+    return null
+  }
+  await call('session', 'prompt', {
+    request: {
+      requestId: `e2e-${tag}-${Math.random().toString(36).slice(2, 8)}`,
+      sessionId: doomedId,
+      mode: 'queue',
+      content: [{ type: 'text', text: '只回答两个字：好的' }],
+    },
+  })
+  await settleSoon(doomedId)
+  const listedBefore = await call('session', 'list', { _request: {} })
+  const row = (listedBefore?.items ?? []).find((item) => item.sessionId === doomedId)
+  const dir = artifactDir(doomedId)
+  check(`一次性会话已落盘、在清单里、也还活着（${tag}：删除要有靶子）`,
+    row !== undefined && row.agentAvailable === true && dir !== '',
+  `agentAvailable=${String(row?.agentAvailable)}｜目录 ${dir.slice(-56)}`)
+  return { doomedId, dir }
+}
+
+/** 清单里到底还有没有这条；宿主的清单有自己的缓存，最多等 15 秒。 */
+async function stillListed(id, wantGone) {
+  for (let round = 0; round < 30; round += 1) {
+    const listed = await call('session', 'list', { _request: {} })
+    const gone = !(listed?.items ?? []).some((item) => item.sessionId === id)
+    if (gone === wantGone) return gone
+    await new Promise((resolve) => {
+      setTimeout(resolve, 500)
+    })
+  }
+  const listed = await call('session', 'list', { _request: {} })
+  return !(listed?.items ?? []).some((item) => item.sessionId === id)
+}
+
+// —— 现场一：删一条**活着**的会话（界面上今天就会撞到这个）——
+const liveCase = await spawnDoomed('del-live')
+if (liveCase !== null) {
+  const { doomedId, dir } = liveCase
+  const refused = await postDelete({ sessionId: doomedId })
+  check('活会话整单拒：回执给出 session-live，并点名是哪一条',
+    refused.status === 200 && refused.payload?.ok === false && refused.payload?.code === 'session-live'
+    && (refused.payload?.liveOn ?? []).includes(doomedId), refused.text.slice(0, 200))
+  check('活会话整单拒：现场核对产物目录还在（"删了一半"那种状态不许出现）',
+    dir !== '' && existsSync(dir), dir.slice(-56))
+  check('活会话整单拒：清单里这一行照旧在（没删成就不动用户的会话）',
+    (await stillListed(doomedId, false)) === false, '这一行反而不见了')
+  // 拒掉之后这条会话还得照常用：这一步排在"请它停活"之前，不该留下任何扰动。
+  const stillUsable = await call('session', 'state', { request: { sessionId: doomedId } })
+  check('活会话被拒之后照样能接着用（宿主状态读得出、也没被打断）',
+    stillUsable !== null && stillUsable !== undefined && stillUsable.running === false,
+  brief({ running: stillUsable?.running, openState: stillUsable?.openState }))
+}
+
+// —— 现场二：删一条**冷的**会话（这台 DSH 现在没握着它）——
+// 冷不冷只能由宿主半区判（它看得见 ctx.sessions.get），所以这里从盘上的存量里逐条试：
+// 撞上活的就按 session-live 换下一条，直到删成一条为止。宿主的会话索引在重启之后会不会把存量都列出来
+// 是宿主自己的事，这条用例不依赖清单——只依赖"盘上有一条这台进程没握着的会话"。
+const leftoverDirs = (() => {
+  try {
+    const found = []
+    for (const project of readdirSync(sessionsRoot, { withFileTypes: true })) {
+      if (!project.isDirectory()) continue
+      for (const session of readdirSync(join(sessionsRoot, project.name), { withFileTypes: true })) {
+        if (!session.isDirectory() || !session.name.startsWith('session-')) continue
+        const id = session.name
+        if (id === sessionId || id === liveCase?.doomedId) continue
+        found.push({ id, dir: join(sessionsRoot, project.name, id) })
+      }
+    }
+    return found
+  } catch {
+    return []
+  }
+})()
+check('盘上有存量会话可当冷删除的靶子', leftoverDirs.length > 0, `找到 ${String(leftoverDirs.length)} 条`)
+let coldDone = null
+const coldRefused = []
+// 逐条试到删成为止：撞上活的（这台进程今天打开过的）就按 session-live 换下一条。
+for (const target of leftoverDirs) {
+  const deleted = await postDelete({ sessionId: target.id })
+  if (deleted.payload?.code === 'session-live') {
+    // 这条还活在这台进程里：换下一条。这个分支本身就是现场一量到的那条边界。
+    coldRefused.push(target.id)
+    continue
+  }
+  check('冷会话删得成：宿主半区答成功、点名删掉了它、也拿走了产物目录',
+    deleted.status === 200 && deleted.payload?.ok === true
+    && (deleted.payload?.deleted ?? []).includes(target.id) && Number(deleted.payload?.removedDirs ?? 0) >= 1,
+    `HTTP ${String(deleted.status)}：${deleted.text.slice(0, 200)}`)
+  check('冷会话删完现场核对：产物目录真的从盘上没了', !existsSync(target.dir), target.dir.slice(-56))
+  await new Promise((resolve) => {
+    setTimeout(resolve, 3_000)
+  })
+  check('冷会话删完过几秒也没复活', !existsSync(target.dir), target.dir.slice(-56))
+  const again = await postDelete({ sessionId: target.id })
+  check('重复删同一条：回一句找不到，不会当成功',
+    again.status === 200 && again.payload?.ok === false && again.payload?.code === 'unknown-session',
+    again.text.slice(0, 120))
+  coldDone = target
+  break
+}
+  check('存量里的冷会话删成了恰好一条（界面上「删掉不要的会话」这条路是通的）',
+    coldDone !== null,
+    `存量 ${String(leftoverDirs.length)} 条，其中 ${String(coldRefused.length)} 条还活在这台进程里被拒`)
+
+const mainStill = await call('session', 'list', { _request: {} })
+check('只删了那条冷会话：本次验收的主会话还在清单里',
+  (mainStill?.items ?? []).some((item) => item.sessionId === sessionId), brief(sessionId))
 
 // 浏览器半区：宿主要把插件的 client.js 排进页面的模块表，界面才可能长出「编辑」入口。
 const page = await fetch(`${origin}/`, { headers: { cookie } })

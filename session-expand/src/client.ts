@@ -68,6 +68,17 @@
  *      笔画用宿主主题的错误色。
  *    - 刷新：宿主的草稿留存会把芯片带回来，`resolveClaim` 问到我们的 `matchClaim`，
  *      按 token 里的序号重新认领，编辑态照旧（备份丢了，取消就只剩清空）。
+ * 8. 顺手也给会话列表加了一行「删除会话」：坐在宿主自己的会话「…」菜单里
+ *    （`ctx.contextMenus.register({ target: 'session' })`，宿主那几行的同一份扩展点），
+ *    图标走宿主的 keyed 图标槽 `contextMenu.icon`，破坏性的红色由宿主自己的 `danger` 口径给。
+ *    点它只立起一次「待确认」，真正的确认框长在整帧浮层座位 `shell.overlay`——菜单点完就整个卸载，
+ *    撑不住一个要比它活得更久的弹窗（宿主自己的改名/归档确认框也是这么分的，
+ *    packages/client/ui-workspace/src/client/index.ts:412-421）。
+ *    确认框用宿主的 `Modal` + `Button`，那颗「删除」照宿主「删除工作目录」弹窗的口径：
+ *    还是描边按钮，只把文字染成主题错误色（rows/WorkspaceDialogs.tsx:115-139 与
+ *    rows/WorkspaceBrowser.module.css:594-609）。为什么非得插件自己删：这版 DSH **没有删除会话这个动词**
+ *    （存储侧只有 create/open/flush/stat/list，人机接口侧只有归档/置顶/改名/分叉），
+ *    所以这一下走宿主半区那条 `POST /session-expand/delete`，依据与全部取舍见 src/session-delete.ts 头注。
  *
  * 状态从宿主来：版本清单、有效成员、轮数与退出条数都读宿主投影 `sessionEdit` 的读数
  * （`useProjection`），浏览器不自己折叠事件。
@@ -96,12 +107,15 @@ window.__ModuleLoader__.load({
     const {
       Button, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular,
       IconCloseOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular, IconPlusOutlineMedium,
+      IconTrashOutlineRegular,
       Modal, Tooltip, useClipboardCopy,
       FileTypeIcon, fileExtension, fileSizeText,
     } = require('@deepseek-ai/dsh-client-ui-primitives/client') as {
       Button: any
       /** 取消那颗的笔画：就用宿主那颗加号的同一枚官方字形，转 45° 当 ✕（推导见 CSS 那一大段）。 */
       IconPlusOutlineMedium: any
+      /** 删除这一行右边的垃圾桶：宿主自己那几行破坏性动作用的就是这一枚官方字形。 */
+      IconTrashOutlineRegular: any
       IconCheckOutlineRegular: any
       IconChevronLeftOutlineRegular: any
       IconChevronRightOutlineRegular: any
@@ -168,6 +182,19 @@ window.__ModuleLoader__.load({
     /** 发送框上方那条附件联动清单在 `conversation.input.dock` 里的格子键（宿主的 TodoDock 坐在 order 0）。 */
     const ATTACHMENT_CELL_ID = 'session-expand.attachments'
     /**
+     * 会话「…」菜单里那颗删除行的贡献 id，同时兼作 `contextMenu.icon` 那枚 keyed 图标槽的键
+     * （宿主那一行的图标就是这么挂的：ui-workspace/src/client/index.ts:330-349 用
+     * `{ key: 'workspace.delete' }` + 同名 keyed 槽）。
+     */
+    const DELETE_MENU_ID = 'session-expand.delete'
+    /** 删除确认弹窗在 `shell.overlay` 座位里的格子键（宿主的改名/归档确认弹窗也长在这，见 contract/slots.ts）。 */
+    const DELETE_CELL_ID = 'session-expand.delete-dialog'
+    /**
+     * 宿主半区那条删除路由。**文档相对**写法，与 `ATTACHMENT_ROUTE` 同一个理由
+     * （见 src/attachment-route.ts:40-46），挂在子路径下时也接得上。
+     */
+    const DELETE_ROUTE = 'session-expand/delete'
+    /**
      * 允许被"按轮次隐藏"的行类别：都是一次分支里专属的内容行。
      * 宿主的系统提示、继承历史不在这个名单里，不按轮次批量收起，
      * 这样宿主默认会话的骨架不会因为我们切换版本而少东西。
@@ -232,6 +259,31 @@ window.__ModuleLoader__.load({
         sendBusy: '上一条正在发送，等它发完再编辑。',
         editFailed: '这次编辑没有生效。',
         commandUnresolved: '编辑命令没有执行（可能被别的操作抢先，或这条提问已经不在了）。',
+        // —— 删除会话：菜单那一行 + 确认框 + 每种拒绝的一句话（宿主半区只回 code，话在这里说）。——
+        menuDelete: '删除会话',
+        deleteTitle: '删除会话',
+        deleteBody: '删除会把这条会话从电脑上拿走：记录、它名下的子会话都一起没了，删掉之后没法还原。它正在跑的活会先停下来。',
+        deleteTarget: '要删掉的会话',
+        deleteConfirm: '删除',
+        deleteCancel: '取消',
+        deletePending: '正在删除…',
+        deleteDone: '已删除会话「{name}」',
+        deleteReasonBusy: '这条会话里还有停不下来的活，先等它收手再删。',
+        deleteReasonLive: '这条会话还开在这台 DSH 的内存里（这个窗口正看着它，或它今天被打开过），删不了。想让它从列表里消失可以先归档，等 DSH 重启之后再删。',
+        deleteReasonUnknown: '找不到这条会话，可能已经删过了。',
+        deleteReasonSubagent: '这是别人派出来的子会话；删掉派它出来的那条就会一起带走。',
+        deleteReasonBackend: '这台 DSH 的会话存储不是插件能安全删除的那种（多个会话共用一个文件），这次一个字都没删。',
+        deleteReasonLocation: '这条会话在盘上的位置对不上号，为了不出意外，这次一个字都没删。',
+        deleteReasonRemove: '盘上没删干净；已经拿走的部分不会回来，再删一次或重启 DSH 后再试。',
+        deleteReasonStop: '停不下这条会话正在跑的活，这次一个字都没删。',
+        deleteReasonStore: '这台 DSH 没给出会话存储，删除用不了。',
+        deleteReasonList: '读不出会话清单，这次一个字都没删。',
+        deleteReasonForbidden: '只有本人的连接能删会话。',
+        deleteReasonOrigin: '这条删除请求不是同一个站点发来的，没删。',
+        deleteReasonInvalid: '这条删除请求没被接受，没删。',
+        deleteReasonInternal: '插件在删除这一步自己出了意外，没删。',
+        deleteReasonTransport: '没连上宿主的删除接口（刷新页面，或确认 DSH 已经重启后再试）。',
+        deleteReasonFallback: '这次删除没成功：{detail}',
       },
       en: {
         edit: 'Edit',
@@ -264,6 +316,32 @@ window.__ModuleLoader__.load({
         sendBusy: 'A message is still being sent — wait for it before editing.',
         editFailed: 'The edit did not land.',
         commandUnresolved: 'The edit command did not run (it may have been superseded, or the prompt is gone).',
+        // —— Delete session: the menu row, the confirmation, and one sentence per refusal
+        //    (the Host half answers with a code only; the wording lives here). ——
+        menuDelete: 'Delete session',
+        deleteTitle: 'Delete session',
+        deleteBody: 'Deleting takes this session off the machine: its log and every child session under it go with it, and there is no undo. Anything it is still running gets stopped first.',
+        deleteTarget: 'Session to delete',
+        deleteConfirm: 'Delete',
+        deleteCancel: 'Cancel',
+        deletePending: 'Deleting…',
+        deleteDone: 'Deleted session “{name}”',
+        deleteReasonBusy: 'This session still has work that will not stop — wait for it before deleting.',
+        deleteReasonLive: 'This session is still held in this DSH process (this window has it open, or it was opened since DSH started), so it cannot be deleted yet. Archive it to get it out of the list, or delete it after restarting DSH.',
+        deleteReasonUnknown: 'That session is gone; it may already have been deleted.',
+        deleteReasonSubagent: 'That is a child session someone else spawned; delete the session that spawned it and this one goes too.',
+        deleteReasonBackend: 'This DSH stores sessions in a way the plugin cannot safely delete (many sessions share one file); nothing was deleted.',
+        deleteReasonLocation: 'That session did not line up with its on-disk location; nothing was deleted, to be safe.',
+        deleteReasonRemove: 'The disk cleanup was incomplete; what was already removed stays removed. Try again, or after restarting DSH.',
+        deleteReasonStop: 'The work running in this session would not stop; nothing was deleted.',
+        deleteReasonStore: 'This DSH does not expose session storage, so deletion is unavailable.',
+        deleteReasonList: 'The session list could not be read; nothing was deleted.',
+        deleteReasonForbidden: 'Only your own connection may delete a session.',
+        deleteReasonOrigin: 'That delete request came from a different site; nothing was deleted.',
+        deleteReasonInvalid: 'That delete request was not accepted; nothing was deleted.',
+        deleteReasonInternal: 'The plugin hit an unexpected error while deleting; nothing was deleted.',
+        deleteReasonTransport: 'Could not reach the Host delete route (reload the page, or check that DSH has restarted).',
+        deleteReasonFallback: 'The delete did not go through: {detail}',
       },
     }
 
@@ -376,6 +454,12 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
 .dshsession-dialog-row { display: flex; flex-direction: column; gap: 2px; margin: 0; }
 .dshsession-dialog-label { color: var(--dsw-alias-label-tertiary); font-size: var(--dsh-content-font-size-secondary, 13px); }
 .dshsession-dialog-text { color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); overflow-wrap: anywhere; white-space: pre-wrap; }
+/* 删除那颗确认按钮与框里那行失败原因：口径照宿主自己那台「删除工作目录」弹窗
+   （ui-workspace/src/client/rows/WorkspaceBrowser.module.css:594-609）——确认那颗不改底色，
+   只把文字染成主题错误色；失败那行 12px、行高 18px，同一种错误色。
+   选择器都带「:not(:disabled)」：跟宿主一样，禁用时退回按钮自己的次要色。 */
+.dshsession-delete-action:not(:disabled) { color: var(--dsw-alias-state-error-primary); }
+.dshsession-delete-reason { margin-top: 8px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary); }
 `
 
     /** 宿主用户行的内容拆分口径一致：正文块拼成文本，图片/文件交给宿主的图片工厂渲染。 */
@@ -1365,13 +1449,158 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
       h('span', { className: 'dshsession-dialog-text', 'data-dshsession-preview': 'draft' }, previewText(prompt.replaced)))))
     }
 
+    /** 界面文案的取法，与本文件里其它地方一致（宿主 `locale.bind` 出来的那个函数）。 */
+    type Say = (key: string, params?: Record<string, unknown>) => string
+
+    /**
+     * 一次待确认的删除。菜单那一行只负责把它立起来：菜单一点完就整个卸载，撑不住一个要比它
+     * 活得更久的弹窗，所以确认框长在整帧浮层座位 `shell.overlay`（宿主自己的改名、归档确认框
+     * 也是这么分的，见 packages/client/ui-workspace/src/client/index.ts:412-421）。
+     */
+    interface DeleteRequest {
+      readonly sessionId: string
+      readonly displayTitle: string
+    }
+
+    /**
+     * 宿主半区回的拒绝码 → 这里的一句话。码是宿主半区给的（见 src/types.ts 的 `DeleteCode`），
+     * 话由界面按**当前界面语言**说：所以每个码都写成一次字面量 `t('deleteReason…')`，
+     * 既不拼出字典里没有的键名，也让文案对账能认出这个键真的被用到。
+     * 字典里没有这个码（多半是新宿主加了码、这份页面还没更新）就退回它带的技术细节。
+     */
+    const DELETE_REASONS: Record<string, (t: Say) => string> = {
+      'body-invalid': (t) => t('deleteReasonInvalid'),
+      'session-id-invalid': (t) => t('deleteReasonInvalid'),
+      'cross-origin': (t) => t('deleteReasonOrigin'),
+      forbidden: (t) => t('deleteReasonForbidden'),
+      'store-unavailable': (t) => t('deleteReasonStore'),
+      'list-failed': (t) => t('deleteReasonList'),
+      'unknown-session': (t) => t('deleteReasonUnknown'),
+      'subagent-session': (t) => t('deleteReasonSubagent'),
+      'location-unknown': (t) => t('deleteReasonLocation'),
+      'location-shape': (t) => t('deleteReasonLocation'),
+      'backend-unsupported': (t) => t('deleteReasonBackend'),
+      'stop-failed': (t) => t('deleteReasonStop'),
+      busy: (t) => t('deleteReasonBusy'),
+      // 实测到的那条边界：宿主没有"让一条活会话退场"的公开动词，所以插件在动手之前就拒。
+      'session-live': (t) => t('deleteReasonLive'),
+      'remove-failed': (t) => t('deleteReasonRemove'),
+      'internal-failed': (t) => t('deleteReasonInternal'),
+      /** 浏览器这一侧自己造的两个码：压根没连上、或回来的不是 JSON。 */
+      transport: (t) => t('deleteReasonTransport'),
+      http: (t) => t('deleteReasonTransport'),
+    }
+
+    /** 一次删除的回执：宿主半区的 `DeleteOutcome` 到了浏览器就是一份普通 JSON。 */
+    interface DeleteReply {
+      readonly ok?: boolean
+      readonly code?: string
+      readonly message?: string
+    }
+
+    /**
+     * 删除确认框那一处座位的注入面。宿主会把成员**平铺**成组件属性、把 `hooks` 里的可观察源
+     * 绑成 `use<名字>`（packages/client/ui-slots/src/client/index.ts:601-625），所以组件里只准
+     * 读 `props.useDeleteRequest` / `props.removeSession` / `props.settleDelete` 这三个名字。
+     */
+    interface DeleteFace {
+      readonly hooks: {
+        readonly deleteRequest: ReturnType<typeof createStore<DeleteRequest | null>>
+      }
+      /** 收掉这次待确认（删成了、或用户自己关框）。 */
+      settleDelete(): void
+      /** 问宿主半区删一次；成功与拒绝都回同一个形状，由框里显示。 */
+      removeSession(request: DeleteRequest): Promise<DeleteReply>
+    }
+
+    /** 把一份回执翻成用户能懂的一句话。 */
+    function deleteReasonOf(t: Say, reply: DeleteReply): string {
+      const code = typeof reply.code === 'string' ? reply.code : ''
+      const line = DELETE_REASONS[code]
+      if (line !== undefined) return line(t)
+      const detail = typeof reply.message === 'string' ? reply.message.slice(0, 200) : ''
+      return detail === '' ? t('deleteReasonInternal') : t('deleteReasonFallback', { detail })
+    }
+
+    /**
+     * 删除确认框。外壳用宿主的 `Modal`（遮罩、焦点陷阱、Esc 都归它），两颗按钮照宿主自己那台
+     * 「删除工作目录」弹窗的口径（同包 rows/WorkspaceDialogs.tsx:115-139）：确认那颗仍是描边
+     * 按钮，只把文字染成主题错误色（rows/WorkspaceBrowser.module.css:594-609）；进行中与失败那两行
+     * 也是宿主那两档字号与颜色。初始焦点放在安全的「取消」上（宿主的 `data-modal-autofocus`）。
+     */
+    function DeleteDialog(props: any) {
+      const t = props.t as Say
+      const useDeleteRequest: (selector: (current: DeleteRequest | null) => unknown) => unknown = props.useDeleteRequest
+      const removeSession: (request: DeleteRequest) => Promise<DeleteReply> = props.removeSession
+      const settleDelete: () => void = props.settleDelete
+      /** 一次尝试的状态：忙与失败理由都属于「刚才被点掉的那一条」，换一条就要清空。 */
+      const [busy, setBusy] = React.useState(false)
+      const [reason, setReason] = React.useState('')
+      const request = useDeleteRequest((current: DeleteRequest | null) => current) as DeleteRequest | null
+      React.useEffect(() => {
+        setBusy(false)
+        setReason('')
+      }, [request])
+      // 两个 hook 都要在上面无条件跑完，才能在这里收手。
+      if (request === null || request === undefined) return null
+      const close = (): void => {
+        // 正在删的时候关不掉：那时窗口是唯一能看见结果的地方。
+        if (busy) return
+        settleDelete()
+      }
+      const confirm = (): void => {
+        if (busy) return
+        setBusy(true)
+        setReason('')
+        void (async () => {
+          const reply = await removeSession(request)
+          if (reply.ok === true) {
+            settleDelete()
+            return
+          }
+          setReason(deleteReasonOf(t, reply))
+          setBusy(false)
+        })()
+      }
+      return h(Modal, {
+        open: true,
+        title: t('deleteTitle'),
+        description: t('deleteBody'),
+        tone: 'warning',
+        closeLabel: t('deleteCancel'),
+        onClose: close,
+        footer: h(React.Fragment, null,
+        h(Button, {
+          variant: 'outline',
+          disabled: busy,
+          onClick: close,
+          'data-modal-autofocus': true,
+          'data-dshsession-action': 'delete-cancel',
+        }, t('deleteCancel')),
+        h(Button, {
+          variant: 'outline',
+          className: 'dshsession-delete-action',
+          disabled: busy,
+          onClick: confirm,
+          'data-dshsession-action': 'delete-confirm',
+        }, busy ? t('deletePending') : t('deleteConfirm'))),
+      },
+      h('div', { className: 'dshsession-dialog' },
+      h('p', { className: 'dshsession-dialog-row' },
+      h('span', { className: 'dshsession-dialog-label' }, t('deleteTarget')),
+      h('span', { className: 'dshsession-dialog-text', 'data-dshsession-preview': 'session' }, previewText(request.displayTitle))),
+      reason === '' ? null : h('div', { className: 'dshsession-delete-reason', role: 'alert' }, reason)))
+    }
+
     return {
       /**
        * 用到的浏览器侧宿主服务：座位表、文案、跑宿主命令的通道、输入框阻挡，
        * 以及这一轮的主角：`conversation`（发送框控制面 `input`）与 `inputTriggers`
-       * （把「编辑」芯片挂上宿主的 `/` 补全与裁决通道）。
+       * （把「编辑」芯片挂上宿主的 `/` 补全与裁决通道）。`contextMenus` 是宿主那份
+       * 「点一个明确对象」的菜单服务（会话「…」菜单就是它，packages/client/ui-context-menu），
+       * 删除那一行与它的通知都走这；`sessions` 已经在列，删完成功时靠它 `refresh()`。
        */
-      inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.workspaceFiles', 'conversation', 'sessions', 'inputTriggers', 'uiConversation'],
+      inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.workspaceFiles', 'conversation', 'sessions', 'inputTriggers', 'uiConversation', 'contextMenus'],
       /**
        * 登记文案、样式、用户行渲染器、发送框里的取消按钮与覆盖确认弹窗。
        * @param ctx - 浏览器侧插件上下文。
@@ -2195,6 +2424,101 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           inject: faceFor,
         }, OverwriteDialog)), 'session-expand: 覆盖确认弹窗')
         // 编辑态不再挂常驻面板：编辑器就是宿主的发送框，气泡那一行只留一个入口按钮。
+
+        // —— 删除会话：菜单那一行长在宿主自己的会话「…」菜单里，确认框长在整帧浮层里。——
+
+        /**
+         * 一份「待确认的删除」。整个页面共用一份就够：宿主的弹出菜单本来就是共享单例
+         * （`ContextMenus.open`：the single shared popup），同一时刻也只可能开着一个菜单。
+         */
+        const deleteRequest = createStore<DeleteRequest | null>()
+
+        /**
+         * 问一次宿主半区。哪一层不通都收成同一个形状，界面只用一种失败看法：路由不在
+         * （半区还没重启到新版本）、不是本人连接（403）、断网、回来的不是 JSON——全都落到
+         * `ok:false` 加一个码，由 `DELETE_REASONS` 翻成人话。
+         */
+        const askHostDelete = async (sessionId: string): Promise<DeleteReply> => {
+          try {
+            const response = await fetch(DELETE_ROUTE, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ sessionId }),
+            })
+            const payload = (await response.json().catch(() => null)) as DeleteReply | null
+            if (payload !== null && typeof payload === 'object' && typeof payload.ok === 'boolean') return payload
+            return { ok: false, code: 'http', message: `HTTP ${String(response.status)}` }
+          } catch (error: unknown) {
+            return { ok: false, code: 'transport', message: error instanceof Error ? error.message : String(error) }
+          }
+        }
+
+        /**
+         * 删成之后的两件收尾：让浏览器里这份会话清单重新拉一次（`refresh` 是宿主公开的动词，
+         * packages/api/session-controller/src/client/contract/sessions.ts:124-130），再用宿主菜单服务
+         * 自己的通知条报一句（`ContextMenus.notify`，同包 types.ts:159-164）。都不做任何"替宿主搬家"的事。
+         */
+        const afterHostDelete = (request: DeleteRequest): void => {
+          try {
+            const sessions = ctx.sessions as { refresh?: () => unknown }
+            sessions.refresh?.()
+          } catch {
+            // 刷不动就算了：那一行最迟在下一次列表变化时自己消失。
+          }
+          try {
+            const menus = ctx.contextMenus as { notify?: (text: string, success?: boolean) => void }
+            menus.notify?.(t('deleteDone', { name: request.displayTitle }), true)
+          } catch {
+            // 通知没挂上：会话已经删掉了，不该为这一句话再把界面弄成出错的样子。
+          }
+        }
+
+        // 菜单那一行的图标：挂在宿主给破坏性动作准备的 keyed 图标槽上，键就是动作里写的那个
+        // （宿主同款写法见 packages/client/ui-workspace/src/client/index.ts:330-338）。
+        ctx.effect(() => ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+          name: 'contextMenu.icon',
+          key: DELETE_MENU_ID,
+        }, IconTrashOutlineRegular)), 'session-expand: 删除行图标')
+
+        // 菜单那一行本身。order 700 排在宿主自己那颗「归档」（600，同一组 afterContent）之后：
+        // 删比归档更重，就该待在最后；`danger` 是宿主自己的红色口径，插件不另调一份颜色。
+        ctx.effect(() => ctx.contextMenus.register({
+          id: DELETE_MENU_ID,
+          target: 'session',
+          order: 700,
+          // 换界面语言时这一行的字要跟着换：宿主的菜单按 observe 的源重新裁决
+          // （packages/client/ui-workspace/src/client/session-actions/context-menus.tsx:31-38 同款）。
+          observe: () => [ctx.locale],
+          resolve: (target: { sessionId: string; displayTitle: string }) => [{
+            id: 'delete',
+            label: t('menuDelete'),
+            icon: { key: DELETE_MENU_ID },
+            afterContent: true,
+            separatorBefore: true,
+            danger: true,
+            // 菜单点完就整个卸载，所以这里只立起一次待确认的删除，撑得住的那份框在 shell.overlay 里。
+            run: () => { deleteRequest.set({ sessionId: target.sessionId, displayTitle: target.displayTitle }) },
+          }],
+        }), 'session-expand: 会话菜单删除行')
+
+        // 确认框本体：只有立起了待确认才画，平时这一座位什么都不渲染。
+        const deleteFace: DeleteFace = {
+          hooks: { deleteRequest },
+          settleDelete: () => {
+            deleteRequest.set(null)
+          },
+          removeSession: async (request: DeleteRequest): Promise<DeleteReply> => {
+            const reply = await askHostDelete(request.sessionId)
+            if (reply.ok === true) afterHostDelete(request)
+            return reply
+          },
+        }
+        ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: DELETE_CELL_ID,
+          locale: NS,
+          inject: () => deleteFace,
+        }, DeleteDialog)), 'session-expand: 删除确认弹窗')
       },
     }
   },

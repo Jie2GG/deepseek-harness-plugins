@@ -12,6 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply, COMMAND_NAME, PROJECTION_KEY, inject, stateVersion } from '../lib/index.js'
 import { ATTACHMENT_ROUTE_PATH } from '../lib/attachment-route.js'
+import { DELETE_ROUTE_PATH } from '../lib/session-delete.js'
 import { EMPTY_STATE, foldEvent } from '../lib/state.js'
 
 const IMAGE = { attachmentId: 'att-cmd-1', mediaType: 'image/png', bytes: 8, width: 4, height: 4 }
@@ -172,26 +173,42 @@ test('登记的命令收附件、不重复记正文、名字与折叠口径一�
   assert.match(definition.description, /送进 DSH 发送框/u, '命令说明要讲清现在的入口：界面上点编辑是先送进发送框')
 })
 
-test('界面点编辑要能像初次发送那样：宿主半区登记了那条只读的附件字节路由', async () => {
-  // 这条路由存在的理由只有一个：DSH 没给「已入库文件 → 浏览器」的取回接口，
-  // 而发送框的附件栏只认浏览器里的 File。登记形状是浏览器半区依赖的契约，钉在这里。
+test('宿主半区登记两条路由：只读取附件字节，以及删掉一条会话', async () => {
+  // 两条路由存在的理由都是「宿主没有这个动词」：已入库文件没有 durable→浏览器 的取回接口，
+  // 会话更没有删除动词。登记形状是浏览器半区依赖的契约，钉在这里。
   assert.ok(inject.includes('attachments') && inject.includes('webServer'),
     `要用宿主公开能力就得声明这两个服务，实际 inject：${JSON.stringify(inject)}`)
   const { routes, readStreams } = await registered()
-  assert.equal(routes.length, 1, '宿主半区只登记一条路由')
-  const route = routes[0]
-  assert.equal(route.path, ATTACHMENT_ROUTE_PATH)
+  assert.equal(routes.length, 2, '宿主半区应只登记这两条路由')
   assert.equal(ATTACHMENT_ROUTE_PATH, '/session-expand/attachment')
-  assert.equal(route.kind, 'exact')
-  assert.equal(route.auth, 'required', '要让 webServer 先把没鉴权的连接挡在外面')
-  assert.equal(typeof route.handler, 'function')
+  assert.equal(DELETE_ROUTE_PATH, '/session-expand/delete')
+  const byPath = new Map(routes.map((route) => [route.path, route]))
+  for (const path of [ATTACHMENT_ROUTE_PATH, DELETE_ROUTE_PATH]) {
+    const route = byPath.get(path)
+    assert.ok(route !== undefined, `没登记 ${path}`)
+    assert.equal(route.kind, 'exact', `${path} 要用 exact 登记，不去抢别人的前缀`)
+    assert.equal(route.auth, 'required', `${path} 要让 webServer 先把没鉴权的连接挡在外面`)
+    assert.equal(typeof route.handler, 'function')
+  }
+
+  const route = byPath.get(ATTACHMENT_ROUTE_PATH)
   const res = fakeResponse()
-  await route.handler({ method: 'GET', url: route.path }, res, {
+  await route?.handler({ method: 'GET', url: String(route.path) }, res, {
     principal: { kind: 'owner' },
     signal: new AbortController().signal,
   })
   assert.equal(res.statusCode, 400, '光秃秃一个路径没点名是哪件附件：直接拒，不猜')
   assert.deepEqual(readStreams, [], '参数不合规就不该惊动附件存储')
+
+  // 删除那条只认 POST：拿 GET 去点它得先吃 405，且一次都不该碰存储与会话。
+  const deleteRoute = byPath.get(DELETE_ROUTE_PATH)
+  const gone = fakeResponse()
+  await deleteRoute?.handler({ method: 'GET', url: String(deleteRoute.path) }, gone, {
+    principal: { kind: 'owner' },
+    signal: new AbortController().signal,
+  })
+  assert.equal(gone.statusCode, 405, '删除是改状态的动作，不该让 GET 也能触发')
+  assert.equal(gone.headers.allow, 'POST')
 })
 
 test('处理器：把宿主交来的附件原样写进替换记录，并唤醒模型', async () => {
