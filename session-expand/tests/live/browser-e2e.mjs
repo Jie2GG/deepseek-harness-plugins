@@ -939,7 +939,7 @@ try {
     await page.keyboard.press('Delete')
   }
 
-// —— 删除会话：菜单那一行、确认框、真删当前这条 ——
+// —— 删除会话：菜单那一行、确认框、删正看着的那条要跳走、删别家不要跳 ——
   /** 当前这条会话的 id：宿主把会话 id 标在会话区根上（本插件的样式也用它限定作用域）。 */
   const currentSession = await page.evaluate(() => String(
     document.querySelector('[data-conversation-session]')?.getAttribute('data-conversation-session') ?? '',
@@ -1066,6 +1066,18 @@ try {
     id, { timeout: t },
   ), ms)
 
+  /** 当前这个窗口正看着哪条会话（读宿主标在会话区根上的钩子）。 */
+  const viewedId = () => page.evaluate(() => String(
+    document.querySelector('[data-conversation-session]')?.getAttribute('data-conversation-session') ?? '',
+  ))
+  /** 发送框此刻能不能打字（宿主自己的锁定状态）。 */
+  const editorEditable = () => page.evaluate(() => {
+    const editor = document.querySelector('[data-composer-card] [contenteditable]')
+    return editor === null ? null : String(editor.getAttribute('contenteditable'))
+  })
+  const viewedAtStart = await viewedId()
+  check('界面报的"正看着哪条"与宿主一致（跳转判据就是这个值）',
+    viewedAtStart === currentSession, `${viewedAtStart.slice(0, 24)}… vs ${currentSession.slice(0, 24)}…`)
   const rowsBefore = await sessionRows(currentSession)
   check('侧栏里能看到当前这条会话', rowsBefore.has === true, JSON.stringify(rowsBefore))
   await page.click(rowSelector, { button: 'right' })
@@ -1088,7 +1100,7 @@ try {
   check('删除前面有一条分隔线（宿主给最后一组的口径）', menu.separators > 0, `${String(menu.separators)} 条`)
   await shoot('delete-menu')
 
-  // 先问一句，再动手：点「取消」必须一次请求都不发。
+  // 先问一句，再动手：点「取消」必须一次请求都不发，也不许动视图。
   check('点「删除会话」只立起确认框', clickMenuRow('^删除会话|delete session$'))
   if (!await step('确认框起来', (t) => page.waitForFunction(
     () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
@@ -1098,7 +1110,9 @@ try {
   const asked = await dialogState()
   check('确认框用的是宿主那个 Modal，并带宿主的警示语气', asked.warning === true, JSON.stringify(asked).slice(0, 200))
   check('框里点名了要删的是哪一条，也讲清了不能还原',
-    /删掉之后没法还原|no undo/iu.test(asked.text) && asked.text.includes('要删掉的会话'), asked.text.slice(0, 140))
+    /删掉之后没法还原|no undo/iu.test(asked.text) && asked.text.includes('要删掉的会话'), asked.text.slice(0, 150))
+  check('框里把两种关系分开了：子代理一起没、分叉不受影响',
+    /子代理|subagent/iu.test(asked.text) && /分叉|fork/iu.test(asked.text), asked.text.slice(0, 190))
   check('框里有「取消」与「删除」两颗按钮',
     asked.buttons.some((label) => /^取消|cancel$/iu.test(label)) && asked.buttons.some((label) => /^删除|delete$/iu.test(label)),
     JSON.stringify(asked.buttons))
@@ -1108,8 +1122,9 @@ try {
   await shoot('delete-confirm')
   check('点「取消」把框收掉', clickDialogButton('^取消|cancel$'))
   const cancelled = await dialogState()
-  check('取消之后那条会话原样留着，一次都没问宿主半区',
-    cancelled.open === false && (await sessionRows(currentSession)).has === true && deleteHits.length === 0,
+  check('取消之后那条会话原样留着，一次都没问宿主半区，视图也没动',
+    cancelled.open === false && (await sessionRows(currentSession)).has === true
+    && deleteHits.length === 0 && (await viewedId()) === currentSession,
     JSON.stringify({ open: cancelled.open, hits: deleteHits.length }))
 
   // —— 先分叉一条：删母会话时这条分叉必须原样留着（用户点名要的那条边界）——
@@ -1139,116 +1154,125 @@ try {
       })
     }
   }
-  check('分叉出来的是一条独立的新会话（侧栏里多出一行它自己的行）',
-    forkSession !== '',
+  check('分叉出来的是一条独立的新会话（侧栏里多出一行它自己的行）', forkSession !== '',
     forkSession === '' ? `分叉前 ${String(idsBeforeFork.length)} 行，之后一行都没多出来` : forkSession.slice(0, 46))
-  const viewAfterFork = await page.evaluate((prev) => String(
-    document.querySelector('[data-conversation-session]')?.getAttribute('data-conversation-session') ?? '',
-  ), currentSession)
-  check('宿主的分叉不动当前视图（本轮实测如此，记下现场；视图仍留在母会话上）',
+  const viewAfterFork = await viewedId()
+  check('宿主的分叉不动当前视图（本轮实测如此；视图仍留在母会话上）',
     viewAfterFork === currentSession, `视图在 ${viewAfterFork.slice(0, 24)}…`)
-
   if (forkSession !== '') {
     const forkRow = await sessionRows(forkSession)
     check('侧栏里分叉那条是独立的一行（不是挂在母会话底下的从属项）',
       forkRow.has === true, JSON.stringify(forkRow))
-    // 现在删**母会话**：分叉那一行必须还在。
-    const rowsBeforeParentDelete = await sessionRows(currentSession)
-    const hitsBeforeParentDelete = deleteHits.length
-    await page.click(rowSelector, { button: 'right' })
-    if (!await step('在母会话那一行点开菜单', (t) => page.waitForFunction(
-      () => document.querySelector('[data-context-menu]') !== null, null, { timeout: t },
-    ), 10_000)) throw new Error('no session context menu for the parent row')
-    check('选中了母会话那一行的「删除会话」', clickMenuRow('^删除会话|delete session$'))
-    if (!await step('母会话的确认框起来', (t) => page.waitForFunction(
-      () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
-        .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
-      null, { timeout: t },
-    ), 10_000)) throw new Error('no delete dialog for the parent')
-    check('确认框里点「删除」', clickDialogButton('^删除|delete$'))
-    const parentGone = await waitRowGone(currentSession, 25_000)
-    check('删掉母会话：它那一行从侧栏走了', parentGone, currentSession.slice(0, 46))
-    const hitsSeenForParent = await waitDeleteHits(hitsBeforeParentDelete + 1)
-    check('宿主半区只被要求删母会话那一条（界面上从头到尾没提名分叉）',
-      hitsSeenForParent === hitsBeforeParentDelete + 1
-      && deleteHits.at(-1)?.asked === currentSession,
-      JSON.stringify(deleteHits.slice(hitsBeforeParentDelete).map((hit) => String(hit.asked).slice(0, 22))))
+  }
+
+  // —— 删**正看着的那条**：那一行要消失，而且界面要跳到一条新会话（用户提的那条）——
+  const rowsBeforeParentDelete = await sessionRows(currentSession)
+  const hitsBeforeParentDelete = deleteHits.length
+  await page.click(rowSelector, { button: 'right' })
+  if (!await step('在正看着的那一行上点开菜单', (t) => page.waitForFunction(
+    () => document.querySelector('[data-context-menu]') !== null, null, { timeout: t },
+  ), 10_000)) throw new Error('no session context menu for the mounted row')
+  check('选中了正看着那一行的「删除会话」', clickMenuRow('^删除会话|delete session$'))
+  if (!await step('删除确认框起来', (t) => page.waitForFunction(
+    () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+      .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
+    null, { timeout: t },
+  ), 10_000)) throw new Error('no delete dialog for the mounted session')
+  check('确认框里点「删除」', clickDialogButton('^删除|delete$'))
+  const parentGone = await waitRowGone(currentSession, 25_000)
+  check('删掉正看着的那条：它那一行从侧栏走了', parentGone, currentSession.slice(0, 46))
+  const hitsSeenForParent = await waitDeleteHits(hitsBeforeParentDelete + 1)
+  check('宿主半区只被点名删这一条（界面只交 id，不交路径）',
+    hitsSeenForParent === hitsBeforeParentDelete + 1
+    && deleteHits.at(-1)?.method === 'POST' && deleteHits.at(-1)?.status === 200
+    && deleteHits.at(-1)?.asked === currentSession,
+    JSON.stringify(deleteHits.slice(-1)))
+  // 跳没跳，看会话区根上的 id：应当变成一条**新**会话（既不是被删那条，也不是列表里点过的哪条）
+  let jumpedTo = ''
+  {
+    const deadline = Date.now() + 20_000
+    for (;;) {
+      const now = await viewedId()
+      if (now !== '' && now !== currentSession) {
+        jumpedTo = now
+        break
+      }
+      if (Date.now() > deadline) break
+      await new Promise((resolve) => {
+        setTimeout(resolve, 400)
+      })
+    }
+  }
+  const listedNow = await idsOfRows()
+  check('删掉正看着的那条之后，界面跳到了另一条会话（不是留在"会话已移除"那副样子）',
+    jumpedTo !== '' && jumpedTo !== currentSession,
+    jumpedTo === '' ? `视图 id 仍是被删那条；此刻列表里有的：${JSON.stringify(listedNow.map((id) => id.slice(0, 16)))}`
+      : jumpedTo.slice(0, 46))
+  check('跳过去的那条不是列表里哪一条旧的（是新开的一条空白会话）',
+    jumpedTo !== '' && !listedNow.filter((id) => id !== jumpedTo).includes(jumpedTo)
+    && !idsBeforeFork.includes(jumpedTo) && jumpedTo !== forkSession,
+    `新 id：${jumpedTo.slice(0, 24)}…；分叉：${forkSession.slice(0, 20)}…`)
+  const editableAfterJump = await editorEditable()
+  check('跳过去之后发送框立刻能用（用户不用自己再点一次「新会话」）',
+    editableAfterJump === 'true', `contenteditable=${String(editableAfterJump)}`)
+  if (forkSession !== '') {
     const forkStillThere = await sessionRows(forkSession)
     check('删掉母会话没有吃掉它分叉出来的那条：那一行还在侧栏',
       forkStillThere.has === true, JSON.stringify(forkStillThere))
-    check('这一趟只少了母会话那一条（总数对比）',
-      forkStillThere.total === rowsBeforeParentDelete.total - (parentGone ? 1 : 0),
-      `${String(rowsBeforeParentDelete.total)} → ${String(forkStillThere.total)}`)
-    // 分叉还在，就得还能用：点开它，视图切得过去，输入区也该照常能用。
-    await page.click(`[data-row-key="session:${forkSession}"]`)
-    const forkOpens = await step('点开分叉那条，视图切得过去', (t) => page.waitForFunction(
-      (want) => String(document.querySelector('[data-conversation-session]')
-        ?.getAttribute('data-conversation-session') ?? '') === String(want),
-      forkSession, { timeout: t },
-    ), 20_000)
-    check('删掉母会话之后，分叉照常打得开（不是只剩一个壳）', forkOpens, forkSession.slice(0, 46))
-    const forkEditor = await page.evaluate(() => {
-      const editor = document.querySelector('[data-composer-card] [contenteditable]')
-      return editor === null ? null : String(editor.getAttribute('contenteditable'))
-    })
-    check('分叉打开后能接着说话（宿主的输入区没被母会话的删除拖累）',
-      forkEditor === 'true', `contenteditable=${String(forkEditor)}`)
-    await shoot('after-delete-parent-fork-survives')
+    // 总数怎么算：跳过去新建的那条空白会话**也算一行**（宿主 startSession 自己的行为），
+    // 所以要把它单独排除再比，否则会被看成"少删了一条没生效"。
+    const rowsAfterParentDelete = (await idsOfRows()).filter((id) => id !== jumpedTo)
+    check('这一趟只少了正看着的那一条（排除跳转新建的空白会话之后）',
+      rowsAfterParentDelete.length === rowsBeforeParentDelete.total - 1
+      && (await idsOfRows()).includes(forkSession) && !(await idsOfRows()).includes(currentSession),
+      `${String(rowsBeforeParentDelete.total)} → ${String(rowsAfterParentDelete.length)}（已排除新空白会话 ${jumpedTo.slice(0, 18)}…）`)
   } else {
     check('分叉现场这组核对没做成：侧栏没多出新行（这条边界仍由接口层那六条钉着）', false,
       '当场跳过删除母会话与分叉存留这一段，不当成通过')
   }
-  // 下面那段"删当前正开着的那条"改在分叉上做：视图此刻就在它身上（没分叉时仍是母会话）。
-  const openSession = forkSession === '' ? currentSession : forkSession
-  const openRowSelector = `[data-row-key="session:${openSession}"]`
-
-  // 这次真删：删的就是当前正开着的那条——丙这条路上最关键的一次现场。
-  await page.click(openRowSelector, { button: 'right' })
-  if (!await step('再点开宿主菜单', (t) => page.waitForFunction(
-    () => document.querySelector('[data-context-menu]') !== null, null, { timeout: t },
-  ), 10_000)) throw new Error('no session context menu again')
-  check('第二次点开菜单并选了「删除会话」', clickMenuRow('^删除会话|delete session$'))
-  if (!await step('确认框再次起来', (t) => page.waitForFunction(
-    () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
-      .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
-    null, { timeout: t },
-  ), 10_000)) throw new Error('no delete dialog again')
-  const hitsBeforeDelete = deleteHits.length
-  const rowsBeforeThisDelete = await sessionRows(openSession)
-  check('点了「删除」', clickDialogButton('^删除|delete$'))
-  const goneNow = await waitRowGone(openSession, 25_000)
-  check('删掉当前这条会话：侧栏里那一行真的走了（活会话也能一键删）',
-    goneNow, openSession.slice(0, 46))
-  const rowsAfterDelete = await sessionRows(openSession)
-  check('这一趟只少了当前这一条（没顺手多删别家）',
-    rowsBeforeThisDelete.total - rowsAfterDelete.total === (goneNow ? 1 : 0),
-    `${String(rowsBeforeThisDelete.total)} → ${String(rowsAfterDelete.total)}`)
-  const hitsSeen = await waitDeleteHits(hitsBeforeDelete + 1)
-  check('宿主半区那条删除路由被打了一次：POST、答 200',
-    hitsSeen === hitsBeforeDelete + 1 && deleteHits.at(-1)?.method === 'POST'
-    && deleteHits.at(-1)?.status === 200, JSON.stringify(deleteHits.slice(-1)))
-  if (deleteHits.at(-1)?.asked !== undefined && deleteHits.at(-1).asked !== '') {
-    check('请求里点名的就是要删的那条会话（界面只交 id，不交路径）',
-      deleteHits.at(-1).asked === openSession, String(deleteHits.at(-1).asked).slice(0, 60))
-  } else {
-    check('请求里点名的就是要删的那条会话（界面只交 id，不交路径）', true, 'postData 取不到，靠状态码与列表结果判定')
-  }
-  const refusedLine = (await dialogState()).alert
-  check('删成了就不该有拒绝文案：框里那句 alert 是空的', refusedLine === '', refusedLine.slice(0, 140))
-  // 通知条要在 Toast 自己收走之前抓到，所以这一步排在"框退场"之前问。
-  const deleteNotice = await waitNotice('已删除会话「[^」]{1,60}」|已删掉「[^」]{1,60}」|Deleted[^.]{0,60}', 8_000)
+  const deleteNotice = await waitNotice('已删除会话「[^」]{1,60}」|已删掉「[^」]{1,60}」|Deleted[^.]{0,60}', 10_000)
   check('删成了用宿主自己的通知条报一句', deleteNotice !== '', deleteNotice.slice(0, 90))
   const boxGone = await waitDialogClosed()
   check('删成之后确认框跟着收掉（宿主的关闭动画退完才算）', boxGone,
     JSON.stringify(await dialogState()).slice(0, 120))
-  // 被删的正是这个窗口在看着的那条：宿主的输入区该自己认出"这条会话已经没了"。
-  const lockedEditor = await page.evaluate(() => {
-    const editor = document.querySelector('[data-composer-card] [contenteditable]')
-    return editor === null ? null : String(editor.getAttribute('contenteditable'))
-  })
-  check('删掉当前这条之后，宿主自己的输入区认出了"会话已移除"并锁住发言',
-    lockedEditor === 'false', 'contenteditable=' + String(lockedEditor))
-  await shoot('after-delete-current')
+  await shoot('after-delete-mounted')
+
+  // —— 删**别的**会话（此刻视图已在另一条上）：界面不许替用户跳走 ——
+  let otherDeleted = ''
+  const victim = forkSession !== '' ? forkSession : (await idsOfRows()).find((id) => id !== (jumpedTo || currentSession))
+  if (typeof victim === 'string' && victim !== '') {
+    const viewBefore = await viewedId()
+    const rowsBeforeOther = await sessionRows(victim)
+    await page.click(`[data-row-key="session:${victim}"]`, { button: 'right' })
+    if (!await step('在另一条会话上点开菜单', (t) => page.waitForFunction(
+      () => document.querySelector('[data-context-menu]') !== null, null, { timeout: t },
+    ), 10_000)) throw new Error('no session context menu for the other row')
+    check('在不是当前会话的那一行上选了「删除会话」', clickMenuRow('^删除会话|delete session$'))
+    if (!await step('另一条的确认框起来', (t) => page.waitForFunction(
+      () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+        .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
+      null, { timeout: t },
+    ), 10_000)) throw new Error('no delete dialog for the other session')
+    check('在那条别家会话的确认框里点「删除」', clickDialogButton('^删除|delete$'))
+    const otherGone = await waitRowGone(victim, 20_000)
+    otherDeleted = otherGone ? victim : ''
+    check('删掉的是另一条会话：它那一行从侧栏走了', otherGone, victim.slice(0, 46))
+    const rowsAfterOther = await sessionRows(victim)
+    check('这一趟只少了这一条（没顺手多删别家）',
+      rowsAfterOther.total === rowsBeforeOther.total - (otherGone ? 1 : 0),
+      `${String(rowsBeforeOther.total)} → ${String(rowsAfterOther.total)}`)
+    const viewAfterOther = await viewedId()
+    check('删别的会话时**界面没有跳走**：正看着的那条前后是同一条（用户要的另一种情形）',
+      viewAfterOther === viewBefore && viewBefore === jumpedTo,
+      `${viewBefore.slice(0, 22)}… → ${viewAfterOther.slice(0, 22)}…`)
+    const editableStill = await editorEditable()
+    check('视图没动，发送框也照常能用（没被这次删除搅一下）',
+      editableStill === 'true', `contenteditable=${String(editableStill)}`)
+    await shoot('after-delete-other-keeps-view')
+  } else {
+    check('界面上没有"另一条"可删（这一情形改由接口层与离线检查钉住）', false,
+      `分叉 id：${forkSession.slice(0, 24)}…；此刻列表：${JSON.stringify((await idsOfRows()).map((id) => id.slice(0, 16)))}`)
+  }
 
   // —— 再删一条"这台 DSH 开机之后没碰过"的旧会话：列表里剩下的行也要删得掉 ——
   for (let round = 0; round < 3; round += 1) {
@@ -1264,10 +1288,12 @@ try {
     if (!opened) break
     await page.waitForTimeout(500)
   }
-  const otherRows = await otherSessionIds(currentSession)
+  const mountedNow = await viewedId()
+  const otherRows = (await idsOfRows()).filter((id) => id !== mountedNow && id !== currentSession)
   let coldDeleted = ''
   const coldRefused = []
   for (const candidate of otherRows.slice(0, 8)) {
+    const viewBeforeCandidate = await viewedId()
     const beforeTotal = (await sessionRows(candidate)).total
     await page.click(`[data-row-key="session:${candidate}"]`, { button: 'right' })
     if (!await step('点开某一条旧会话的宿主菜单', (t) => page.waitForFunction(
@@ -1284,8 +1310,11 @@ try {
     if (gone) {
       coldDeleted = candidate
       const afterTotal = (await sessionRows(candidate)).total
+      const viewAfterCandidate = await viewedId()
       check('这条旧会话也从侧栏走了（界面上"删掉不要的会话"对旧行同样成立）', true, candidate.slice(0, 46))
       check('这一趟也只少了这一条', afterTotal === beforeTotal - 1, `${String(beforeTotal)} → ${String(afterTotal)}`)
+      check('删旧会话也没把视图带走', viewAfterCandidate === viewBeforeCandidate,
+        `${viewBeforeCandidate.slice(0, 22)}… → ${viewAfterCandidate.slice(0, 22)}…`)
       break
     }
     // 没走：多半是这一步的退场没成，框里应该给出原因；收掉框换下一条。
@@ -1293,8 +1322,8 @@ try {
     if (why.alert !== '') coldRefused.push(why.alert.slice(0, 60))
     clickDialogButton('^取消|cancel$')
   }
-  // 环境前提：一条进程里"冷会话"只有开机前就在盘上的那些，每轮验收会用掉一条，候选可能为 0。
-  // 这种情况当场说出来（冷删除的硬证据在接口层那几条 fs 现场核对），既不当成通过也不静默跳过。
+  // 一台进程里"冷会话"只有开机前就在盘上的那些，每轮验收会用掉一条，候选可能为 0。
+  // 没有候选时当场说明（硬证据在接口层），既不当成通过也不静默跳过。
   check('界面上删旧会话：有候选就当场上手删成一条，没候选就当场上话说清（不静默跳过）',
     coldDeleted !== '' || otherRows.length === 0,
     `候选 ${String(otherRows.length)} 条｜删成 ${coldDeleted.slice(0, 40) || '(无)'}｜被拒 ${String(coldRefused.length)} 条`

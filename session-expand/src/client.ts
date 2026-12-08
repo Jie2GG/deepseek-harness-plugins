@@ -1466,6 +1466,13 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
     interface DeleteRequest {
       readonly sessionId: string
       readonly displayTitle: string
+      /**
+       * 按下菜单那一刻**这个窗口正看着哪条会话**。删除会把那一行连同视图一起收走，
+       * 事后就来不及问了，所以当场记下。认它用的是宿主自己标在会话区根上的钩子
+       * `data-conversation-session`（ui-conversation/src/client/skeleton/ConversationContent.tsx:208）——
+       * 本插件的样式一直就靠这个属性限定作用域，认它不算越界，也不需要宿主的私有字段。
+       */
+      readonly mountedSessionId: string
     }
 
     /**
@@ -1502,6 +1509,8 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
       readonly ok?: boolean
       readonly code?: string
       readonly message?: string
+      /** 真删掉的是哪几条（子代理在前、母会话在后），跳转与否就看这份名单。 */
+      readonly deleted?: readonly string[]
     }
 
     /**
@@ -2510,7 +2519,7 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
          * packages/api/session-controller/src/client/contract/sessions.ts:124-130），再用宿主菜单服务
          * 自己的通知条报一句（`ContextMenus.notify`，同包 types.ts:159-164）。都不做任何"替宿主搬家"的事。
          */
-        const afterHostDelete = (request: DeleteRequest): void => {
+        const afterHostDelete = (request: DeleteRequest, deleted: readonly string[]): void => {
           try {
             const sessions = ctx.sessions as { refresh?: () => unknown }
             sessions.refresh?.()
@@ -2522,6 +2531,36 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
             menus.notify?.(t('deleteDone', { name: request.displayTitle }), true)
           } catch {
             // 通知没挂上：会话已经删掉了，不该为这一句话再把界面弄成出错的样子。
+          }
+          /**
+           * 删掉的名单里有"刚才正看着的那一条"才跳，而且跳法照用户自己按那颗按钮：
+           * `ctx.uiWorkspace.startSession()`（packages/client/ui-workspace/src/client/navigation.ts:366-397）——
+           * 不带工作区参数时它自己继承当前 / 最近的工作区，还会复用那条没发过言的空白会话。
+           * 删的是别家会话时一步都不多做：视图留在原处，用户正在写的东西不会被顶掉。
+           * 跳不动就留在宿主自己那副"会话已移除"的样子（那是删除之前的旧行为，不算坏事）。
+           */
+          if (request.mountedSessionId !== '' && deleted.includes(request.mountedSessionId)) {
+            try {
+              const ui = ctx.uiWorkspace as { startSession: () => void }
+              ui.startSession()
+            } catch {
+              // 上面那个 catch 兜的是宿主拒绝新建会话；那时什么都不动。
+            }
+          }
+        }
+
+        /**
+         * 这个窗口此刻正看着哪条会话：读宿主标在会话区根上的那个钩子（
+         * `ui-conversation/src/client/skeleton/ConversationContent.tsx:208` 里
+         * `data-conversation-session={sessionId}`）。拿不到就交空串——空串的意思是"不知道"，
+         * 此时一律**不**替用户跳视图。
+         */
+        const viewedSessionId = (): string => {
+          try {
+            const root = document.querySelector('[data-conversation-session]')
+            return String(root?.getAttribute('data-conversation-session') ?? '')
+          } catch {
+            return ''
           }
         }
 
@@ -2562,8 +2601,15 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
             afterContent: true,
             separatorBefore: true,
             danger: true,
-            // 菜单点完就整个卸载，所以这里只立起一次待确认的删除，撑得住的那份框在 shell.overlay 里。
-            run: () => { deleteRequest.set({ sessionId: target.sessionId, displayTitle: target.displayTitle }) },
+            run: () => {
+              // 菜单点完就整个卸载，所以这里只立起一次待确认的删除，撑得住的那份框在 shell.overlay 里。
+              // 顺手记下此刻正看着哪条：删掉它就该另开一条，删别家就不该动视图。
+              deleteRequest.set({
+                sessionId: target.sessionId,
+                displayTitle: target.displayTitle,
+                mountedSessionId: viewedSessionId(),
+              })
+            },
           }],
         }), 'session-expand: 会话菜单删除行')
 
@@ -2575,7 +2621,7 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           },
           removeSession: async (request: DeleteRequest): Promise<DeleteReply> => {
             const reply = await askHostDelete(request.sessionId)
-            if (reply.ok === true) afterHostDelete(request)
+            if (reply.ok === true) afterHostDelete(request, reply.deleted ?? [])
             return reply
           },
           // 被"还活着"挡下之后的出路：两步都是宿主动词与这条路由的组合，不碰宿主内部。
@@ -2591,7 +2637,7 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
             }
             const reply = await askHostDelete(request.sessionId)
             if (reply.ok === true) {
-              afterHostDelete(request)
+              afterHostDelete(request, reply.deleted ?? [])
               return { deleted: true, archived: true }
             }
             notifyArchiveOnly(request)

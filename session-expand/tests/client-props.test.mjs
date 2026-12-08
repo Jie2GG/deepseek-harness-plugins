@@ -471,6 +471,13 @@ test('删除只点名会话 id：路径、目录、编码都不从界面来，�
     '不许顺手改宿主的 Agent 表，也不要去碰 Agent 的运行时面')
   assert.match(source, /'session-live': \(t\) => t\('deleteReasonLive'\)/u, '送不走时界面上没说人话')
   assert.match(source, /reply\.code === 'session-live'/u, '界面认的是宿主半区那个码，不是文案')
+  // 删完要不要跳视图：只看宿主回执那份名单里有没有"正看着的那一条"，
+  // 跳也只用宿主那颗「新会话」按钮的动词（不带参数时它自己继承当前 / 最近的工作区）。
+  assert.match(source, /ui\.startSession\(\)/u, '跳转要走宿主公开的 startSession，别自己拼导航')
+  assert.match(source, /deleted\.includes\(request\.mountedSessionId\)/u, '跳不跳由名单决定，不是猜的')
+  assert.match(source, /mountedSessionId: viewedSessionId\(\)/u, '正看着哪条要在按下菜单那一刻就记下')
+  assert.match(source, /getAttribute\('data-conversation-session'\)/u, '认视图用的是宿主自己标的钩子')
+  assert.ok(!/clearMain/.test(source), '宿主那个 clearMain 是私有的，不许去碰')
   assert.ok(!/reclaim|retireInternally/iu.test(hostSource), '借用退场那一步已经撤掉，等用户点头再放回来')
   assert.ok(!source.includes('retireInternally'), '界面那侧根本不该知道有借用这回事')
   // 拒绝码到文案的映射不能漏：活会话被拒时界面上得有人说人话。

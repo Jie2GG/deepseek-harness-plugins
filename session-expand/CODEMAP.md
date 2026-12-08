@@ -178,8 +178,13 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
       所以删的是"点中的那一条"，与当前显示的是哪条无关
     - 删成之后只做两件公开的事：`ctx.sessions.refresh()`（`contract/sessions.ts:124-130`）与
       `ctx.contextMenus.notify(t('deleteDone'), true)`（同包 `types.ts:159-164`，宿主自己的通知条）；
-      **不替宿主切视图**——被删的正是当前看着那条时，宿主的输入区会自己进入 removed 的锁定样子
-      （`ui-conversation/src/client/skeleton/InputBar.tsx:86、159-165`，实测 `contenteditable=false`）
+      **删到正看着的那条就跳一条新会话**：调 `ctx.uiWorkspace.startSession()`（宿主「新会话」那颗的
+      同一个动词），用户不用自己再点一次。判据是宿主回执的 `deleted` 名单里有没有按下菜单那一刻记下的
+      `mountedSessionId`（读会话区根上宿主自己标的 `data-conversation-session`，
+      `ConversationContent.tsx:208`）。不跳只有两种情形：删的不是正看着那条，以及读不到"正看着哪条"。
+      跳转之前宿主会先把输入区收成 removed 的锁定样子
+      （`ui-conversation/src/client/skeleton/InputBar.tsx:86、159-165`，`contenteditable=false`，加跳转
+      之前实测到过；现在这副样子只一闪，因为紧接着就跳走了）
     - 服务与模块行都要声明：客户端 `inject` 多 `'contextMenus'` 与 `'uiWorkspace'`，
       `package.json` 的 `dsh.client.inject` 多 `@deepseek-ai/dsh-client-ui-context-menu` 与
       `@deepseek-ai/dsh-client-ui-workspace` —— 少了模块行就没有那个服务，整个浏览器半区不激活
@@ -441,7 +446,9 @@ retired, warnings}` 回界面 → `ok:true` 才收框 + `ctx.sessions.refresh()`
 JSONL 收尾并关句柄（`session-persistence-jsonl/src/storage.ts:575-581`）→ 浏览器收到
 `api-session/removed`（`api/session-controller/src/index.ts:200-202`）→ 宿主的输入区自己进入
 removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-165`）——
-**这一条已经在界面层实测到了**：删掉当前正开着的那条之后 `contenteditable=false`。
+**这一条在加跳转之前实测到过**（`contenteditable=false`）。现在删完正看着的那条，插件会紧接着按一次
+宿主自己的「新会话」（`ctx.uiWorkspace.startSession()`），所以用户不再停在那副锁定样子上，
+界面直接落到一条能打字的新会话——跳转本身也已被界面层实测到。
 顺序也要照宿主的路数：先停机器（`session-stop` + 有界复查），再摘条目（`retire`），最后才碰盘；
 送不走就整单拒，那次连删盘都没发生。装配上没给 `retire` 时拒得更早（排在验路径之后、停活之前），
 用户没删成的那一次一次扰动都没有。
@@ -793,7 +800,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 121 项：侧栏里挑得到旧会话时 124 项；`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 122 项：侧栏里挑得到旧会话时 125 项；`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →
@@ -843,7 +850,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   界面一切正常、只有筛选不生效，很容易被误判成插件的 bug。改完宿主半区先重启实例再跑真机层。
 - 删除这件事在各层的落点：`tests/session-delete.test.mjs`（引擎与路由，见上）；
   `client-props` 六条（菜单只用宿主登记面 / 只交 id 且路径不从界面来 / `DeleteCode` 每个码都有一句话 / 退场那一步只许借一处 / 归档那颗按钮不常驻 / 不许绕开 `uiWorkspace` 自己搭归档调用）；
-  `client-render` 十条（菜单注册形状、没待确认不画、宿主 `Modal` 与初始焦点、POST 体只有 `sessionId`、
+  `client-render` 十四条（菜单注册形状、没待确认不画、宿主 `Modal` 与初始焦点、POST 体只有 `sessionId`、
   删成才收框并刷新加通知、被拒 / 断线 / 非 JSON 都留着框且不报喜，以及归档那三步：
   归档用 `uiWorkspace.archiveSession(id,{stopActivity:true})` 且随后只重试一次删除、
   只归档成时报 `deleteArchivedOnly` 不发 `deleteDone` 也不刷新、连归档都没成就不打第二次删除）；
@@ -855,7 +862,8 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   `subagents` 为空、两条分叉都还在清单与盘上、状态照常读得出、最后各自单独删得掉）、
   现场二冷删除 7（有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、
   主会话还在）——**其中有六条是 `fs.existsSync` 直接看盘**，不信界面说法。
-  界面层现 121 项（侧栏里挑得到旧会话时 124 项），删除这一段占 39–42 条（这一轮为分叉边界新增 15 条）。
+  界面层现 122 项（侧栏里挑得到旧会话时 125 项），删除这一段占 44 条（分叉边界新增 15 条、
+  删完跳新会话与删别家不跳新增 8 条）。
   差的那三条就是冷删除分支里的「点了那条旧会话的「删除」／那一行从侧栏走了／只少了这一条」——
   没有冷靶子时它们不跑，脚本会当场说明；本轮两次运行正好各撞到一种，现场对得上。
   覆盖这几件事：菜单那一行的字形 / 红色 / 排位 / 分隔线，确认框是宿主 `Modal` 且焦点在「取消」、
@@ -863,8 +871,9 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   不动当前视图、母会话那一行走了而分叉那一行还在、总数只少 1、路由只被点名一次且只提母会话 id、
   点开分叉视图切得过去、发送框照常能用 `contenteditable=true`），**删掉当前正开着的那条**
   （那一行走了、只少这一条、POST 200 且只交 id、通知条报「已删除会话「…」」、框跟着收掉、
-  宿主输入区自己进入 removed 的锁定样子 `contenteditable=false`——这条从前只能从源码推断，
-  现在在真浏览器里量到了），以及旧会话那条（环境没冷会话时只执行"当场上话说清"那一条）。
+  而且**界面跟着跳到一条新会话**（会话区根上的 id 换成一条谁都不在列表里的新 id、发送框
+  `contenteditable=true`，不再停在宿主 removed 那副锁定样子上）、**删别家会话时视图一步都不动**
+  （前后同一条 id、发送框照常能用），以及旧会话那条（环境没冷会话时只执行"当场上话说清"那一条）。
   跑这两层的环境前提：**改了宿主半区或 `dsh.client.inject` 必须重启实例**；冷删除要挑
   "这台 DSH 开机后没打开过"的会话，跑一次用掉一条（脚本会逐条试，撞上退场没做成或还有活的就换下一条）；
   侧栏会把旧会话折在「展开更多会话」那道水位后面，界面层脚本先要点开它才挑得到靶子。

@@ -135,6 +135,14 @@ stage; if it cannot be retired (a future DSH changing internals, say), the whole
 the reason is shown in the dialog, and nothing on disk is touched — never a half-deleted session where
 the log is gone but the row is still in the list.
 
+When you delete **the session this window is looking at**, the interface does not stay stuck on
+"session removed": the plugin presses DSH’s own **New session** for you, so you land on a fresh blank
+session with a working composer, without clicking anything twice. The decision rests on two facts only:
+which session was on screen at the moment the menu row was pressed, and the list of ids the host actually
+deleted (swept subagents are in it, so that case jumps too). **Deleting any other session leaves the view
+exactly where it is** — the conversation you are reading and the half-written draft are not touched.
+And when the plugin cannot tell what is on screen, it does not jump at all.
+
 For that refusal case the dialog also offers **“Archive, then delete”**: archiving is DSH's own action
 (it takes the row out of the list) and the plugin then tries the delete once more. The honest part,
 measured on a real instance: archiving alone does *not* retire the session, so that step usually ends

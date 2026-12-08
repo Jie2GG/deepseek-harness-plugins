@@ -195,8 +195,12 @@ const fileBytes = new Map()
 let deleteReply = { ok: true }
 /** 连续几次删除要答不一样的时候用这个：队列里有的先按队列答，没有就用 deleteReply。 */
 const deleteQueue = []
+/** 此刻这个窗口正看着哪条会话：空串表示读不到（宿主还没挂上会话区）。 */
+let mountedSession = 'session-mounted'
 /** 宿主的归档动词此刻是否拒绝（用来验"连归档都没成"那一条）。 */
 let archiveFails = false
+/** 宿主的 startSession 当场拒绝（没有可用工作区那一类）时用它。 */
+let startSessionFails = false
 const deleteCalls = []
 globalThis.fetch = async (input, init) => {
   const url = String(input)
@@ -246,6 +250,10 @@ globalThis.document = {
     const text = String(selector)
     // 会话区根：客户端拿它当查找范围，这里让它落到"退回整页"那条分支
     if (text.startsWith('[data-conversation-session=')) return null
+    // 会话区根上的身份钩子：插件靠它认「此刻正看着哪条」，值由下面这个开关点
+    if (text === '[data-conversation-session]') {
+      return mountedSession === '' ? null : { getAttribute: () => mountedSession }
+    }
     if (text.includes('input[type="file"]')) return railInput
     return null
   },
@@ -774,10 +782,17 @@ const ctx = {
    * `archiveFails` 打开时照宿主那样拒（停不下正在跑的活就是这一类）。
    */
   archives: [],
+  /** 宿主「新会话」动词被叫过几次。 */
+  started: [],
   uiWorkspace: {
     async archiveSession(sessionId, options) {
       ctx.archives.push({ sessionId, stopActivity: options?.stopActivity === true })
       if (archiveFails) throw new Error('workspace/session-active')
+    },
+    // 宿主那颗「新会话」按钮走的同一个公开动词；删掉正看着的那条之后该跳的就是它。
+    startSession() {
+      ctx.started.push(1)
+      if (startSessionFails) throw new Error('draft.workspaceRequired')
     },
   },
   slots: {
@@ -1004,7 +1019,10 @@ function freshSession(label) {
   deleteReply = { ok: true }
   deleteQueue.length = 0
   archiveFails = false
+  startSessionFails = false
+  mountedSession = 'session-mounted'
   ctx.archives.length = 0
+  ctx.started.length = 0
   deleteCalls.length = 0
   menuNotices.length = 0
   ctx.sessions.refreshes = 0
@@ -1069,7 +1087,12 @@ test('会话菜单里那一行：走宿主菜单服务的登记面，图标、�
   // 点一下只是立起一次待确认：菜单一关就整个卸载，真正的框在 shell.overlay 里。
   assert.equal(deletePending(), null, '还没点就不该有待确认')
   action?.run()
-  assert.deepEqual(deletePending(), { sessionId: 'session-gone-soon', displayTitle: '天空什么颜色' })
+  assert.deepEqual(deletePending(), {
+    sessionId: 'session-gone-soon',
+    displayTitle: '天空什么颜色',
+    // 按下菜单那一刻就得把「正看着哪条」一起记下：删完视图会被收走，事后问来不及
+    mountedSessionId: mountedSession,
+  })
 })
 
 test('删除确认框：没点删除时这一座位什么都不画，画出来用的是宿主 Modal', () => {
@@ -1179,7 +1202,11 @@ test('被「还活着」挡下之后有第二步出路：先归档（宿主公�
   freshSession('se-archive-then-delete')
   const face = deleteSeat.options.inject()
   deleteQueue.push({ ok: true, deleted: ['session-42'], removedDirs: 1 })
-  const reply = await face.archiveThenDelete({ sessionId: 'session-42', displayTitle: '那条不要的会话' })
+  const reply = await face.archiveThenDelete({
+    sessionId: 'session-42',
+    displayTitle: '那条不要的会话',
+    mountedSessionId: mountedSession,
+  })
 
   assert.deepEqual(ctx.archives, [{ sessionId: 'session-42', stopActivity: true }],
     '归档要走宿主公开的 archiveSession，并带上"把还在跑的活停掉"')
@@ -1192,7 +1219,11 @@ test('归档成了但还是删不掉（这条会话仍活在这台进程里）�
   freshSession('se-archive-only')
   const face = deleteSeat.options.inject()
   deleteReply = { ok: false, code: 'session-live', liveOn: ['session-42'] }
-  const reply = await face.archiveThenDelete({ sessionId: 'session-42', displayTitle: '那条不要的会话' })
+  const reply = await face.archiveThenDelete({
+    sessionId: 'session-42',
+    displayTitle: '那条不要的会话',
+    mountedSessionId: mountedSession,
+  })
 
   assert.deepEqual(ctx.archives, [{ sessionId: 'session-42', stopActivity: true }])
   assert.equal(reply.deleted, false)
@@ -1208,7 +1239,11 @@ test('连归档都没成：不去打第二次删除，把原因交回框里显�
   freshSession('se-archive-failed')
   const face = deleteSeat.options.inject()
   archiveFails = true
-  const reply = await face.archiveThenDelete({ sessionId: 'session-42', displayTitle: '那条不要的会话' })
+  const reply = await face.archiveThenDelete({
+    sessionId: 'session-42',
+    displayTitle: '那条不要的会话',
+    mountedSessionId: mountedSession,
+  })
 
   assert.deepEqual(ctx.archives, [{ sessionId: 'session-42', stopActivity: true }], '至少试过一次')
   assert.deepEqual(deleteCalls, [], '归档都没成就不该再去删')
@@ -1216,6 +1251,71 @@ test('连归档都没成：不去打第二次删除，把原因交回框里显�
   assert.equal(reply.deleted, false)
   assert.match(String(reply.message), /session-active/u, '宿主拒绝归档的原因要原样带回去，由框里显示')
   assert.deepEqual(menuNotices, [], '这一步什么都没改成')
+})
+
+test('删掉的正是当前看着的那条：照宿主那颗「新会话」按钮跳过去', async () => {
+  freshSession('se-jump-to-new-session')
+  const face = deleteSeat.options.inject()
+  deleteReply = { ok: true, deleted: ['session-mounted'], removedDirs: 1 }
+  const reply = await face.removeSession({
+    sessionId: 'session-mounted',
+    displayTitle: '当前这条',
+    mountedSessionId: mountedSession,
+  })
+  assert.equal(reply.ok, true)
+  assert.deepEqual(ctx.started, [1], '跳就跳一次，而且只用宿主公开的 startSession 动词')
+})
+
+test('删的是别家会话：视图一步都不动（用户正在写的东西不会被顶掉）', async () => {
+  freshSession('se-no-jump-for-other-session')
+  const face = deleteSeat.options.inject()
+  deleteReply = { ok: true, deleted: ['session-99'], removedDirs: 1 }
+  await face.removeSession({ sessionId: 'session-99', displayTitle: '别家那条', mountedSessionId: mountedSession })
+  assert.deepEqual(ctx.started, [], '删的不是正看着的那条，就不该替用户换视图')
+  assert.equal(ctx.sessions.refreshes, 1, '清单照常刷一次，两件事分开')
+})
+
+test('正看着的是被连带删掉的子代理：也跟着跳（判据看那份名单，不看谁是直接被点的）', async () => {
+  freshSession('se-jump-for-swept-subagent')
+  const face = deleteSeat.options.inject()
+  deleteReply = {
+    ok: true,
+    deleted: ['session-mounted', 'session-parent'],
+    subagents: ['session-mounted'],
+    removedDirs: 2,
+  }
+  await face.removeSession({ sessionId: 'session-parent', displayTitle: '那条主会话', mountedSessionId: mountedSession })
+  assert.deepEqual(ctx.started, [1])
+})
+
+test('读不到"正看着哪条"就一律不跳（宁可留在原地，也不乱开新会话）', async () => {
+  freshSession('se-no-jump-when-unknown')
+  mountedSession = ''
+  const face = deleteSeat.options.inject()
+  deleteReply = { ok: true, deleted: ['session-42'], removedDirs: 1 }
+  await face.removeSession({ sessionId: 'session-42', displayTitle: '那条', mountedSessionId: '' })
+  assert.deepEqual(ctx.started, [])
+})
+
+test('没删成不跳；宿主拒绝新建会话也只留在原地，不把已删成的事说成失败', async () => {
+  freshSession('se-jump-guarded-by-outcome')
+  const face = deleteSeat.options.inject()
+  deleteReply = { ok: false, code: 'busy' }
+  await face.removeSession({ sessionId: 'session-mounted', displayTitle: '当前这条', mountedSessionId: mountedSession })
+  assert.deepEqual(ctx.started, [], '被拒就不该动人家的视图')
+
+  freshSession('se-jump-refused-by-host')
+  const face2 = deleteSeat.options.inject()
+  startSessionFails = true
+  deleteReply = { ok: true, deleted: ['session-mounted'], removedDirs: 1 }
+  const reply2 = await face2.removeSession({
+    sessionId: 'session-mounted',
+    displayTitle: '当前这条',
+    mountedSessionId: mountedSession,
+  })
+  assert.equal(reply2.ok, true, '跳转失败不能反过来说删除没成')
+  assert.deepEqual(menuNotices.map((notice) => notice.text), ['deleteDone:{"name":"当前这条"}'],
+    '通知照常那一句，跳转失败不另外报error')
 })
 
 test('普通用户消息行：正文交回宿主官方工厂，行动条用宿主官方图标与复制钩子，没有版本切换器', () => {
