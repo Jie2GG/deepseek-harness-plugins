@@ -59,9 +59,11 @@ const TREE = [
 function fakeEngine({
   snapshots = [], live = [], running = [], dirs = {}, missing = [],
   removeThrows = null, statAfter = null, listThrows = null, activity = [], stopKeepsRunning = false,
+  /** 有没有给那一步退场能力（用户已授权借，但装配上仍可缺席），以及它送不送得走。 */
+  withRetire = false, retireOk = true,
 } = {}) {
   const calls = {
-    stop: [], activity: [], removeDir: [], inspect: [], detach: [], unarchive: [], unpin: [], wait: [],
+    stop: [], activity: [], retire: [], removeDir: [], inspect: [], detach: [], unarchive: [], unpin: [], wait: [],
   }
   const gone = new Set()
   const liveSet = new Set(live)
@@ -112,6 +114,16 @@ function fakeEngine({
         calls.stop.push(id)
         if (!stopKeepsRunning) runningSet.delete(id)
       },
+      // 退场这一步是借来的能力：没给就是 undefined，给了就可能成可能败。
+      ...(withRetire
+        ? {
+          retire: async (id) => {
+            calls.retire.push(id)
+            if (retireOk) liveSet.delete(id)
+            return retireOk
+          },
+        }
+        : {}),
       fs: {
         async inspect(dir) {
           calls.inspect.push(dir)
@@ -327,28 +339,49 @@ test('认不出这条会话：拒绝，且一次都不问停活', async () => {
   assert.deepEqual(engine.calls.removeDir, [])
 })
 
-test('活会话整单拒：排在停活与验路径之前，一个字节都不碰', async () => {
+test('没给退场这一步时活会话整单拒：只验过路径，一个字节都没删、也没请它停手', async () => {
   const engine = fakeEngine({ snapshots: [snapshot(ID)], live: [ID] })
   const outcome = await deleteSession(engine.deps, ID)
   assert.equal(outcome.ok, false)
-  assert.equal(outcome.code, 'session-live', '宿主没有让活会话退场的公开动词（实测），所以照实拒，不留半态')
+  assert.equal(outcome.code, 'session-live', '宿主没有让活会话退场的公开动词（实测），送不走就照实拒，不留半态')
   assert.deepEqual(outcome.liveOn, [ID], '要把是哪几条说清楚')
+  assert.deepEqual(engine.calls.retire, [], '没给这一步就不许假装送走了')
   assert.deepEqual(engine.calls.stop, [], '没删成就不该顺手请它停手：用户正在用的会话不能被弄成半死')
-  assert.deepEqual(engine.calls.activity, [], '更不该去问活、验路径、删盘')
-  assert.deepEqual(engine.calls.inspect, [])
+  assert.deepEqual(engine.calls.activity, [], '更不该去问活、删盘、摘账本')
   assert.deepEqual(engine.calls.removeDir, [])
   assert.deepEqual(engine.calls.detach, [])
 })
 
+test('借那一步送得走：活会话也真删掉，并把借来的那几条点名列出（不冒充公开能力）', async () => {
+  const engine = fakeEngine({ snapshots: [snapshot(ID)], live: [ID], withRetire: true })
+  const outcome = await deleteSession(engine.deps, ID)
+  assert.equal(outcome.ok, true, '用户已授权借这一处，送走了就该真删')
+  assert.deepEqual(engine.calls.retire, [ID])
+  assert.deepEqual(outcome.retired, [ID])
+  assert.equal(outcome.removedDirs, 1)
+  assert.deepEqual(engine.calls.removeDir, [`D:\\home\\sessions\\--D-work--\\${ID}`])
+  assert.deepEqual(engine.calls.detach, [ID], '退场之后账本照样要摘')
+})
+
+test('借了但送不走：仍然整单拒，且不删盘、不摘账本', async () => {
+  const engine = fakeEngine({ snapshots: [snapshot(ID)], live: [ID], withRetire: true, retireOk: false })
+  const outcome = await deleteSession(engine.deps, ID)
+  assert.equal(outcome.code, 'session-live')
+  assert.deepEqual(engine.calls.retire, [ID], '试过了才拒，不是没试')
+  assert.deepEqual(engine.calls.removeDir, [])
+  assert.deepEqual(engine.calls.detach, [])
+  assert.equal(outcome.retired, undefined, '没送走就不进那份名单')
+})
+
 test('一棵树里只要有一条还活着，整棵都不删（母会话连带子会话一起判）', async () => {
-  const engine = fakeEngine({ snapshots: TREE, live: [GRAND] })
+  const engine = fakeEngine({ snapshots: TREE, live: [GRAND], withRetire: true, retireOk: false })
   const outcome = await deleteSession(engine.deps, ID)
   assert.equal(outcome.code, 'session-live')
   assert.deepEqual(outcome.liveOn, [GRAND])
   assert.deepEqual(engine.calls.removeDir, [], '不能删了两条叶子才发现根还活着')
 })
 
-test('只在内存里活着、还没落库的空白会话：也按活会话拒，不留下"删了但行还在"的样子', async () => {
+test('只在内存里活着、还没落库的空白会话：没退场能力就按活会话拒，不留下"删了但行还在"的样子', async () => {
   const engine = fakeEngine({ snapshots: [blank(ID)], live: [ID] })
   const outcome = await deleteSession(engine.deps, ID)
   assert.equal(outcome.code, 'session-live')

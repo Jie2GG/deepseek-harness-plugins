@@ -451,15 +451,26 @@ test('删除只点名会话 id：路径、目录、编码都不从界面来，�
     assert.ok(!deleteSource.includes(`'${forbidden}'`), `删盘的动手处由 src/index.ts 注入，本模块保持纯逻辑好离线测（发现 ${forbidden}）`)
   }
   // 活会话这条边界：宿主没有「让一条活会话退场」的公开动词（真机量过：条目还在、产物删了行却留着），
-  // 所以一律在动手之前整单拒掉。要不要跨过那条内部边界由用户定，插件不自己决定，也不顺手摸私有字段。
-  assert.match(deleteSource, /code: 'session-live'/u, '活会话要有自己那个拒绝码，不能混在 busy 里')
-  assert.match(deleteSource, /const liveOn = tree\.ids\.filter\(\(id\) => deps\.live\(id\)\)/u,
+  // 所以送不走就整单拒，绝不留半态。用户已授权**只借一处**——存储条目上那个 detach 能力，
+  // 借的理由与它牵出的宿主后续都写在 src/index.ts 那段注释里，别的一处一律不摸。
+  assert.match(deleteSource, /code: 'session-live'/u, '送不走时要有自己那个拒绝码，不能混在 busy 里')
+  assert.match(deleteSource, /const liveIds = tree\.ids\.filter\(\(id\) => deps\.live\(id\)\)/u,
     '活会话要在动手前被挑出来，而且是整棵树一起判（不能删了叶子才发现母还在）')
-  assert.match(deleteSource, /if \(liveOn\.length > 0\)/u, '只要有一条还活着就整单拒')
+  assert.match(deleteSource, /const gone = deps\.retire === undefined \? false/u,
+    '没给退场这一步时要能整体降级，不许当场抛错')
+  assert.match(deleteSource, /if \(liveOn\.length > 0\)/u, '只要有一条送不走就整单拒')
+  assert.match(deleteSource, /\.\.\.\(retired\.length === 0 \? \{\} : \{ retired \}\)/u,
+    '借成功的那几条要点名进回执，不冒充公开能力的功劳')
   // busy 那条仍然要有：冷会话名下也可能挂着没停的任务（job / 定时 / 子代理）。
   assert.match(deleteSource, /code: 'busy'/u, '停不下来的活要有单独的码，别跟活会话混成一回事')
-  assert.ok(!hostSource.includes('.store') && !/\.detach\(/.test(hostSource),
-    '不许顺手摸宿主的私有字段：条目表 store 与条目上的 detach 都是实现细节')
+  // 借的那一处：只在 src/index.ts 的 retire 这一步里出现，且借完要用公开 get 复查。
+  assert.match(hostSource, /retire: async \(id: string\) =>/u, '退场要单独成一步，别混进别的动作里')
+  assert.match(hostSource, /detach\.call\(entry\)/u, '借的就是条目上那个 detach，别的一处不摸')
+  assert.match(hostSource, /return ctx\.sessions\.get\(id\) === undefined/u, '借完要用公开的 get 复查，不靠猜')
+  assert.ok(!/agents\.store|ctx\.agents\.get\(/.test(hostSource),
+    '不许顺手改宿主的 Agent 表，也不要去碰 Agent 的运行时面')
+  assert.match(source, /'session-live': \(t\) => t\('deleteReasonLive'\)/u, '送不走时界面上没说人话')
+  assert.match(source, /reply\.code === 'session-live'/u, '界面认的是宿主半区那个码，不是文案')
   assert.ok(!/reclaim|retireInternally/iu.test(hostSource), '借用退场那一步已经撤掉，等用户点头再放回来')
   assert.ok(!source.includes('retireInternally'), '界面那侧根本不该知道有借用这回事')
   // 拒绝码到文案的映射不能漏：活会话被拒时界面上得有人说人话。

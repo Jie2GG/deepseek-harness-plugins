@@ -385,6 +385,13 @@ export interface DeleteEngineDeps {
   activity(id: string): Promise<readonly string[]>
   /** 请宿主停掉这条会话的活（`ctx.parallel('workspace/session-stop', …)`）。 */
   stop(id: string): Promise<void>
+  /**
+   * 让一条**活着**的会话退场；返回它是否真的不再活着。
+   * 宿主没有把这一步交成公开动词（依据写在 src/session-delete.ts 头注），所以实现里借的是
+   * 存储条目上那个 `detach()` 能力 —— 用户已明确授权借用这一处，且只在"要删的会话还活着"时才借。
+   * 退不成就整单拒（`session-live`），绝不留下"产物没了但列表里还有这一行"的半态。
+   */
+  retire?(id: string): Promise<boolean>
   /** 盘上动作。 */
   fs: DeleteFsLike
   /** 等一小会儿（宿主取消是异步落地的，立刻复查会把每次删除都判成"还在跑"）。 */
@@ -402,7 +409,9 @@ export interface DeleteOutcome {
   readonly subagents?: readonly string[]
   /** 真的从盘上拿走几个目录。 */
   readonly removedDirs?: number
-  /** 拒删时点出来的"还活在这台进程里"的那几条（一个文件都没碰，见 `session-live`）。 */
+  /** 靠上面那个 `retire` 才退场的几条：宿主没有公开动词，这份账要点名记着（不冒充公开能力）。 */
+  readonly retired?: readonly string[]
+  /** 退不成就整单拒时点出来的那几条（此刻一个文件都还没碰）。 */
   readonly liveOn?: readonly string[]
   /** 产物已经删掉、但收尾没做成的小事（账本、归档/置顶集）。 */
   readonly warnings?: readonly string[]

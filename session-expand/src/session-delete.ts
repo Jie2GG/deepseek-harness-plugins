@@ -17,17 +17,19 @@
  * 路径**从不来自请求**：请求只点一个会话 id，目录名由宿主给的位置推出来，
  * 所以界面不是第二个真相源。
  *
- * 活着的会话为什么一律不删：本进程里活着（`ctx.sessions.get(id)` 有值）的会话带着宿主的写句柄
+ * 活着的会话怎么删：本进程里活着（`ctx.sessions.get(id)` 有值）的会话带着宿主的写句柄
  * 与那份内存副本，而宿主没把"让它下去"交成一个公开动词——存储条目的退场能力只在属主手里
  * （packages/core/session/src/index.ts:977-1009：`SessionStore.enter()` 把 disposer 交回调用它的另一方，
  * 而调它的是 agentLoop 的建场流程，见 packages/core/agent-loop/src/index.ts:627），
  * `AgentHandle.dispose()` 的文档也写明那个 disposer 是属主的能力
- * （packages/core/agent/src/index.ts:158-173）。插件既拿不到条目也拿不到能力。
+ * （packages/core/agent/src/index.ts:158-173）。插件既拿不到条目也拿不到那份能力。
  * 真机把这条边界量出来了：只用宿主对 `Agent` 声明过的公开运行时面试退场
  * （`cancel` / `whenIdle` / `ctx.fiber.dispose`，packages/core/agent/src/runtime-types.ts:191-221），
  * 条目还在；产物目录当场删掉了（Windows 那把写锁是按路径命名的内核信号量，不拦删目录，
  * 见 packages/session/session-persistence-jsonl/src/lease.ts:1-27），可清单里那一行 15 秒后仍在——
- * 就是个"看着删了、其实没删干净"的半态。于是这里改成**活会话整单拒**（`session-live`），
+ * 就是个"看着删了、其实没删干净"的半态。于是这里要求调用方给一步 `retire`（**用户已授权借一处**：
+ * 存储条目上那个宿主自己声明过的 `detach()`，见 src/index.ts 里那段注释）：送走了才继续删，
+ * 并把每一条点名列进回执的 `retired`，不冒充公开能力的功劳；**送不走仍然整单拒**（`session-live`），
  * 而且这一步排在"请它停活"之前：没删成的时候连停手都不做，不去把用户正在用的会话弄成半死。
  *
  * 全程 fail-closed：动手之前先把每一项都验一遍（不认识的位置、不是真目录、是符号链接、
@@ -336,21 +338,6 @@ export async function deleteSession(deps: DeleteEngineDeps, sessionId: string): 
   const tree = buildDeleteTree(snapshots, sessionId)
   if (!tree.ok) return refuse(tree.code, tree.message)
 
-  // —— 活着的会话一律不删，而且这一步排在最前面 ——
-  //    这版 DSH 没有"让一条活会话退场"的公开动词（依据见模块头注那条实测），可产物一删，
-  //    宿主内存里那份还在：清单上这一行不会走，下一次落盘还会写不出去，界面就成了
-  //    "看着删了、其实没删干净"的半态（真机就是这么量出来的：产物当场没了、15 秒后行还在）。
-  //    所以宁可一个字节都不碰、连"请它停活"都不做：没删成的时候，不该顺手把用户正在用的会话弄成半死。
-  const liveOn = tree.ids.filter((id) => deps.live(id))
-  if (liveOn.length > 0) {
-    return {
-      ok: false,
-      code: 'session-live',
-      message: `还活在这台 DSH 的内存里：${liveOn.join(', ')}`,
-      liveOn,
-    }
-  }
-
   // —— 预检：先把每一条路径都验一遍，任何一条不合格就一个字节都不删 ——
   const dirs = new Map<string, string | undefined>()
   for (const id of tree.ids) {
@@ -366,6 +353,20 @@ export async function deleteSession(deps: DeleteEngineDeps, sessionId: string): 
       if (!health.ok) return refuse(health.code, health.message)
     }
     dirs.set(id, located.dir)
+  }
+
+  // 装配上没给退场这一步（`retire` 缺席）就早点拒：连"请它停手"都不必做，
+  // 用户那一条正在用的会话原样留着，一次扰动都不该有。
+  if (deps.retire === undefined) {
+    const stillHere = tree.ids.filter((id) => deps.live(id))
+    if (stillHere.length > 0) {
+      return {
+        ok: false,
+        code: 'session-live',
+        message: `还活在这台 DSH 的内存里，而这次没带退场这一步：${stillHere.join(', ')}`,
+        liveOn: stillHere,
+      }
+    }
   }
 
   // —— 停活：请宿主动手，然后按事实复查；还在跑就整单拒掉，什么都不碰 ——
@@ -394,6 +395,31 @@ export async function deleteSession(deps: DeleteEngineDeps, sessionId: string): 
       ok: false,
       code: 'busy',
       message: `会话 ${busy.id} 里还有在跑的活（${busy.reason}）`,
+    }
+  }
+
+  // —— 活着的那几条现在才送走（排在停活与复查之后、删盘之前）——
+  //    顺序要照宿主自己退场的路数来：先把活停下来，再摘条目，最后才碰盘。
+  //    这版 DSH 没有"让一条活会话退场"的公开动词（依据见模块头注那条实测），所以能不能删
+  //    全看这一步送不送得走（用户已明确授权只借存储条目上那个 detach 能力）。
+  //    送走了就记进 `retired` 点名；送不走仍然整单拒——宁可一个字节都不碰，
+  //    也不留"产物没了、清单里这一行还在"的半态（真机量过：产物当场删得掉、行 15 秒后还在）。
+  const liveIds = tree.ids.filter((id) => deps.live(id))
+  const retired: string[] = []
+  if (liveIds.length > 0) {
+    for (const id of liveIds) {
+      const gone = deps.retire === undefined ? false : await deps.retire(id).catch(() => false)
+      if (gone === true) retired.push(id)
+    }
+    const liveOn = liveIds.filter((id) => !retired.includes(id))
+    if (liveOn.length > 0) {
+      return {
+        ok: false,
+        code: 'session-live',
+        message: `还活在这台 DSH 的内存里，且没能让它退场：${liveOn.join(', ')}`,
+        liveOn,
+        ...(retired.length === 0 ? {} : { retired }),
+      }
     }
   }
 
@@ -461,6 +487,7 @@ export async function deleteSession(deps: DeleteEngineDeps, sessionId: string): 
     deleted,
     subagents: tree.subagents.filter((child) => deleted.includes(child)),
     removedDirs,
+    ...(retired.length === 0 ? {} : { retired }),
     ...(warnings.length === 0 ? {} : { warnings }),
   }
 }

@@ -122,17 +122,20 @@ The delete is **real**: this session's log is taken off the machine, every child
 goes with it, and its leftovers are cleaned out of the workspace's session list plus the archive and
 pin sets. Afterwards the row is simply gone from the list.
 
-One case is **not touched**: the session is still open inside this DSH process — you are looking at it,
-or it has been opened since this DSH started. Then the dialog says so directly and offers a way out:
-archive it to get it out of the list, or delete it after restarting DSH. Nothing else happens —
-no half-deleted session, and your open session is not interrupted just because a delete was refused.
+**A session you are using can be deleted too**, including the one this window has open and anything
+opened since this DSH started. DSH does not expose a public verb for retiring a live session, so the
+plugin borrows exactly one capability from the host's own session-store entry (nothing else is touched),
+and every session that needed the borrow is listed separately in the result (`retired`) instead of being
+passed off as something the host provides. The delete only runs once the session is actually off the
+stage; if it cannot be retired (a future DSH changing internals, say), the whole request is refused,
+the reason is shown in the dialog, and nothing on disk is touched — never a half-deleted session where
+the log is gone but the row is still in the list.
 
-When that happens the dialog also grows an **“Archive, then delete”** button: archiving is DSH's own
-action (it takes the row out of the list) and the plugin immediately tries the delete once more.
-The honest part: measuring this instance showed that archiving does **not** retire the session from the
-DSH process, so this step usually ends as *archived but still on disk*. The notice then says exactly
-that — archived, log still on the machine, delete it once more after restarting DSH — and never claims
-the session was deleted.
+For that refusal case the dialog also offers **“Archive, then delete”**: archiving is DSH's own action
+(it takes the row out of the list) and the plugin then tries the delete once more. The honest part,
+measured on a real instance: archiving alone does *not* retire the session, so that step usually ends
+as *archived, log still on disk*. The notice then says exactly that — archived, still on the machine,
+delete it once more after restarting DSH — and never claims the session was deleted.
 
 The same “change nothing” rule applies when the session is a **child** someone else spawned (delete the
 session that spawned it and this one goes too), when this DSH stores sessions in a way the plugin cannot

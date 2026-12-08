@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- | --- |
 | [ssh](ssh/) | 管理具名 SSH 目标与凭据，让会话经 `ssh_client` 远程执行命令、读写与搬运文件 | `experimental` | `0.1.0` | `>=0.2.2-rc.1 <0.3.0` | [使用说明](ssh/docs/DETAIL.zh.md) · [开发文档](ssh/README.md) · [CHANGELOG](ssh/CHANGELOG.md) |
 | [auth](auth/) | 给 Web 面板加登录门：用户管理与 TOTP / 通行密钥，按登录用户隔离会话、工作区与模型 API Key（中文名「认证」，曾用名 webauth） | `experimental` | `0.1.0` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](auth/docs/DETAIL.zh.md) · [安全说明](auth/docs/SECURITY.md) · [开发文档](auth/README.md) · [CHANGELOG](auth/CHANGELOG.md) |
-| [session-expand](session-expand/) | 编辑已经发出去的用户消息：改后的内容顶替原消息的位置，它之后的内容退出当前有效会话，模型从新内容重新回答；会话「…」菜单里还能删掉不要的会话（宿主没有删除会话的动词，插件按宿主给的线索自己删盘；这台 DSH 正握着的会话先拒并说明原因）（中文名「会话增强」，英文名 Session Expand；短名不取 `session` 是因为宿主基础包已有同名插件行，即会话存储本体） | `experimental` | `0.0.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](session-expand/docs/DETAIL.zh.md) · [开发文档](session-expand/README.md) · [CHANGELOG](session-expand/CHANGELOG.md) |
+| [session-expand](session-expand/) | 编辑已经发出去的用户消息：改后的内容顶替原消息的位置，它之后的内容退出当前有效会话，模型从新内容重新回答；会话「…」菜单里还能删掉不要的会话（宿主没有删除会话的动词，插件按宿主给的线索自己删盘；连这个窗口正开着的会话也能一键删（宿主没有删除会话与活会话退场的动词，退场那一步是用户授权只借一处的宿主内部能力，送不走才整单拒并说明原因））（中文名「会话增强」，英文名 Session Expand；短名不取 `session` 是因为宿主基础包已有同名插件行，即会话存储本体） | `experimental` | `0.0.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](session-expand/docs/DETAIL.zh.md) · [开发文档](session-expand/README.md) · [CHANGELOG](session-expand/CHANGELOG.md) |
 
 - 版本与兼容范围逐行取自各目录的 `package.json`，各插件独立计数。
 - 兼容范围只用 `engines.dsh` 表达：安装与启用都按它判定，不满足就阻塞，不会静默装成半可用；

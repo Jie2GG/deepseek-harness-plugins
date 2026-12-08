@@ -197,13 +197,35 @@ export async function apply(ctx: PluginContext): Promise<void> {
     stop: async (id: string) => {
       await ctx.parallel('workspace/session-stop', { sessionId: id })
     },
-    // 这里**不设**"让活会话退场"这一步：宿主没把这件事交成公开动词——存储条目的 disposer 只在
-    // 属主手里（packages/core/session/src/index.ts:977-1009，调它的是 agentLoop 的建场流程，
-    // 见 packages/core/agent-loop/src/index.ts:627），`AgentHandle.dispose()` 的文档也写明那是属主
-    // 的能力（packages/core/agent/src/index.ts:158-173）。真机试过只用公开成员（Agent 的
-    // cancel / whenIdle / ctx.fiber.dispose，packages/core/agent/src/runtime-types.ts:191-221）：
-    // 条目没下去，产物删掉了清单里那一行却还留着，成了半态。所以活会话一律由删除引擎在动手之前
-    // 整单拒掉（code `session-live`），要不要跨过那条内部边界由用户另定，插件不自己决定。
+    /**
+     * 让一条活会话退场（**用户已授权**借这一处宿主内部能力）。为什么只能借：
+     * 存储条目的 disposer 只在属主手里（packages/core/session/src/index.ts:977-1009，
+     * 调它的是 agentLoop 的建场流程，见 packages/core/agent-loop/src/index.ts:627），
+     * `AgentHandle.dispose()` 的文档也写明那是属主的能力（packages/core/agent/src/index.ts:158-173）；
+     * 只用宿主对 `Agent` 声明过的公开成员（`cancel` / `whenIdle` / `ctx.fiber.dispose`，
+     * packages/core/agent/src/runtime-types.ts:191-221）实测送不走。
+     * 借的就是条目上那个宿主自己声明过的 `detach()`（同文件 :180-181，装条目的 `store` 是私有字段 :823）。
+     * 一摘下来宿主自己会把该收的都收掉：`session/disposed` 发出来（:1068）→ JSONL 的写句柄关掉
+     * （packages/session/session-persistence-jsonl/src/storage.ts:575-581）→ 浏览器那头收到
+     * `api-session/removed`（packages/api/session-controller/src/index.ts:200-202）→
+     * 宿主的输入区自己进入"这条会话已经没了"的锁定样子（InputBar.tsx:159-165）。
+     * 只借这一处，别的一处不摸；送不走就返回 false，由删除引擎整单拒（不留半态），
+     * 每一条借成功的都会记进回执的 `retired`，不冒充公开能力的功劳。
+     */
+    retire: async (id: string) => {
+      const entries = (ctx.sessions as unknown as { store?: Map<string, { detach?: () => void }> }).store
+      const entry = entries?.get(id)
+      const detach = entry?.detach
+      if (typeof detach !== 'function') return false
+      try {
+        detach.call(entry)
+      } catch {
+        return false
+      }
+      // 退场是异步落地的（宿主要在这条 fiber 收尾里把条目摘干净），复查前给一拍。
+      await sleep(120)
+      return ctx.sessions.get(id) === undefined
+    },
     fs: deleteFs,
     wait: sleep,
   })

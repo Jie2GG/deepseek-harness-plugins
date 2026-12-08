@@ -487,7 +487,8 @@ const artifactDir = (id) => {
 
 // 建一条一次性的会话：发一句话让它把日志落到盘上（还没落库的空白会话没有产物可删），
 // 再取消那一轮，别把验收拖成等模型跑完。它同时是"活着的一条会话"——
-// 删掉它正好撞在本功能唯一那条不确定的边界上。
+// 删掉它正好落在"要退场"这一步上：这一步靠的是用户授权借来的那一个条目能力，
+// 所以这里量的就是"借了到底送不送得走"的现场。
 async function spawnDoomed(tag) {
   const createdDoomed = await call('session', 'create', { request: { cwd: 'D:/dsh-test' } })
   const doomedId = createdDoomed?.sessionId
@@ -527,44 +528,43 @@ async function stillListed(id, wantGone) {
   return !(listed?.items ?? []).some((item) => item.sessionId === id)
 }
 
-// —— 现场一：删一条**活着**的会话（界面上今天就会撞到这个）——
+// —— 现场一：删一条**活着**的会话（界面上最常撞到的就是这一种）——
+// 宿主没有"让活会话退场"的公开动词，插件按用户的授权借了存储条目上那一个 detach：
+// 送得走才删，送不走会整单拒（那条兜底由离线门禁钉着，这里量的是送得走的现场）。
 const liveCase = await spawnDoomed('del-live')
 if (liveCase !== null) {
   const { doomedId, dir } = liveCase
-  const refused = await postDelete({ sessionId: doomedId })
-  check('活会话整单拒：回执给出 session-live，并点名是哪一条',
-    refused.status === 200 && refused.payload?.ok === false && refused.payload?.code === 'session-live'
-    && (refused.payload?.liveOn ?? []).includes(doomedId), refused.text.slice(0, 200))
-  check('活会话整单拒：现场核对产物目录还在（"删了一半"那种状态不许出现）',
-    dir !== '' && existsSync(dir), dir.slice(-56))
-  check('活会话整单拒：清单里这一行照旧在（没删成就不动用户的会话）',
-    (await stillListed(doomedId, false)) === false, '这一行反而不见了')
-  // 拒掉之后这条会话还得照常用：这一步排在"请它停活"之前，不该留下任何扰动。
-  const stillUsable = await call('session', 'state', { request: { sessionId: doomedId } })
-  check('活会话被拒之后照样能接着用（宿主状态读得出、也没被打断）',
-    stillUsable !== null && stillUsable !== undefined && stillUsable.running === false,
-  brief({ running: stillUsable?.running, openState: stillUsable?.openState }))
-  // 界面上那步出路（先归档，再试一次删）的根据就在这里。归档是宿主的**公开动词**，
-  // 实测它能把这一行从列表里收走，但**不会**让存储条目下去：归档之后再删仍然被拒、盘上目录还在。
-  // 所以界面那句必须说"已归档、记录还在盘上、重启之后再删"，不能谎称删掉了。
-  // `call()` 已经把 ok / error 收掉、只把 value 交出来，所以这里断言的是那份归档集合本身。
-  const archived = await call('workspace', 'archiveSession', { request: { sessionId: doomedId, stopActivity: true } })
-  check('归档这条活会话走得通（宿主 workspace/archiveSession，带 stopActivity）',
-    Array.isArray(archived?.archivedSessionIds) && archived.archivedSessionIds.includes(doomedId),
-  brief(archived))
+  const deleted = await postDelete({ sessionId: doomedId })
+  check('活会话删得成：答成功、点名删掉它、并拿走产物目录',
+    deleted.status === 200 && deleted.payload?.ok === true
+    && (deleted.payload?.deleted ?? []).includes(doomedId)
+    && Number(deleted.payload?.removedDirs ?? 0) === 1, deleted.text.slice(0, 220))
+  check('借来的那一步单独点名：回执里 retired 认得出它是靠退场才送走的（不冒充公开能力）',
+    (deleted.payload?.retired ?? []).includes(doomedId), 'retired=' + brief(deleted.payload?.retired))
+  check('活会话删完现场核对：产物目录当场没了', dir !== '' && !existsSync(dir), dir.slice(-56))
+  check('活会话删完：会话清单里这一行真的走了（不再留"删了但行还在"的半态）',
+    await stillListed(doomedId, true), '15 秒后仍留在清单里')
   await new Promise((resolve) => {
-    setTimeout(resolve, 2_500)
+    setTimeout(resolve, 3_000)
   })
-  const afterArchive = await postDelete({ sessionId: doomedId })
-  check('归档之后再删仍是 session-live（实测：归档不让存储条目退场）',
-    afterArchive.status === 200 && afterArchive.payload?.ok === false
-    && afterArchive.payload?.code === 'session-live', afterArchive.text.slice(0, 160))
-  check('归档之后再删也没碰盘：产物目录还在（那句"记录还在盘上"是真话）',
-    existsSync(dir), dir.slice(-56))
-  const unarchived = await call('workspace', 'unarchiveSession', { request: { sessionId: doomedId } })
-  check('收尾撤掉这条测试会话的归档状态（宿主动词，不给环境留归档残留）',
-    Array.isArray(unarchived?.archivedSessionIds) && !unarchived.archivedSessionIds.includes(doomedId),
-  brief(unarchived))
+  check('活会话删完过几秒也没复活', !existsSync(dir), dir.slice(-56))
+  // 删掉的这条会话应当真的读不到了：宿主按 id 读流水账要报错（产物没了、条目也下了台）。
+  // 注意 `session/state` 那种"最近一次已知状态"的读法删后照旧会答，别拿它当判据（实测踩过）。
+  let eventsAfter = 'still readable'
+  try {
+    const page2 = await call('session', 'events', {
+      request: { address: { kind: 'session', sessionId: doomedId }, maxMessages: 5 },
+    })
+    eventsAfter = '还剩 ' + String((page2?.events ?? page2?.items ?? []).length) + ' 条'
+  } catch (error) {
+    eventsAfter = '读不出来了：' + String(error).slice(0, 90)
+  }
+  check('删掉的这条会话在宿主接口上读不出流水账（是真没了，不是只从列表里藏起来）',
+    eventsAfter.startsWith('读不出来了'), eventsAfter.slice(0, 120))
+  const again = await postDelete({ sessionId: doomedId })
+  check('重复删同一条：回一句找不到，不会当成功',
+    again.status === 200 && again.payload?.ok === false && again.payload?.code === 'unknown-session',
+    again.text.slice(0, 140))
 }
 
 // —— 现场二：删一条**冷的**会话（这台 DSH 现在没握着它）——

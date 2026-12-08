@@ -42,10 +42,12 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
     - 路径**从不来自请求**：只认 `sessionId`；目录取自 `sessionPersistence.list()` 快照里后端自己算出来的
       `location`，再核 `kind === 'jsonl'`、日志名形状 `session.v<N>.jsonl[.zstd]`、
       **目录名必须等于该 id（或其 `encodeSegment` 形态）**、是真目录且不是符号链接
-    - 顺序：认会话 → 建删除树 → **活会话整单拒（`session-live`，排在停活之前）** → 逐条验路径 →
-      `ctx.parallel('workspace/session-stop')` → 有界窗口复查 `workspace/session-activity` +
-      `turnBoundaryOf`（`busy`）→ 先叶子后根 `rm` → 收尾 `detachSession` / `unarchiveSession` /
-      `unpinSession` → `stat` 复查有没有"又出现了"。收尾失败只降级成 `warnings`
+    - 顺序：认会话 → 建删除树 → 逐条验路径 →（装配上没给退场能力时，这里就先拒一次）→
+      请宿主停活 → 有界窗口复查 `workspace/session-activity` + `turnBoundaryOf`（`busy`）→
+      **还活着的那几条先送下台**（`deps.retire`：用户已授权借宿主存储条目上那个 `detach()`，
+      借完用公开的 `ctx.sessions.get(id)` 复查；送不走才整单拒 `session-live`）→ 先叶子后根 `rm` →
+      收尾 `detachSession` / `unarchiveSession` / `unpinSession` → `stat` 复查有没有"又出现了"。
+      收尾失败只降级成 `warnings`；借来的每一条都点名列进回执的 `retired`，不冒充公开能力的功劳
     - `sessionPersistence` 与 `workspaceRegistry` 是**按次 `ctx.get(...)` 取的可选依赖**（不进 `inject`）：
       写成硬依赖会让没装它们的装配连编辑功能都不激活；取不到就回 `store-unavailable` / 记一条 warning
     - 盘上动作（`node:fs/promises` 的 `rm` / `lstat`）只在 `src/index.ts` 里包成 `DeleteFsLike` 注入，
@@ -160,7 +162,8 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
          不是常驻按钮）：`archiveThenDelete` 先 `ctx.uiWorkspace.archiveSession(id, {stopActivity:true})`
          ——宿主公开的归档动词，它自己会把主视图从这条会话上收走（navigation.ts:411-414），
          插件不去碰那个私有的 `clearMain` —— 然后**只重试一次**删除。
-         实测归档不会让存储条目退场（接口层钉着：归档之后再删仍是 `session-live`、目录还在），
+         实测归档不会让存储条目退场（本轮现场量过：只归档之后再删仍是 `session-live`、目录还在；
+          退场成为主路之后这组检查从接口层撤下，结论写在这里），
          所以这一步常见的结果是 `archived:true, deleted:false`，注入面走 `notifyArchiveOnly`
          那句「已归档…记录还在盘上…重启之后再删」，**不发** `deleteDone`、也不 `refresh()`
          （归档由宿主自己的流发布）
@@ -410,36 +413,35 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
 → `shell.overlay` 里的 `DeleteDialog` 用宿主 `Modal` 问一句 → 点「删除」才
 `fetch('session-expand/delete', {method:'POST', body:{sessionId}})`（**只交 id，不交路径**）
 → 宿主半区 `deleteSession()`：`sessionPersistence.list()` 认会话 → `buildDeleteTree()` 算出
-「后代在前、根在后」的整树 → **树里有任何一条还活着就整单拒 `session-live`**（排在停活之前）
-→ 逐条 `artifactDirOf()` + `lstat` 验位置（不是 jsonl 后端 / 形状不对 / 符号链接都拒）
-→ 逐条 `ctx.parallel('workspace/session-stop')` → 按 `SETTLE_DELAYS_MS` 有界窗口复查
+「后代在前、根在后」的整树 → 逐条 `artifactDirOf()` + `lstat` 验位置（不是 jsonl 后端 / 形状不对 /
+符号链接都拒）→ 逐条 `ctx.parallel('workspace/session-stop')` → 按 `SETTLE_DELAYS_MS` 有界窗口复查
 （`workspace/session-activity` + `turnBoundaryOf`）→ 仍忙则拒 `busy`
-→ 先叶子后根 `rm(dir, {recursive:true, force:true})` → 逐条 `detachSession` + `unarchiveSession` +
-`unpinSession`（这三步失败只进 `warnings`）→ `stat` 复查，又认得就再补一条 warning
-→ 回执 `{ok, deleted, subagents, removedDirs, warnings}` 回界面
-→ `ok:true` 才收框 + `ctx.sessions.refresh()` + 宿主通知条；`ok:false` 留着框、按 `DELETE_REASONS`
-把那个码翻成当前界面语言的一句话（`role="alert"`），既不刷新也不报喜。
-被 `session-live` 挡下的那一次，框里再多一颗「先归档，再删一次」：`archiveThenDelete` 先打宿主公开的
+→ **还活着的那几条先送下台**：`deps.retire(id)` 借宿主存储条目上那个 `detach()`（用户已授权这一处），
+送完用公开的 `ctx.sessions.get(id)` 复查；**送不走就整单拒 `session-live`**，一个字节都不碰
+→ 先叶子后根 `fs.removeDir()` → 逐条 `detachSession` + `unarchiveSession` + `unpinSession`
+（这三步失败只进 `warnings`）→ `stat` 复查有没有长回来 → 回执 `{ok, deleted, subagents, removedDirs,
+retired, warnings}` 回界面 → `ok:true` 才收框 + `ctx.sessions.refresh()` + 宿主通知条；`ok:false` 留着框、
+按 `DELETE_REASONS` 把那个码翻成当前界面语言的一句话（`role="alert"`），既不刷新也不报喜。
+真送不走的那一次，框里再多一颗「先归档，再删一次」：`archiveThenDelete` 先打宿主公开的
 `ctx.uiWorkspace.archiveSession(id, { stopActivity: true })`（它顺带把主视图从这条会话上收走），
-成功后**只重试一次**删除；删成了走 `deleteDone`，只归档成（实测这是常见结果）走 `deleteArchivedOnly`
+成功后**只重试一次**删除；删成了走 `deleteDone`，只归档成走 `deleteArchivedOnly`
 那句「已归档…记录还在盘上…重启之后再删」，两步都没成则把原因留在 `role="alert"` 里。
 
-为什么这条链有一半只能拒：**宿主没有删除会话的动词，也没有让活会话退场的动词**。
-产物删得掉（Windows 那把写锁是按路径命名的内核信号量，不拦删目录，
-`session-persistence-jsonl/src/lease.ts:1-27`），但活会话的存储条目退不下去（`enter()` 的 disposer
-只交属主，`core/session/src/index.ts:977-1009`），删了就成"产物没了、行还在"的半态。
-界面被拒时不搅动那条会话：活会话检查排在最前，**验路径与"请它停活"都在它之后**——
-所以"没删成"的那一次连停手都没发生过。
-
-删掉的是**当前正看着的那条**时，插件不自己切视图：那条路今天只会撞见"还活着"（这个窗口正看着它 ⇒
-必然活），当场被拒，现场看到的是"那一行照旧在、发送框照常能用"（浏览器层实测 `contenteditable=true`）。
-留给用户的那步出路用的是宿主自己的归档动词 —— 宿主在归档当前会话时本来就会收掉主视图
-（`ui-workspace/src/client/navigation.ts:411-414` 里那句 `clearMain()` 是宿主自己调的），
-插件不去碰那个私有方法，也不替用户另开一条会话（公开的 `startSession` / `openSession` 都会新开）。
-按宿主的接线，一旦存储条目真的退场（`session/disposed` → `api-session/removed`，
-`api/session-controller/src/index.ts:200-202`），宿主的输入区会自己进入 removed 的锁定样子
-（`InputBar.tsx:86、159-165`）——**这一条是从宿主源码读出来的，本插件界面上还没实测到过**
-（要走通它就得借那步内部能力，见下面「修改影响范围」）。
+为什么非要"送下台"：**宿主没有删除会话的动词，也没有让活会话退场的公开动词**。产物删得掉
+（Windows 那把写锁是按路径命名的内核信号量，不拦删目录，`session-persistence-jsonl/src/lease.ts:1-27`），
+但活会话的存储条目退不下去（`enter()` 的 disposer 只交属主，`core/session/src/index.ts:977-1009`）：
+真机量过，只用 `Agent` 的公开成员（`cancel` / `whenIdle` / `ctx.fiber.dispose`，
+`packages/core/agent/src/runtime-types.ts:191-221`）送不走，而产物当场没了、清单里那一行 15 秒后还在，
+就是"看着删了、其实没删干净"的半态。所以**用户授权只借一处**：`src/index.ts` 的 `retire()` 调条目上
+那个宿主自己声明过的 `detach()`（`core/session/src/index.ts:180-181`；条目表 `store` 是它的私有字段 :823）。
+借的是宿主自己那条退场链上的一环，后续全是它已有的接线：条目摘掉 → `session/disposed`（:1068）→
+JSONL 收尾并关句柄（`session-persistence-jsonl/src/storage.ts:575-581`）→ 浏览器收到
+`api-session/removed`（`api/session-controller/src/index.ts:200-202`）→ 宿主的输入区自己进入
+removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-165`）——
+**这一条已经在界面层实测到了**：删掉当前正开着的那条之后 `contenteditable=false`。
+顺序也要照宿主的路数：先停机器（`session-stop` + 有界复查），再摘条目（`retire`），最后才碰盘；
+送不走就整单拒，那次连删盘都没发生。装配上没给 `retire` 时拒得更早（排在验路径之后、停活之前），
+用户没删成的那一次一次扰动都没有。
 
 ## 状态与生命周期
 
@@ -581,21 +583,19 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   正文里原有引用能不能贴回芯片（`[data-composer-chip="reference"]` 有、`[data-composer-text-ref]` 归零），
   离线替身只测得出接线形状（替身是照 `facade.ts` / `machine.ts` / `projection.ts` 的门槛写死的）。
   另外「模型重新回答」的等待判据要同时看"出现新词"与"不再深度求索中"，否则会在这一轮没收完时放行。
-- 想**删掉宿主正握着的会话**（活会话）→ 今天的答案是"删不了，整单拒"：DSH 0.2.3-alpha.3 没有
-  让存储条目退场的公开动词（`SessionStore.enter()` 的 disposer 只交属主、`AgentHandle.dispose()`
-  的文档写明那是属主的能力），实测只用 `Agent` 声明过的公开成员（`cancel` / `whenIdle` /
-  `ctx.fiber.dispose`）退不下去。要跨过"借条目上那个 `detach()`"这条内部边界必须先由用户点头；
-  真点头了只动三处：`src/index.ts` 的 `engine()` 里加回那一步、`src/session-delete.ts` 在拒之前
-  先试它并把办成的点名列进回执、界面那句 `deleteReasonLive` 换成成功话术。**别**顺手把
-  `liveOn` 那次整单拒删掉——它是"不许留半态"这条红线的守卫（产物删了而清单里那一行还在，
-  就是真机量出来的那个半态），`tests/session-delete.test.mjs` 里三条活会话检查钉的就是它。
-- 想靠**归档**救下这条活会话 → 实测救不了：`workspace/archiveSession(id, {stopActivity:true})`
-  会把这一行从列表里收走（宿主的归档过滤器），但存储条目**照样活着**，紧接着再删仍然
-  `session-live`、产物目录一点没动（接口层现在钉着这三条现场）。所以界面上那颗
-  「先归档，再删一次」只能承诺"归档成了、记录还在盘上、重启之后再删一次"，
-  **不能**报成已删除：`deleteArchivedOnly` 与 `notifyArchiveOnly` 就是为这件事与
-  `deleteDone` 分开的（后者只在真删成时发，且不带上"归档那次"的刷新）。
-  真要"归档也算收走"之外的效果，就回到上一条那个内部边界，由用户定。
+- 想**改"送下台"这一步**（活会话的退场）→ 它已经是用户明确授权借的**唯一一处**宿主内部能力
+  （存储条目上的 `detach()`，实现只写在 `src/index.ts:retire()` 那几行，别的一处不摸）。
+  宿主升级时最先可能碎的就是它，但碎了不会误删：`ctx.sessions.get(id)` 复查仍在 → 整单拒
+  `session-live` → 界面上说原因、并给出「先归档，再删一次」那步兜底。**别**顺手推广成
+  "改宿主的 Agent 表 / 摘它的 scope / 调它的私有 finalizer"：那些要么实测打不通，要么越界。
+  也**别**删掉那次整单拒兜底——它是"不许留半态"这条红线的守卫（产物删了而清单里那一行还在，
+  就是真机量出来的那个半态），`tests/session-delete.test.mjs` 里四条活会话检查钉的就是它。
+- 想靠**归档**代替退场 → 代替不了：`workspace/archiveSession(id, { stopActivity: true })` 会把这一行
+  从列表里收走（宿主的归档过滤器），但存储条目**照样活着**——只归档之后再删仍会撞见
+  `session-live`（这条曾在接口层现场钉着三条）。今天"当前这条也删得掉"靠的是 `retire` 那一步，
+  不是归档。所以界面上那颗「先归档，再删一次」是**退场失败时的兜底**：归档成、删不成时报
+  `deleteArchivedOnly` 那句「已归档…记录还在盘上…重启之后再删」，绝不冒充已删除
+  （`deleteDone` 只在真删成时发，且不带上归档那次的刷新）。
 - 改删除的**判据或顺序**（活会话检查、路径核验、停活复查）→ 同步 `src/types.ts:DeleteCode`、
   `src/client.ts:DELETE_REASONS`（少一个码 `client-props` 那三条跨文件核对就红）、
   `src/client.ts` 字典里那句文案（中英两份都要）、`tests/session-delete.test.mjs`、
@@ -637,7 +637,7 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   连接的取消信号带上、分块按序拼回原字节、`content-length` 照引用报且 `cache-control` 带
   `immutable`、零字节文件也算读成、第一块就拿不到时改口 500、开流之后才失败就断掉响应不再补 JSON、
   客户端已取消时不记 500。
-- `tests/session-delete.test.mjs` — 删除这件事本身（30 项，全靠假宿主，不起 DSH）。
+- `tests/session-delete.test.mjs` — 删除这件事本身（34 项，全靠假宿主，不起 DSH）。
   替身把宿主那几样接缝做成可控开关：清单里有哪些会话（`snapshots`）、谁活着（`live`）、
   谁有一个没收口的轮（`running`）、哪家还有活（`activity`）、停不停得下来（`stopKeepsRunning`）、
   盘上哪条是真目录 / 符号链接 / 不存在（`dirs`）、哪一次 `rm` 要抛错（`removeThrows`）、
@@ -647,11 +647,9 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   请求体只认一个形状合适的 id（带斜杠与控制字符、超长、空、非对象各自 400）、
   服务层的拒绝回 200 而不是 HTTP 错误、引擎自己抛意外也收成一条 `internal-failed`
   （不让一次删除在浏览器控制台里冒成 error）、没装存储 / 清单读不出都拒且不碰盘、
-  **活会话整单拒排在停活与验路径之前**（一条都不许多做：不停手、不问活、不验路径、不删、不摘账本）、
-  一棵树里有一条活着就整棵不删、子会话不单独删、位置形状不对一律不碰盘也不停活、
-  请了停活按有界窗口复查（`wait` 被叫过）仍忙则拒并把"什么在跑"写进原因、
-  删一半失败时说清已删与剩余且不动账本、产物已没了收尾失败只降级成 `warnings`、
-  没给工作目录登记处时把"账本没清"说明白、删完清单又认得它就点名"又出现了"、
+  活会话的三种现场：**没给退场能力**时排在停活之前整单拒（一条都不许多做：不停手、不问活、不删、
+  不摘账本）；**给了且送得走**就照删，并把这几条点名进 `retired`（不冒充公开能力）；
+  **给了但送不走**仍然整单拒且不碰盘（试过才拒，没试就不假装）。一棵树里有一条送不走则整棵不删。
   多个会话共用一个库文件的后端整单拒、`parentSession` 串成环不死循环、
   `encodeSegment` 与宿主的目录编码一致。路由与引擎之间只传 id，路径全在半区自己算。
 - `tests/client-copy.test.mjs` — 客户端用到的 `t()` 键与中英字典双向对账 + 经典脚本形状约束 +
@@ -759,7 +757,7 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   断言替换记录被宿主接受、`deriveMessages()` 只剩「A → 模型 A → 改后的 B」、原记录仍在流水账里、
   `foldEvent` 的成员表与 `session.surface.nodes` / `foldSurface` 逐次对齐；读数里的块序按
   「附件在前、正文在后」断言。
-- `tests/live/api-e2e.mjs` — 真机接口层（现 84 项）：新建会话 → 发问 → 用界面同一份形状
+- `tests/live/api-e2e.mjs` — 真机接口层（现 83 项）：新建会话 → 发问 → 用界面同一份形状
   （`{"seq":…,"text":"…"}` + `submittedAttachments` 一张 1×1 PNG）跑 `/edit-message` →
   核对宿主收下带附件的命令、图片被落成 durable 附件、替换记录块序、区间与 `sourceEventSeqs`、
   模型重新回答、追问只记得新内容、读数 `statuses`/`quiet`/`positions` 与日志逐条对账；
@@ -785,7 +783,7 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 110 项，`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 109 项，`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →
@@ -840,13 +838,15 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   归档用 `uiWorkspace.archiveSession(id,{stopActivity:true})` 且随后只重试一次删除、
   只归档成时报 `deleteArchivedOnly` 不发 `deleteDone` 也不刷新、连归档都没成就不打第二次删除）；
   `client-copy` 里钉住删除框那两行样式用宿主错误色 token、并钉住 CSS 模板串里不许出现反引号；
-  接口层现 84 项，其中删除这 21 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
-  现场一活会话被拒 4（码对、目录还在、清单还在、被拒之后照样能用）、归档救不了它 4
-  （归档成、再删仍 `session-live`、目录仍没动、收尾撤掉归档状态）、现场二冷删除 7
-  （有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、主会话还在）——
-  **其中六条是 `fs.existsSync` 直接看盘**，不信界面说法。界面层现 110 项，其中删除这一轮 26 条：
-  靶子 2、菜单行 5、确认框与取消 6、活会话被拒 6、归档出路 6、冷删除 3（这一轮环境没有冷会话时
-  只执行"当场上话说清"那一条，另两条在分支里）。
+  接口层现 83 项，其中删除这 20 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
+  现场一**活会话删得成** 6（回执点名 `deleted` 与 `retired`、产物目录当场没了、清单不再认得、
+  过 3 秒不复活、宿主 `session/events` 回 `session/not-found`、重复删回 `unknown-session`）、
+  现场二冷删除 7（有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、
+  主会话还在）——**其中六条是 `fs.existsSync` 直接看盘**，不信界面说法。
+  界面层现 109 项，其中删除这一轮 23 条：靶子 2、菜单行 5、确认框与取消 6、
+  **删掉当前正开着的那条** 7（那一行走了、只少这一条、POST 200 且只交 id、通知条报
+  「已删除会话「…」」、宿主输入区自己进入 removed 的锁定样子 `contenteditable=false`——
+  这条从前只能从源码推断，现在在真浏览器里量到了）、冷删除 3（环境没冷会话时只执行"当场上话说清"那一条）。
   跑这两层的环境前提：**改了宿主半区或 `dsh.client.inject` 必须重启实例**；冷删除要挑
   "这台 DSH 开机后没打开过"的会话，跑一次用掉一条（脚本会逐条试，撞上活的就按 `session-live` 换下一条）；
   侧栏会把旧会话折在「展开更多会话」那道水位后面，界面层脚本先要点开它才挑得到靶子。
