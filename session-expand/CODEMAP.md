@@ -793,7 +793,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 124 项，`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 121 项：侧栏里挑得到旧会话时 124 项；`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →
@@ -842,7 +842,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   本轮实测：忘了重启时 `keepAttachments` 被旧进程里的旧命令**静默忽略** —— 命令照样 success、
   界面一切正常、只有筛选不生效，很容易被误判成插件的 bug。改完宿主半区先重启实例再跑真机层。
 - 删除这件事在各层的落点：`tests/session-delete.test.mjs`（引擎与路由，见上）；
-  `client-props` 三条（菜单只用宿主登记面 / 只交 id 且宿主半区不摸私有字段 / `DeleteCode` 每个码都有文案）；
+  `client-props` 六条（菜单只用宿主登记面 / 只交 id 且路径不从界面来 / `DeleteCode` 每个码都有一句话 / 退场那一步只许借一处 / 归档那颗按钮不常驻 / 不许绕开 `uiWorkspace` 自己搭归档调用）；
   `client-render` 十条（菜单注册形状、没待确认不画、宿主 `Modal` 与初始焦点、POST 体只有 `sessionId`、
   删成才收框并刷新加通知、被拒 / 断线 / 非 JSON 都留着框且不报喜，以及归档那三步：
   归档用 `uiWorkspace.archiveSession(id,{stopActivity:true})` 且随后只重试一次删除、
@@ -851,12 +851,13 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   接口层现 89 项，其中删除这 26 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
   现场一**活会话删得成** 6（回执点名 `deleted` 与 `retired`、产物目录当场没了、清单不再认得、
   过 3 秒不复活、宿主 `session/events` 回 `session/not-found`、重复删回 `unknown-session`）、
-  现场一活会话删得成 6（回执点名 `deleted` 与 `retired`、产物目录当场没了、清单不再认得、
-  过 3 秒不复活、宿主 `session/events` 回 `session/not-found`、重复删回 `unknown-session`）、
   **分叉不被连带删 6**（先给母会话分叉出普通分叉与 side 分叉各一条：回执里 `deleted` 只有一条且
   `subagents` 为空、两条分叉都还在清单与盘上、状态照常读得出、最后各自单独删得掉）、
   现场二冷删除 7（有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、
   主会话还在）——**其中有六条是 `fs.existsSync` 直接看盘**，不信界面说法。
+  界面层现 121 项（侧栏里挑得到旧会话时 124 项），删除这一段占 39–42 条（这一轮为分叉边界新增 15 条）。
+  差的那三条就是冷删除分支里的「点了那条旧会话的「删除」／那一行从侧栏走了／只少了这一条」——
+  没有冷靶子时它们不跑，脚本会当场说明；本轮两次运行正好各撞到一种，现场对得上。
   覆盖这几件事：菜单那一行的字形 / 红色 / 排位 / 分隔线，确认框是宿主 `Modal` 且焦点在「取消」、
   取消时一次请求都不发，**删母会话而两种分叉都原样留着**（侧栏多出一行独立的新行、宿主的分叉
   不动当前视图、母会话那一行走了而分叉那一行还在、总数只少 1、路由只被点名一次且只提母会话 id、
@@ -865,7 +866,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   宿主输入区自己进入 removed 的锁定样子 `contenteditable=false`——这条从前只能从源码推断，
   现在在真浏览器里量到了），以及旧会话那条（环境没冷会话时只执行"当场上话说清"那一条）。
   跑这两层的环境前提：**改了宿主半区或 `dsh.client.inject` 必须重启实例**；冷删除要挑
-  "这台 DSH 开机后没打开过"的会话，跑一次用掉一条（脚本会逐条试，撞上活的就按 `session-live` 换下一条）；
+  "这台 DSH 开机后没打开过"的会话，跑一次用掉一条（脚本会逐条试，撞上退场没做成或还有活的就换下一条）；
   侧栏会把旧会话折在「展开更多会话」那道水位后面，界面层脚本先要点开它才挑得到靶子。
 - 真实环境验收（需要装好的 DSH）：仓库根 `dsh plugin --profile <name> add ./session-expand` 后在 Web 界面里跑
   「编辑 B → 回退 model B/C/model C → 重新回答」，并核对上下文读数。见 CONTRIBUTING「版本与安装验证」。

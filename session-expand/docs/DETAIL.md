@@ -121,9 +121,7 @@ Escape or clicking outside also just cancels, and cancelling never touches the d
 The delete is **real**: this session's log is taken off the machine, together with the **subagent**
 sessions it spawned itself, and its leftovers are cleaned out of the workspace's session list plus the
 archive and pin sets. Afterwards the row is simply gone from the list.
-Sessions **forked** from it are different: a fork is its own session, and side chats count as forks
-too. Deleting the session you forked from leaves the fork exactly where it is — still in the list,
-still on disk, still openable.
+
 Sessions **forked** from it are different: a fork is its own session, and side chats count as forks
 too. Deleting the session you forked from leaves the fork exactly where it is — still in the list,
 still on disk, still openable.

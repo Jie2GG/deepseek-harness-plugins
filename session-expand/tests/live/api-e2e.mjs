@@ -613,7 +613,8 @@ if (liveCase !== null) {
 
 // —— 现场二：删一条**冷的**会话（这台 DSH 现在没握着它）——
 // 冷不冷只能由宿主半区判（它看得见 ctx.sessions.get），所以这里从盘上的存量里逐条试：
-// 撞上活的就按 session-live 换下一条，直到删成一条为止。宿主的会话索引在重启之后会不会把存量都列出来
+// 撞上被拒的（比如退场没做成、名下还有活）就按那个码换下一条，直到删成一条为止。
+// 宿主的会话索引在重启之后会不会把存量都列出来
 // 是宿主自己的事，这条用例不依赖清单——只依赖"盘上有一条这台进程没握着的会话"。
 const leftoverDirs = (() => {
   try {
@@ -635,7 +636,7 @@ const leftoverDirs = (() => {
 check('盘上有存量会话可当冷删除的靶子', leftoverDirs.length > 0, `找到 ${String(leftoverDirs.length)} 条`)
 let coldDone = null
 const coldRefused = []
-// 逐条试到删成为止：撞上活的（这台进程今天打开过的）就按 session-live 换下一条。
+// 逐条试到删成为止：撞上被拒的就按那个码换下一条（今天多半只剩"退场没做成"这一种会拒）。
 for (const target of leftoverDirs) {
   const deleted = await postDelete({ sessionId: target.id })
   if (deleted.payload?.code === 'session-live') {
