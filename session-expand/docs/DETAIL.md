@@ -127,6 +127,13 @@ or it has been opened since this DSH started. Then the dialog says so directly a
 archive it to get it out of the list, or delete it after restarting DSH. Nothing else happens —
 no half-deleted session, and your open session is not interrupted just because a delete was refused.
 
+When that happens the dialog also grows an **“Archive, then delete”** button: archiving is DSH's own
+action (it takes the row out of the list) and the plugin immediately tries the delete once more.
+The honest part: measuring this instance showed that archiving does **not** retire the session from the
+DSH process, so this step usually ends as *archived but still on disk*. The notice then says exactly
+that — archived, log still on the machine, delete it once more after restarting DSH — and never claims
+the session was deleted.
+
 The same “change nothing” rule applies when the session is a **child** someone else spawned (delete the
 session that spawned it and this one goes too), when this DSH stores sessions in a way the plugin cannot
 safely delete (many sessions sharing one file), when the session's on-disk location does not line up with

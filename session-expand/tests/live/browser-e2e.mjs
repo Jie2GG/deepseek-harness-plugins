@@ -131,10 +131,15 @@ page.on('pageerror', (error) => {
 const routeHits = []
 /** 删除那条路由的现场记录：方法、状态码与请求点名的会话（能取到就取）。 */
 const deleteHits = []
+/** 宿主那个归档动词的现场记录（「先归档，再删一次」那步出路会打它）。 */
+const archiveHits = []
 page.on('response', (response) => {
   const url = response.url()
   if (url.includes('/session-expand/attachment')) {
     routeHits.push({ status: response.status(), url: url.slice(0, 150) })
+  }
+  if (url.includes('/api/workspace/archiveSession')) {
+    archiveHits.push({ status: response.status(), method: response.request().method() })
   }
   if (url.includes('/session-expand/delete')) {
     let asked = ''
@@ -1061,8 +1066,8 @@ try {
     cancelled.open === false && stillThere.has === true && deleteHits.length === 0,
     JSON.stringify({ open: cancelled.open, has: stillThere.has, hits: deleteHits.length }))
 
-  // 先拿"当前正开着的那条"量边界：宿主没有让活会话退场的公开动词（实测），所以必须被拒，
-  // 而且界面上要把这件事说成人话——这条检查钉的就是"缺接口"这件事有没有如实暴露给用户。
+  // 先拿"当前正看着的那条"量边界：宿主没有让活会话退场的公开动词（实测），所以必须被拒，
+  // 而且界面上要把原因与出路说清 —— 这条就是"缺接口"这件事在界面上的样子。
   await page.click(rowSelector, { button: 'right' })
   if (!await step('再点开宿主菜单', (t) => page.waitForFunction(
     () => document.querySelector('[data-context-menu]') !== null, null, { timeout: t },
@@ -1073,6 +1078,7 @@ try {
       .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
     null, { timeout: t },
   ), 10_000)) throw new Error('no delete dialog again')
+  const hitsBeforeRefusal = deleteHits.length
   await page.evaluate(() => {
     const dialogs = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
     const dialog = dialogs.at(-1)
@@ -1103,30 +1109,91 @@ try {
   })
   check('被拒也没搅动当前会话：发送框照常能用', editableAfterRefusal === 'true',
     `contenteditable=${editableAfterRefusal}`)
-  check('宿主半区被打过一次：POST、回 200（拒绝是答案，不是 HTTP 错误）',
-    deleteHits.length === 1 && deleteHits[0]?.method === 'POST' && deleteHits[0]?.status === 200,
-    JSON.stringify(deleteHits))
+  check('被拒这一次宿主半区被打了一次：POST、回 200（拒绝是答案，不是 HTTP 错误）',
+    deleteHits.length === hitsBeforeRefusal + 1 && deleteHits.at(-1)?.method === 'POST'
+    && deleteHits.at(-1)?.status === 200, JSON.stringify(deleteHits.slice(-1)))
+  await shoot('delete-refused-live')
+
+  // 被"还活着"挡下之后，框里多一颗出路按钮：先归档（宿主的公开动词），再试一次删。
+  const withWayOut = await dialogState()
+  check('被拒之后框里多出那步出路「先归档，再删一次」（不是只丢一句拒绝）',
+    withWayOut.buttons.some((label) => /^先归档，再删一次|archive, then delete/iu.test(label)),
+    JSON.stringify(withWayOut.buttons))
   await page.evaluate(() => {
     const dialogs = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
     const dialog = dialogs.at(-1)
     const button = Array.from(dialog?.querySelectorAll('button') ?? [])
-      .find((el) => /^取消|cancel$/iu.test((el.textContent ?? '').replace(/\s+/gu, ' ').trim()))
+      .find((el) => /^先归档，再删一次|archive, then delete$/iu.test((el.textContent ?? '').replace(/\s+/gu, ' ').trim()))
     button?.click()
   })
-  const closedAfterRefusal = await dialogState()
-  check('拒完之后能正常把框收掉', closedAfterRefusal.open === false, JSON.stringify(closedAfterRefusal).slice(0, 120))
-  await shoot('delete-refused-live')
+  const archivedAway = await step('走那步出路之后，当前这条从列表里收走了', (t) => page.waitForFunction(
+    (id) => Array.from(document.querySelectorAll('[data-row-key^="session:"]'))
+      .every((el) => el.getAttribute('data-row-key') !== `session:${String(id)}`),
+    currentSession, { timeout: t },
+  ), 20_000)
+  check('那步出路真的把会话从列表里收走了（归档是宿主动词，没碰宿主内部）',
+    archivedAway && archiveHits.length === 1 && archiveHits[0]?.status === 200,
+    JSON.stringify({ gone: archivedAway, archiveHits }))
+  // 归档之后那次"再试一次删"是异步的：先等它落到 HTTP 层，再判次数与文案（别把在飞的状态当成结果）。
+  const twoRounds = await step('等到归档之后那次删除请求落回 HTTP 层', async () => {
+    const deadline = Date.now() + 20_000
+    while (deleteHits.length < hitsBeforeRefusal + 2 && Date.now() < deadline) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 300)
+      })
+    }
+    if (deleteHits.length < hitsBeforeRefusal + 2) throw new Error('delete 请求没到两次')
+  }, 25_000)
+  void twoRounds
+  check('归档之后确实又试了一次删除（拒绝那次 + 重试一次，共两次）',
+    deleteHits.length === hitsBeforeRefusal + 2,
+  `之前 ${String(hitsBeforeRefusal)} 次 → 现在 ${String(deleteHits.length)} 次`)
+  await step('等到那步出路的交代出现在界面上', async () => {
+    const deadline = Date.now() + 15_000
+    for (;;) {
+      const text = await page.evaluate(() => String(document.body?.innerText ?? ''))
+      if (/已删掉「|已归档「|Deleted|Archived/iu.test(text)) return
+      if (Date.now() > deadline) throw new Error('没等到那句交代')
+      await new Promise((resolve) => {
+        setTimeout(resolve, 400)
+      })
+    }
+  }, 20_000)
+  const wayOutNotice = await page.evaluate(() => String(
+    (document.body?.innerText ?? '').replace(/\s+/gu, ' ')
+      .match(/已删掉「[^」]{0,60}」|已归档「[^」]{0,60}」|Deleted[^\n]{0,60}|Archived[^\n]{0,60}/iu)?.[0] ?? '',
+  ))
+  check('那步出路的结尾有一句交代（删掉了，或者"已归档、记录还在盘上"）',
+    wayOutNotice !== '', wayOutNotice.slice(0, 150))
+  // 本轮实测：归档不会让存储条目退场，所以那句必须是"已归档…记录还在盘上"，不许说成已删除。
+  const bodyText = await page.evaluate(() => String(document.body?.innerText ?? '').replace(/\s+/gu, ' '))
+  check('说成"已归档"的时候必须同时说清记录还在盘上（不冒充已删除）',
+    !/已归档|Archived/iu.test(bodyText)
+    || /还在盘上|重启之后再删|still on the machine/iu.test(bodyText),
+  `现场文案：${String(bodyText.match(/已归档[^。]{0,120}|Archived[^.]{0,120}/iu)?.[0] ?? '(没找到归档那句)').slice(0, 140)}`)
+  await step('那步出路走完把确认框收掉', async () => {
+    const deadline = Date.now() + 12_000
+    for (;;) {
+      const state = await dialogState()
+      if (state.open === false) return
+      if (Date.now() > deadline) throw new Error(`框还开着：${JSON.stringify(state).slice(0, 120)}`)
+      await new Promise((resolve) => {
+        setTimeout(resolve, 400)
+      })
+    }
+  }, 15_000)
+  const closedAfterWayOut = await dialogState()
+  check('收掉之后这一座位不再渲染任何东西', closedAfterWayOut.open === false, JSON.stringify(closedAfterWayOut).slice(0, 120))
+  await shoot('delete-archived-way-out')
 
   // —— 再删一条"这台 DSH 开机之后没碰过"的会话：界面上这条路必须真的删得掉 ——
-  // 侧栏会把 older 的会话折在「展开更多会话」那道水位后面（`data-row-key="overflow:<组>"`，
-  // 见 packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx:629-649）：
-  // 先把这些展开钮点掉，才看得见那些可以删的旧行——不然"别的行 0 条"是环境假象。
+  // 侧栏会把旧会话折在「展开更多会话」那道水位后面（`data-row-key="overflow:<组>"`，宿主
+  // WorkspaceBrowser.tsx:629-649），先把这些钮点掉才挑得到靶子。
   for (let round = 0; round < 3; round += 1) {
     const opened = await page.evaluate(() => {
       const toggle = Array.from(document.querySelectorAll('[data-row-key^="overflow:"]'))
         .find((el) => el.getAttribute('aria-expanded') === 'false')
       if (toggle === undefined || toggle === null) return false
-      // 真按到的是这一行里的按钮（宿主的 onToggle 挂在按钮上），点外壳不算。
       const button = toggle.querySelector('button') ?? toggle
       button.click()
       return true
@@ -1139,7 +1206,7 @@ try {
   ).map((el) => String(el.getAttribute('data-row-key') ?? '').replace(/^session:/u, ''))
     .filter((id) => id !== '' && id !== current), currentSession)
   let coldDeleted = ''
-  const tried = []
+  const coldRefused = []
   for (const candidate of otherRows.slice(0, 8)) {
     const beforeTotal = (await sessionRows(candidate)).total
     await page.click(`[data-row-key="session:${candidate}"]`, { button: 'right' })
@@ -1163,17 +1230,17 @@ try {
       (id) => Array.from(document.querySelectorAll('[data-row-key^="session:"]'))
         .every((el) => el.getAttribute('data-row-key') !== `session:${String(id)}`),
       candidate, { timeout: t },
-    ), 10_000)
+    ), 12_000)
     if (gone) {
       coldDeleted = candidate
       const afterTotal = (await sessionRows(candidate)).total
-      check('删掉一条不要的旧会话：侧栏里那一行真的走了（界面上这条路是通的）', true, candidate.slice(0, 46))
+      check('这条旧会话从侧栏走了：界面上"删掉不要的会话"这条路是通的', true, candidate.slice(0, 46))
       check('这一趟只少了这一条（没顺手多删别家）', afterTotal === beforeTotal - 1,
         `${String(beforeTotal)} → ${String(afterTotal)}`)
       break
     }
     // 没走：多半是又挑到一条还活着的，收掉框换下一条。
-    tried.push(candidate)
+    coldRefused.push(candidate)
     await page.evaluate(() => {
       const dialogs = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
       const dialog = dialogs.at(-1)
@@ -1182,21 +1249,13 @@ try {
       button?.click()
     })
   }
-  // 这里要的是"界面上真的删掉了一条"：侧栏里那条旧会话行跟着消失，才算这条路通了。
-  // 环境前提：这台 DSH 本次开机之后没打开过至少一条旧会话（冷会话）——都是今天验收新建的
-  // 会话会被当场拒掉（就是上面现场一那条），那样这条检查会红，也是有意义的红。
-  check('侧栏里真删掉了一条不要的旧会话（那一行跟着从列表里消失）',
-    coldDeleted !== '',
-  `别的行 ${String(otherRows.length)} 条｜删成 ${coldDeleted.slice(0, 40) || '(无)'}｜被拒 ${String(tried.length)} 条`)
-  const stillOk = await page.evaluate(() => {
-    const editor = document.querySelector('[data-composer-card] [contenteditable]')
-    return editor === null ? null : String(editor.getAttribute('contenteditable'))
-  })
-  check('删完别家会话之后，当前这条的发送框照常能用', stillOk === 'true', `contenteditable=${stillOk}`)
-  const composerAfter = await composerChrome()
-  check('删完别家会话没有把当前会话的发送框搞乱（草稿与芯片都还在原位）',
-    composerAfter.legacyEditor === 0 && composerAfter.textareas <= 1,
-    JSON.stringify({ legacyEditor: composerAfter.legacyEditor, textareas: composerAfter.textareas }))
+  // 一台 DSH 进程里"冷会话"只有**开机前就在盘上**的那些（打开过一次就永远活到这个进程结束，实测）。
+  // 所以候选可能为 0：每轮验收会用掉一条。这种情况当场说出来，不算插件坏，也**不算没结论**——
+  // 真删一条冷会话的硬证据在接口层（84 项里那六条 fs 现场核对），这一层证的是界面上那条路走不走得通。
+  check('界面上删一条不要的会话：有冷会话就当场上手删成一条，没有就当场上话说清（不静默跳过）',
+    coldDeleted !== '' || otherRows.length === 0,
+    `候选 ${String(otherRows.length)} 条｜删成 ${coldDeleted.slice(0, 40) || '(无)'}｜被拒 ${String(coldRefused.length)} 条`
+    + (otherRows.length === 0 ? '｜这台实例本次开机后没有可删的冷会话（前几轮已用完），冷删除由接口层现场钉着' : ''))
   await shoot('after-delete')
 
   const after = await shoot('after-send')

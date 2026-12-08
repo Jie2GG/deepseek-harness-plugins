@@ -68,8 +68,8 @@ const deleteHookNames = [...deleteFaceDecl.matchAll(/readonly hooks: \{([\s\S]*?
   .map((match) => `use${(match[1] ?? '').charAt(0).toUpperCase()}${(match[1] ?? '').slice(1)}`)
 const deleteVerbNames = [...deleteFaceDecl.matchAll(/^ {6}([A-Za-z]\w*)[?]?[(]/gmu)].map((match) => match[1] ?? '')
 assert.deepEqual(deleteHookNames, ['useDeleteRequest'], '删除框的可观察源就一份：那份待确认的删除')
-assert.deepEqual(deleteVerbNames, ['settleDelete', 'removeSession'],
-  `删除框要的就这两个动作，实为：${deleteVerbNames.join(', ')}`)
+assert.deepEqual(deleteVerbNames, ['settleDelete', 'removeSession', 'archiveThenDelete'],
+  `删除框要的就这三个动作（收框、删一次、被"还活着"挡下之后先归档再删一次），实为：${deleteVerbNames.join(', ')}`)
 
 const derivedProps = new Set([
   ...faceKeys.filter((key) => key !== 'hooks'), ...hookNames,
@@ -408,9 +408,23 @@ test('删除那一行走宿主菜单服务的登记面：座位、图标、红�
     '别再往 legacy 座位挂一份，会和菜单服务那行重复')
   // 用到的服务与模块行都要显式声明：少一项就是装配期直接抛错，比静默少功能好。
   assert.match(source, /inject: \[[^\]]*'contextMenus'[^\]]*\]/u, '浏览器半区没声明 contextMenus')
+  assert.match(source, /inject: \[[^\]]*'uiWorkspace'[^\]]*\]/u, '浏览器半区没声明 uiWorkspace（那步归档出路要用它）')
   const declared = pkg.dsh?.client?.inject ?? []
   assert.ok(declared.includes('@deepseek-ai/dsh-client-ui-context-menu'),
     'dsh.client.inject 没声明宿主的菜单模块行，那两个服务就不可能存在')
+  assert.ok(declared.includes('@deepseek-ai/dsh-client-ui-workspace'),
+    'dsh.client.inject 没声明宿主的会话界面模块行，uiWorkspace 就不存在')
+  // 「先归档，再试一次删」这步出路：归档只能用宿主公开的 `uiWorkspace.archiveSession`
+  // （它自己会把主视图从这条会话上收走），不许绕到 remote 去自己拼一遍协议。
+  assert.match(source, /ui\.archiveSession\(request\.sessionId, \{ stopActivity: true \}\)/u,
+    '归档要走宿主公开的 archiveSession 并带上 stopActivity')
+  assert.ok(!/ctx\.remote\.workspace(?!Files)/u.test(source), '不要绕开 uiWorkspace 去自己搭归档的调用')
+  // 那颗出路按钮只在被"还活着"挡下之后才出现，不能平时就摆在框里诱人多点一次。
+  assert.match(source, /const \[liveBlocked, setLiveBlocked\] = React\.useState\(false\)/u,
+    '要不要给出路要由上一次的结果决定，不是常驻')
+  assert.match(source, /liveBlocked \? h\(Button, \{[\s\S]*?'data-dshsession-action': 'delete-archive-then-delete'/u,
+    '被"还活着"挡下时才多那颗「先归档，再删一次」')
+  assert.match(source, /reply\.code === 'session-live'/u, '认的是宿主半区那个码，不是文案')
 })
 
 test('删除只点名会话 id：路径、目录、编码都不从界面来，也不假装宿主有删除动词', async () => {

@@ -193,6 +193,10 @@ const fileBytes = new Map()
  * 改成 `notJson` 验回来的不是 JSON（旧宿主半区还没重启到新版本时就是这种）。
  */
 let deleteReply = { ok: true }
+/** 连续几次删除要答不一样的时候用这个：队列里有的先按队列答，没有就用 deleteReply。 */
+const deleteQueue = []
+/** 宿主的归档动词此刻是否拒绝（用来验"连归档都没成"那一条）。 */
+let archiveFails = false
 const deleteCalls = []
 globalThis.fetch = async (input, init) => {
   const url = String(input)
@@ -200,12 +204,13 @@ globalThis.fetch = async (input, init) => {
   const parsed = new URL(url, 'http://localhost')
   if (parsed.pathname === '/session-expand/delete') {
     deleteCalls.push({ url, method: String(init?.method ?? ''), body: JSON.parse(String(init?.body ?? '{}')) })
-    if (deleteReply.failure === 'transport') throw new TypeError('failed to fetch')
-    if (deleteReply.notJson === true) return { ok: false, status: 404, json: async () => null }
+    const reply = deleteQueue.length > 0 ? deleteQueue.shift() : deleteReply
+    if (reply.failure === 'transport') throw new TypeError('failed to fetch')
+    if (reply.notJson === true) return { ok: false, status: 404, json: async () => null }
     return {
-      ok: deleteReply.ok === true,
-      status: deleteReply.ok === true ? 200 : 403,
-      json: async () => deleteReply,
+      ok: reply.ok === true,
+      status: reply.ok === true ? 200 : 403,
+      json: async () => reply,
     }
   }
   const params = parsed.searchParams
@@ -764,6 +769,17 @@ const ctx = {
       menuNotices.push({ text, success })
     },
   },
+  /**
+   * 宿主的会话界面服务：「先归档，再试一次删」那步只用它公开的归档动词。
+   * `archiveFails` 打开时照宿主那样拒（停不下正在跑的活就是这一类）。
+   */
+  archives: [],
+  uiWorkspace: {
+    async archiveSession(sessionId, options) {
+      ctx.archives.push({ sessionId, stopActivity: options?.stopActivity === true })
+      if (archiveFails) throw new Error('workspace/session-active')
+    },
+  },
   slots: {
     inject(name, build) {
       build()
@@ -789,7 +805,7 @@ const plugin = captured.factory((specifier) => {
 // 还有查路径在不在的 workspaceFiles 都要显式声明。
 assert.deepEqual([...plugin.inject].sort(),
   ['contextMenus', 'conversation', 'inputTriggers', 'locale', 'remote', 'remote.commands',
-    'remote.workspaceFiles', 'sessions', 'slots', 'uiConversation'],
+    'remote.workspaceFiles', 'sessions', 'slots', 'uiConversation', 'uiWorkspace'],
   '用到的宿主服务都要显式声明：少一项 cordis 会在装配期直接抛，不会静默少功能')
 
 plugin.apply(ctx)
@@ -986,6 +1002,9 @@ function freshSession(label) {
   fileBytes.clear()
   // 删除这条路的替身也回到"没点过、一次都没问、删得成"的起点。
   deleteReply = { ok: true }
+  deleteQueue.length = 0
+  archiveFails = false
+  ctx.archives.length = 0
   deleteCalls.length = 0
   menuNotices.length = 0
   ctx.sessions.refreshes = 0
@@ -1019,6 +1038,7 @@ function deleteFaceProps() {
     useDeleteRequest: (selector) => selector(face.hooks.deleteRequest.getSnapshot()),
     settleDelete: face.settleDelete,
     removeSession: face.removeSession,
+    archiveThenDelete: face.archiveThenDelete,
   }
 }
 
@@ -1153,6 +1173,49 @@ test('路由不通时也说人话：断线与回来的不是 JSON 都算没删�
     assert.equal(ctx.sessions.refreshes, 0, '没删成就不该去刷新清单')
     assert.deepEqual(menuNotices, [], '没删成就不该报"已删除"')
   }
+})
+
+test('被「还活着」挡下之后有第二步出路：先归档（宿主公开动词、带 stopActivity），再试一次删', async () => {
+  freshSession('se-archive-then-delete')
+  const face = deleteSeat.options.inject()
+  deleteQueue.push({ ok: true, deleted: ['session-42'], removedDirs: 1 })
+  const reply = await face.archiveThenDelete({ sessionId: 'session-42', displayTitle: '那条不要的会话' })
+
+  assert.deepEqual(ctx.archives, [{ sessionId: 'session-42', stopActivity: true }],
+    '归档要走宿主公开的 archiveSession，并带上"把还在跑的活停掉"')
+  assert.equal(deleteCalls.length, 1, '归档之后要再打一次删除（这一步只重试一次）')
+  assert.equal(reply.deleted, true)
+  assert.deepEqual(menuNotices.map((notice) => notice.text), ['deleteDone:{"name":"那条不要的会话"}'])
+})
+
+test('归档成了但还是删不掉（这条会话仍活在这台进程里）：说的是「已归档」，不冒充「已删掉」', async () => {
+  freshSession('se-archive-only')
+  const face = deleteSeat.options.inject()
+  deleteReply = { ok: false, code: 'session-live', liveOn: ['session-42'] }
+  const reply = await face.archiveThenDelete({ sessionId: 'session-42', displayTitle: '那条不要的会话' })
+
+  assert.deepEqual(ctx.archives, [{ sessionId: 'session-42', stopActivity: true }])
+  assert.equal(reply.deleted, false)
+  assert.equal(reply.archived, true)
+  assert.deepEqual(menuNotices.map((notice) => notice.text),
+    ['deleteArchivedOnly:{"name":"那条不要的会话"}'],
+    '这句必须点明"记录还在盘上，重启后再删"，不能说成已经删了')
+  assert.ok(!menuNotices.some((notice) => String(notice.text).startsWith('deleteDone')), '没删成就不报"已删掉"')
+  assert.equal(ctx.sessions.refreshes, 0, '归档由宿主自己的流发布，不该冒充删除成功去刷新')
+})
+
+test('连归档都没成：不去打第二次删除，把原因交回框里显示', async () => {
+  freshSession('se-archive-failed')
+  const face = deleteSeat.options.inject()
+  archiveFails = true
+  const reply = await face.archiveThenDelete({ sessionId: 'session-42', displayTitle: '那条不要的会话' })
+
+  assert.deepEqual(ctx.archives, [{ sessionId: 'session-42', stopActivity: true }], '至少试过一次')
+  assert.deepEqual(deleteCalls, [], '归档都没成就不该再去删')
+  assert.equal(reply.archived, false)
+  assert.equal(reply.deleted, false)
+  assert.match(String(reply.message), /session-active/u, '宿主拒绝归档的原因要原样带回去，由框里显示')
+  assert.deepEqual(menuNotices, [], '这一步什么都没改成')
 })
 
 test('普通用户消息行：正文交回宿主官方工厂，行动条用宿主官方图标与复制钩子，没有版本切换器', () => {

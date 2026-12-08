@@ -143,9 +143,10 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
     5. `shell.overlay` + `id: 'session-expand.delete-dialog'` → `DeleteDialog`（删除确认框）
        - 为什么挂这儿：菜单一点完就整个卸载，撑不住一个比它活得更久的框；宿主自己的改名 / 归档确认框
          也都在这个座位（`ui-workspace/src/client/index.ts:412-421`）
-       - 注入面 `DeleteFace = { hooks: { deleteRequest }, settleDelete, removeSession }`：
+       - 注入面 `DeleteFace = { hooks: { deleteRequest }, settleDelete, removeSession, archiveThenDelete }`：
          宿主把成员**平铺**成属性、`hooks` 里的源绑成 `useDeleteRequest(selector)`，
          所以组件里只读 `props.useDeleteRequest` / `props.removeSession` / `props.settleDelete`
+         / `props.archiveThenDelete`
        - `deleteRequest` 是**整页一份**的可观察源（`createStore<DeleteRequest | null>()`）：
          菜单那一行的 `run` 只 `set({sessionId, displayTitle})`，删成 / 取消才 `set(null)`
        - 框的外观全交给宿主：官方 `Modal`（`tone: 'warning'`）+ 官方 `Button`，确认那颗只加一条
@@ -154,7 +155,15 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
          `rows/WorkspaceBrowser.module.css:594-609`）；「取消」带 `data-modal-autofocus`
        - 拒绝码 → 文案：`DELETE_REASONS` 把 `src/types.ts:DeleteCode` 每一个都映射成一次
          字面量 `t('deleteReason…')`（写成字面量才经得起文案对账，也不会拼出字典里没有的键）；
-         字典没有这个码就退回 `deleteReasonFallback` 带上宿主给的 `message`
+          字典没有这个码就退回 `deleteReasonFallback` 带上宿主给的 `message`
+       - 被 `session-live` 挡下时框里多一颗「先归档，再删一次」（`liveBlocked` 这个 state 决定，
+         不是常驻按钮）：`archiveThenDelete` 先 `ctx.uiWorkspace.archiveSession(id, {stopActivity:true})`
+         ——宿主公开的归档动词，它自己会把主视图从这条会话上收走（navigation.ts:411-414），
+         插件不去碰那个私有的 `clearMain` —— 然后**只重试一次**删除。
+         实测归档不会让存储条目退场（接口层钉着：归档之后再删仍是 `session-live`、目录还在），
+         所以这一步常见的结果是 `archived:true, deleted:false`，注入面走 `notifyArchiveOnly`
+         那句「已归档…记录还在盘上…重启之后再删」，**不发** `deleteDone`、也不 `refresh()`
+         （归档由宿主自己的流发布）
     6. `contextMenu.icon` + `key: 'session-expand.delete'` → 官方 `IconTrashOutlineRegular`
        - 宿主菜单行的图标就是这么挂的（`ui-workspace/src/client/index.ts:330-338`），
          组件整体交给座位渲染，不在 `h(…)` 里出现
@@ -168,8 +177,9 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
       `ctx.contextMenus.notify(t('deleteDone'), true)`（同包 `types.ts:159-164`，宿主自己的通知条）；
       **不替宿主切视图**——被删的正是当前看着那条时，宿主的输入区会自己进入 removed 的锁定样子
       （`ui-conversation/src/client/skeleton/InputBar.tsx:86、159-165`，实测 `contenteditable=false`）
-    - 服务与模块行都要声明：客户端 `inject` 多 `'contextMenus'`，
-      `package.json` 的 `dsh.client.inject` 多 `@deepseek-ai/dsh-client-ui-context-menu`
+    - 服务与模块行都要声明：客户端 `inject` 多 `'contextMenus'` 与 `'uiWorkspace'`，
+      `package.json` 的 `dsh.client.inject` 多 `@deepseek-ai/dsh-client-ui-context-menu` 与
+      `@deepseek-ai/dsh-client-ui-workspace` —— 少了模块行就没有那个服务，整个浏览器半区不激活
     - 宿主的 legacy 座位 `sidebar.workspaces.session.menu.item` **没碰**：那一行已由菜单服务取代，
       再挂一份会出现两行删除
 
@@ -409,18 +419,23 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
 → 回执 `{ok, deleted, subagents, removedDirs, warnings}` 回界面
 → `ok:true` 才收框 + `ctx.sessions.refresh()` + 宿主通知条；`ok:false` 留着框、按 `DELETE_REASONS`
 把那个码翻成当前界面语言的一句话（`role="alert"`），既不刷新也不报喜。
+被 `session-live` 挡下的那一次，框里再多一颗「先归档，再删一次」：`archiveThenDelete` 先打宿主公开的
+`ctx.uiWorkspace.archiveSession(id, { stopActivity: true })`（它顺带把主视图从这条会话上收走），
+成功后**只重试一次**删除；删成了走 `deleteDone`，只归档成（实测这是常见结果）走 `deleteArchivedOnly`
+那句「已归档…记录还在盘上…重启之后再删」，两步都没成则把原因留在 `role="alert"` 里。
 
 为什么这条链有一半只能拒：**宿主没有删除会话的动词，也没有让活会话退场的动词**。
 产物删得掉（Windows 那把写锁是按路径命名的内核信号量，不拦删目录，
 `session-persistence-jsonl/src/lease.ts:1-27`），但活会话的存储条目退不下去（`enter()` 的 disposer
 只交属主，`core/session/src/index.ts:977-1009`），删了就成"产物没了、行还在"的半态。
-界面被拒时不搅动那条会话：连"请它停活"都排在活会话检查之后。
+界面被拒时不搅动那条会话：活会话检查排在最前，**验路径与"请它停活"都在它之后**——
+所以"没删成"的那一次连停手都没发生过。
 
-删掉的是**当前正看着的那条**时不替宿主切视图，也不替宿主搬家当：本插件界面上那条路今天只会撞见
-"还活着"（这个窗口正看着它 ⇒ 必然活），当场被拒，所以现场看到的是"那一行照旧在、发送框照常能用"
-（浏览器层实测 `contenteditable=true`）。真要删掉当前这条，"离开当前会话"这件事宿主只把
-`clearMain()` 留成私有（`ui-workspace/src/client/navigation.ts:544-551`），公开的那两个动词
-（`startSession` / `openSession`）都会**另开一条会话**，插件不该替用户做这个决定。
+删掉的是**当前正看着的那条**时，插件不自己切视图：那条路今天只会撞见"还活着"（这个窗口正看着它 ⇒
+必然活），当场被拒，现场看到的是"那一行照旧在、发送框照常能用"（浏览器层实测 `contenteditable=true`）。
+留给用户的那步出路用的是宿主自己的归档动词 —— 宿主在归档当前会话时本来就会收掉主视图
+（`ui-workspace/src/client/navigation.ts:411-414` 里那句 `clearMain()` 是宿主自己调的），
+插件不去碰那个私有方法，也不替用户另开一条会话（公开的 `startSession` / `openSession` 都会新开）。
 按宿主的接线，一旦存储条目真的退场（`session/disposed` → `api-session/removed`，
 `api/session-controller/src/index.ts:200-202`），宿主的输入区会自己进入 removed 的锁定样子
 （`InputBar.tsx:86、159-165`）——**这一条是从宿主源码读出来的，本插件界面上还没实测到过**
@@ -574,6 +589,13 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   先试它并把办成的点名列进回执、界面那句 `deleteReasonLive` 换成成功话术。**别**顺手把
   `liveOn` 那次整单拒删掉——它是"不许留半态"这条红线的守卫（产物删了而清单里那一行还在，
   就是真机量出来的那个半态），`tests/session-delete.test.mjs` 里三条活会话检查钉的就是它。
+- 想靠**归档**救下这条活会话 → 实测救不了：`workspace/archiveSession(id, {stopActivity:true})`
+  会把这一行从列表里收走（宿主的归档过滤器），但存储条目**照样活着**，紧接着再删仍然
+  `session-live`、产物目录一点没动（接口层现在钉着这三条现场）。所以界面上那颗
+  「先归档，再删一次」只能承诺"归档成了、记录还在盘上、重启之后再删一次"，
+  **不能**报成已删除：`deleteArchivedOnly` 与 `notifyArchiveOnly` 就是为这件事与
+  `deleteDone` 分开的（后者只在真删成时发，且不带上"归档那次"的刷新）。
+  真要"归档也算收走"之外的效果，就回到上一条那个内部边界，由用户定。
 - 改删除的**判据或顺序**（活会话检查、路径核验、停活复查）→ 同步 `src/types.ts:DeleteCode`、
   `src/client.ts:DELETE_REASONS`（少一个码 `client-props` 那三条跨文件核对就红）、
   `src/client.ts` 字典里那句文案（中英两份都要）、`tests/session-delete.test.mjs`、
@@ -737,7 +759,7 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   断言替换记录被宿主接受、`deriveMessages()` 只剩「A → 模型 A → 改后的 B」、原记录仍在流水账里、
   `foldEvent` 的成员表与 `session.surface.nodes` / `foldSurface` 逐次对齐；读数里的块序按
   「附件在前、正文在后」断言。
-- `tests/live/api-e2e.mjs` — 真机接口层（现 80 项）：新建会话 → 发问 → 用界面同一份形状
+- `tests/live/api-e2e.mjs` — 真机接口层（现 84 项）：新建会话 → 发问 → 用界面同一份形状
   （`{"seq":…,"text":"…"}` + `submittedAttachments` 一张 1×1 PNG）跑 `/edit-message` →
   核对宿主收下带附件的命令、图片被落成 durable 附件、替换记录块序、区间与 `sourceEventSeqs`、
   模型重新回答、追问只记得新内容、读数 `statuses`/`quiet`/`positions` 与日志逐条对账；
@@ -763,7 +785,7 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 109 项，`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 110 项，`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →
@@ -811,6 +833,23 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
   只跑接口验收会把"进程里还是旧的"误判成读数缺失、模块表少行，或那条路由压根 404。
   本轮实测：忘了重启时 `keepAttachments` 被旧进程里的旧命令**静默忽略** —— 命令照样 success、
   界面一切正常、只有筛选不生效，很容易被误判成插件的 bug。改完宿主半区先重启实例再跑真机层。
+- 删除这件事在各层的落点：`tests/session-delete.test.mjs`（引擎与路由，见上）；
+  `client-props` 三条（菜单只用宿主登记面 / 只交 id 且宿主半区不摸私有字段 / `DeleteCode` 每个码都有文案）；
+  `client-render` 十条（菜单注册形状、没待确认不画、宿主 `Modal` 与初始焦点、POST 体只有 `sessionId`、
+  删成才收框并刷新加通知、被拒 / 断线 / 非 JSON 都留着框且不报喜，以及归档那三步：
+  归档用 `uiWorkspace.archiveSession(id,{stopActivity:true})` 且随后只重试一次删除、
+  只归档成时报 `deleteArchivedOnly` 不发 `deleteDone` 也不刷新、连归档都没成就不打第二次删除）；
+  `client-copy` 里钉住删除框那两行样式用宿主错误色 token、并钉住 CSS 模板串里不许出现反引号；
+  接口层现 84 项，其中删除这 21 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
+  现场一活会话被拒 4（码对、目录还在、清单还在、被拒之后照样能用）、归档救不了它 4
+  （归档成、再删仍 `session-live`、目录仍没动、收尾撤掉归档状态）、现场二冷删除 7
+  （有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、主会话还在）——
+  **其中六条是 `fs.existsSync` 直接看盘**，不信界面说法。界面层现 110 项，其中删除这一轮 26 条：
+  靶子 2、菜单行 5、确认框与取消 6、活会话被拒 6、归档出路 6、冷删除 3（这一轮环境没有冷会话时
+  只执行"当场上话说清"那一条，另两条在分支里）。
+  跑这两层的环境前提：**改了宿主半区或 `dsh.client.inject` 必须重启实例**；冷删除要挑
+  "这台 DSH 开机后没打开过"的会话，跑一次用掉一条（脚本会逐条试，撞上活的就按 `session-live` 换下一条）；
+  侧栏会把旧会话折在「展开更多会话」那道水位后面，界面层脚本先要点开它才挑得到靶子。
 - 真实环境验收（需要装好的 DSH）：仓库根 `dsh plugin --profile <name> add ./session-expand` 后在 Web 界面里跑
   「编辑 B → 回退 model B/C/model C → 重新回答」，并核对上下文读数。见 CONTRIBUTING「版本与安装验证」。
   自动化判不了的几项要手动过一遍：中文输入法组词中按 Enter（宿主自己处理，应只上字）、

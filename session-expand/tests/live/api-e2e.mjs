@@ -544,6 +544,27 @@ if (liveCase !== null) {
   check('活会话被拒之后照样能接着用（宿主状态读得出、也没被打断）',
     stillUsable !== null && stillUsable !== undefined && stillUsable.running === false,
   brief({ running: stillUsable?.running, openState: stillUsable?.openState }))
+  // 界面上那步出路（先归档，再试一次删）的根据就在这里。归档是宿主的**公开动词**，
+  // 实测它能把这一行从列表里收走，但**不会**让存储条目下去：归档之后再删仍然被拒、盘上目录还在。
+  // 所以界面那句必须说"已归档、记录还在盘上、重启之后再删"，不能谎称删掉了。
+  // `call()` 已经把 ok / error 收掉、只把 value 交出来，所以这里断言的是那份归档集合本身。
+  const archived = await call('workspace', 'archiveSession', { request: { sessionId: doomedId, stopActivity: true } })
+  check('归档这条活会话走得通（宿主 workspace/archiveSession，带 stopActivity）',
+    Array.isArray(archived?.archivedSessionIds) && archived.archivedSessionIds.includes(doomedId),
+  brief(archived))
+  await new Promise((resolve) => {
+    setTimeout(resolve, 2_500)
+  })
+  const afterArchive = await postDelete({ sessionId: doomedId })
+  check('归档之后再删仍是 session-live（实测：归档不让存储条目退场）',
+    afterArchive.status === 200 && afterArchive.payload?.ok === false
+    && afterArchive.payload?.code === 'session-live', afterArchive.text.slice(0, 160))
+  check('归档之后再删也没碰盘：产物目录还在（那句"记录还在盘上"是真话）',
+    existsSync(dir), dir.slice(-56))
+  const unarchived = await call('workspace', 'unarchiveSession', { request: { sessionId: doomedId } })
+  check('收尾撤掉这条测试会话的归档状态（宿主动词，不给环境留归档残留）',
+    Array.isArray(unarchived?.archivedSessionIds) && !unarchived.archivedSessionIds.includes(doomedId),
+  brief(unarchived))
 }
 
 // —— 现场二：删一条**冷的**会话（这台 DSH 现在没握着它）——

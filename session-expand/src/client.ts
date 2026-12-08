@@ -270,6 +270,9 @@ window.__ModuleLoader__.load({
         deleteDone: '已删除会话「{name}」',
         deleteReasonBusy: '这条会话里还有停不下来的活，先等它收手再删。',
         deleteReasonLive: '这条会话还开在这台 DSH 的内存里（这个窗口正看着它，或它今天被打开过），删不了。想让它从列表里消失可以先归档，等 DSH 重启之后再删。',
+        deleteArchiveThenDelete: '先归档，再删一次',
+        deleteArchivedOnly: '已归档「{name}」：列表里收走了。记录还在盘上——这台 DSH 重启之后再删一次，就真的删掉了。',
+        deleteArchiveFailed: '归档也没成，这条会话原样留着：{detail}',
         deleteReasonUnknown: '找不到这条会话，可能已经删过了。',
         deleteReasonSubagent: '这是别人派出来的子会话；删掉派它出来的那条就会一起带走。',
         deleteReasonBackend: '这台 DSH 的会话存储不是插件能安全删除的那种（多个会话共用一个文件），这次一个字都没删。',
@@ -328,6 +331,9 @@ window.__ModuleLoader__.load({
         deleteDone: 'Deleted session “{name}”',
         deleteReasonBusy: 'This session still has work that will not stop — wait for it before deleting.',
         deleteReasonLive: 'This session is still held in this DSH process (this window has it open, or it was opened since DSH started), so it cannot be deleted yet. Archive it to get it out of the list, or delete it after restarting DSH.',
+        deleteArchiveThenDelete: 'Archive, then delete',
+        deleteArchivedOnly: 'Archived “{name}”: it is out of the list now, but its log is still on the machine. Delete it once more after restarting DSH and it is really gone.',
+        deleteArchiveFailed: 'Archiving failed too; this session is untouched: {detail}',
         deleteReasonUnknown: 'That session is gone; it may already have been deleted.',
         deleteReasonSubagent: 'That is a child session someone else spawned; delete the session that spawned it and this one goes too.',
         deleteReasonBackend: 'This DSH stores sessions in a way the plugin cannot safely delete (many sessions share one file); nothing was deleted.',
@@ -1499,6 +1505,18 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
     }
 
     /**
+     * 「先归档，再试一次删」的回执。两步都只用宿主公开动词与插件那条路由：归档确实能把那一行
+     * 从列表里收走，但**真机实测它不会让存储条目下去**（归档之后 `agentAvailable` 仍是 true，
+     * 删除照样 `session-live`），所以三种结果必须分开说：删掉了、只是归档了、两步都没成。
+     */
+    interface ArchiveReply {
+      readonly deleted: boolean
+      readonly archived: boolean
+      readonly code?: string
+      readonly message?: string
+    }
+
+    /**
      * 删除确认框那一处座位的注入面。宿主会把成员**平铺**成组件属性、把 `hooks` 里的可观察源
      * 绑成 `use<名字>`（packages/client/ui-slots/src/client/index.ts:601-625），所以组件里只准
      * 读 `props.useDeleteRequest` / `props.removeSession` / `props.settleDelete` 这三个名字。
@@ -1511,6 +1529,8 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
       settleDelete(): void
       /** 问宿主半区删一次；成功与拒绝都回同一个形状，由框里显示。 */
       removeSession(request: DeleteRequest): Promise<DeleteReply>
+      /** 被"还活着"挡住那一步之后，用户点的出路：先归档（宿主动词），再试一次删。 */
+      archiveThenDelete(request: DeleteRequest): Promise<ArchiveReply>
     }
 
     /** 把一份回执翻成用户能懂的一句话。 */
@@ -1527,21 +1547,27 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
      * 「删除工作目录」弹窗的口径（同包 rows/WorkspaceDialogs.tsx:115-139）：确认那颗仍是描边
      * 按钮，只把文字染成主题错误色（rows/WorkspaceBrowser.module.css:594-609）；进行中与失败那两行
      * 也是宿主那两档字号与颜色。初始焦点放在安全的「取消」上（宿主的 `data-modal-autofocus`）。
+     * 被"这条会话还活在这台 DSH 里"挡住时，框里再多一颗出路按钮（先归档、再试一次删）：
+     * 归档是宿主的公开动词，能把那一行从列表里收走；删这一条要不要等重启，由那一步的结果如实报。
      */
     function DeleteDialog(props: any) {
       const t = props.t as Say
       const useDeleteRequest: (selector: (current: DeleteRequest | null) => unknown) => unknown = props.useDeleteRequest
       const removeSession: (request: DeleteRequest) => Promise<DeleteReply> = props.removeSession
+      const archiveThenDelete: (request: DeleteRequest) => Promise<ArchiveReply> = props.archiveThenDelete
       const settleDelete: () => void = props.settleDelete
       /** 一次尝试的状态：忙与失败理由都属于「刚才被点掉的那一条」，换一条就要清空。 */
       const [busy, setBusy] = React.useState(false)
       const [reason, setReason] = React.useState('')
+      /** 上一次是不是被"还活着"这条边界挡下的：只有那种情况才多给一步出路。 */
+      const [liveBlocked, setLiveBlocked] = React.useState(false)
       const request = useDeleteRequest((current: DeleteRequest | null) => current) as DeleteRequest | null
       React.useEffect(() => {
         setBusy(false)
         setReason('')
+        setLiveBlocked(false)
       }, [request])
-      // 两个 hook 都要在上面无条件跑完，才能在这里收手。
+      // 三个 hook 都要在上面无条件跑完，才能在这里收手。
       if (request === null || request === undefined) return null
       const close = (): void => {
         // 正在删的时候关不掉：那时窗口是唯一能看见结果的地方。
@@ -1552,13 +1578,31 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
         if (busy) return
         setBusy(true)
         setReason('')
+        setLiveBlocked(false)
         void (async () => {
           const reply = await removeSession(request)
           if (reply.ok === true) {
             settleDelete()
             return
           }
+          if (reply.code === 'session-live') setLiveBlocked(true)
           setReason(deleteReasonOf(t, reply))
+          setBusy(false)
+        })()
+      }
+      /** 那一步出路：归档（宿主动词）→ 再试一次删。结果里的"删掉了"与"只是归档了"由注入面分开报。 */
+      const archive = (): void => {
+        if (busy) return
+        setBusy(true)
+        setReason('')
+        void (async () => {
+          const reply = await archiveThenDelete(request)
+          if (reply.deleted || reply.archived) {
+            // 删成了、或至少归档成了：列表里那条都已收走，框留着没有意义，话由注入面那一条通知说。
+            settleDelete()
+            return
+          }
+          setReason(t('deleteArchiveFailed', { detail: typeof reply.message === 'string' && reply.message !== '' ? reply.message : t('deleteReasonInternal') }))
           setBusy(false)
         })()
       }
@@ -1577,6 +1621,12 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           'data-modal-autofocus': true,
           'data-dshsession-action': 'delete-cancel',
         }, t('deleteCancel')),
+        liveBlocked ? h(Button, {
+          variant: 'outline',
+          disabled: busy,
+          onClick: archive,
+          'data-dshsession-action': 'delete-archive-then-delete',
+        }, t('deleteArchiveThenDelete')) : null,
         h(Button, {
           variant: 'outline',
           className: 'dshsession-delete-action',
@@ -1598,9 +1648,11 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
        * 以及这一轮的主角：`conversation`（发送框控制面 `input`）与 `inputTriggers`
        * （把「编辑」芯片挂上宿主的 `/` 补全与裁决通道）。`contextMenus` 是宿主那份
        * 「点一个明确对象」的菜单服务（会话「…」菜单就是它，packages/client/ui-context-menu），
-       * 删除那一行与它的通知都走这；`sessions` 已经在列，删完成功时靠它 `refresh()`。
+       * 删除那一行与它的通知都走这；`sessions` 已经在列，删完成功时靠它 `refresh()`；
+       * `uiWorkspace` 是「先归档，再试一次删」那一步出路用的宿主公开动词（`archiveSession`，
+       * 它自己会把主视图从这条会话上收走，见 ui-workspace/src/client/navigation.ts:411-414）。
        */
-      inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.workspaceFiles', 'conversation', 'sessions', 'inputTriggers', 'uiConversation', 'contextMenus'],
+      inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.workspaceFiles', 'conversation', 'sessions', 'inputTriggers', 'uiConversation', 'contextMenus', 'uiWorkspace'],
       /**
        * 登记文案、样式、用户行渲染器、发送框里的取消按钮与覆盖确认弹窗。
        * @param ctx - 浏览器侧插件上下文。
@@ -2473,6 +2525,20 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           }
         }
 
+        /**
+         * 只归档成了、没能删掉时那一句：那一行已经从列表里收走了，但记录还在盘上，
+         * 等这台 DSH 重启之后再删一次就真的没了（真机实测：归档不会让存储条目下去）。
+         * 这句不带"成功"语气——它不是用户按下去要的那个结果。
+         */
+        const notifyArchiveOnly = (request: DeleteRequest): void => {
+          try {
+            const menus = ctx.contextMenus as { notify?: (text: string) => void }
+            menus.notify?.(t('deleteArchivedOnly', { name: request.displayTitle }))
+          } catch {
+            // 通知没挂上：归档本身已经成了，不该为这一句话再出错。
+          }
+        }
+
         // 菜单那一行的图标：挂在宿主给破坏性动作准备的 keyed 图标槽上，键就是动作里写的那个
         // （宿主同款写法见 packages/client/ui-workspace/src/client/index.ts:330-338）。
         ctx.effect(() => ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
@@ -2511,6 +2577,25 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
             const reply = await askHostDelete(request.sessionId)
             if (reply.ok === true) afterHostDelete(request)
             return reply
+          },
+          // 被"还活着"挡下之后的出路：两步都是宿主动词与这条路由的组合，不碰宿主内部。
+          archiveThenDelete: async (request: DeleteRequest): Promise<ArchiveReply> => {
+            try {
+              const ui = ctx.uiWorkspace as {
+                archiveSession: (id: string, options?: { readonly stopActivity?: boolean }) => Promise<void>
+              }
+              await ui.archiveSession(request.sessionId, { stopActivity: true })
+            } catch (error: unknown) {
+              // 归档都没成：什么都没动，把原因交回框里显示。
+              return { deleted: false, archived: false, message: error instanceof Error ? error.message : String(error) }
+            }
+            const reply = await askHostDelete(request.sessionId)
+            if (reply.ok === true) {
+              afterHostDelete(request)
+              return { deleted: true, archived: true }
+            }
+            notifyArchiveOnly(request)
+            return { deleted: false, archived: true, code: typeof reply.code === 'string' ? reply.code : '' }
           },
         }
         ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
