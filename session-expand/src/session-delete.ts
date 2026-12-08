@@ -157,7 +157,11 @@ export function parseDeleteRequest(
  * 关系只用宿主公开的抬头字段：`origin === 'subagent'` 加 `parentSession`
  * （packages/core/session/src/types.ts:109-127 —— 注释明确写着「Presence alone does not
  * classify a Session as a subagent; use `origin`」，所以两个条件都要）。
- * 普通**分叉**不带 `origin`，因此不会被一起吃掉：分叉是独立会话，删母会话不该连带删它。
+ * 两种**分叉**都不在这条链上：普通分叉只写 `isSeeded`，连 `parentSession` 都不带；
+ * `side` 分叉带 `parentSession` 指回来源，但 `origin` 是 `'side'`（
+ * `packages/api/session-controller/src/commands.ts:305-307`）。删母会话时它们都原样留着——
+ * 分叉是独立会话，不是母会话派出去干活的下属。真机也现场量过这两种（母会话删掉之后，
+ * 两条分叉仍在清单里、产物目录仍在、照常能打开）。
  */
 export function buildDeleteTree(
   snapshots: readonly SessionSnapshotLike[],

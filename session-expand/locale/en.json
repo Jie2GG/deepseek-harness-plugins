@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session Expand",
-    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. It also adds Delete session to the session menu (the log and its child sessions leave the disk; a session this DSH still holds open is refused with the reason).",
+    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. It also adds Delete session to the session menu: even the one this window has open goes, together with the subagent sessions it spawned, while sessions forked from it (side chats included) are untouched.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -118,9 +118,15 @@ Pressing it asks first. The dialog names the session it is about to remove and s
 delete cannot be undone. Focus starts on **Cancel**, so deleting takes a deliberate second press;
 Escape or clicking outside also just cancels, and cancelling never touches the disk.
 
-The delete is **real**: this session's log is taken off the machine, every child session it spawned
-goes with it, and its leftovers are cleaned out of the workspace's session list plus the archive and
-pin sets. Afterwards the row is simply gone from the list.
+The delete is **real**: this session's log is taken off the machine, together with the **subagent**
+sessions it spawned itself, and its leftovers are cleaned out of the workspace's session list plus the
+archive and pin sets. Afterwards the row is simply gone from the list.
+Sessions **forked** from it are different: a fork is its own session, and side chats count as forks
+too. Deleting the session you forked from leaves the fork exactly where it is — still in the list,
+still on disk, still openable.
+Sessions **forked** from it are different: a fork is its own session, and side chats count as forks
+too. Deleting the session you forked from leaves the fork exactly where it is — still in the list,
+still on disk, still openable.
 
 **A session you are using can be deleted too**, including the one this window has open and anything
 opened since this DSH started. DSH does not expose a public verb for retiring a live session, so the
@@ -137,16 +143,17 @@ measured on a real instance: archiving alone does *not* retire the session, so t
 as *archived, log still on disk*. The notice then says exactly that — archived, still on the machine,
 delete it once more after restarting DSH — and never claims the session was deleted.
 
-The same “change nothing” rule applies when the session is a **child** someone else spawned (delete the
-session that spawned it and this one goes too), when this DSH stores sessions in a way the plugin cannot
-safely delete (many sessions sharing one file), when the session's on-disk location does not line up with
-its identity, or when it still has work that will not stop (a reply being generated, or jobs, child
-agents and reminders that have not settled). Nothing on the disk is touched in any of those cases.
+The same “change nothing” rule applies when the session is a **subagent** session someone else spawned
+(delete the session that spawned it and this one goes too), when this DSH stores sessions in a way the
+plugin cannot
+  safely delete (many sessions sharing one file), when the session's on-disk location does not line up with
+  its identity, or when it still has work that will not stop (a reply being generated, or jobs, subagents
+  and reminders that have not settled). Nothing on the disk is touched in any of those cases.
 
-Deleting **does not** reach for two things: other sessions (one row at a time, plus the children that
-session itself spawned), and the attachment objects themselves — the same image can be referenced by
-other sessions, and DSH gives no verb for reclaiming them. Deleted sessions do not go to a trash bin:
-their logs really leave the machine.
+Deleting **does not** reach for two things: other sessions (one row at a time, plus the subagent sessions
+that session spawned itself), and the attachment objects themselves — the same image can be referenced by
+  other sessions, and DSH gives no verb for reclaiming them. Deleted sessions do not go to a trash bin:
+  their logs really leave the machine.
 
 ## What you will see
 

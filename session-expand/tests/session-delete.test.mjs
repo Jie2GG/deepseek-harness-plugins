@@ -23,6 +23,10 @@ const ID = 'session-11111111-1111-1111-1111-111111111111'
 const CHILD = 'session-22222222-2222-2222-2222-222222222222'
 const GRAND = 'session-33333333-3333-3333-3333-333333333333'
 const SIBLING = 'session-44444444-4444-4444-4444-444444444444'
+/** 旁路对话（side 分叉）：带着 parentSession 指回母会话，但 origin 是 'side'，不是子代理。 */
+const FORK_SIDE = 'session-55555555-5555-5555-5555-555555555555'
+/** 普通分叉：宿主连 parentSession 都不写，只写 isSeeded（api/session-controller/src/commands.ts:305-307）。 */
+const FORK_PLAIN = 'session-66666666-6666-6666-6666-666666666666'
 const OTHER = 'session-99999999-9999-9999-9999-999999999999'
 
 /** 一条普通会话的快照，形状照宿主 `sessionPersistence.list()` 的返回项。 */
@@ -49,6 +53,17 @@ const TREE = [
   snapshot(CHILD, { header: { origin: 'subagent', parentSession: ID } }),
   snapshot(GRAND, { header: { origin: 'subagent', parentSession: CHILD } }),
   snapshot(SIBLING, { header: { origin: 'subagent', parentSession: OTHER } }),
+]
+
+/**
+ * 母会话 + 它名下的两条子代理，再加上**两种分叉**：side 分叉带 `parentSession`（指回母会话）、
+ * 普通分叉连 `parentSession` 都不带。删母会话只该带走那两条子代理，一条分叉都不该被吃掉——
+ * 这份清单钉的就是"哪天别把判据松成只看 parentSession"（分叉是独立会话）。
+ */
+const WITH_FORKS = [
+  ...TREE,
+  snapshot(FORK_SIDE, { header: { origin: 'side', parentSession: ID, isSeeded: true } }),
+  snapshot(FORK_PLAIN, { header: { isSeeded: true } }),
 ]
 
 /**
@@ -280,6 +295,41 @@ test('算删除树：只带走它自己派生的子会话，普通分叉不算�
   assert.ok(tree.ok)
   assert.deepEqual(tree.ids, [GRAND, CHILD, ID], '叶子先走，根最后：中途失败时不会留下"母没了、子还在"')
   assert.deepEqual(tree.subagents, [GRAND, CHILD], '旁支那条子会话挂在别人名下，不该被算进来')
+})
+
+test('算删除树：分叉出去的会话不算子代理，带了 parentSession 也不被吃掉', () => {
+  const tree = buildDeleteTree(WITH_FORKS, ID)
+  assert.ok(tree.ok)
+  assert.deepEqual(tree.ids, [GRAND, CHILD, ID], '盘里多几条分叉，带走的还是同样这几条')
+  assert.ok(!tree.ids.includes(FORK_SIDE), 'side 分叉的 parentSession 明明指回母会话，也不能被算进删除树')
+  assert.ok(!tree.ids.includes(FORK_PLAIN), '普通分叉更要原样留着')
+})
+
+test('引擎现场：删母会话只碰母与它的子代理，分叉的产物连看都不看一眼', async () => {
+  const engine = fakeEngine({
+    snapshots: WITH_FORKS,
+    dirs: {
+      [ID]: { symbolic: false, directory: true },
+      [CHILD]: { symbolic: false, directory: true },
+      [GRAND]: { symbolic: false, directory: true },
+      [FORK_SIDE]: { symbolic: false, directory: true },
+      [FORK_PLAIN]: { symbolic: false, directory: true },
+    },
+  })
+  const outcome = await deleteSession(engine.deps, ID)
+  assert.equal(outcome.ok, true, JSON.stringify(outcome))
+  assert.deepEqual(outcome.deleted, [GRAND, CHILD, ID])
+  assert.deepEqual(outcome.subagents, [GRAND, CHILD], '回执里"一起带走的"只有子代理这一类')
+  const touched = engine.calls.removeDir.map((path) => String(path).split('\\').pop())
+  assert.deepEqual(touched, [GRAND, CHILD, ID], '先叶子后根，分叉的目录一次都没被删')
+  for (const untouched of [FORK_SIDE, FORK_PLAIN]) {
+    assert.ok(!engine.calls.inspect.some((path) => String(path).includes(untouched)),
+      `${untouched} 的产物根本没被验过，更没被删`)
+    assert.ok(!engine.calls.detach.includes(untouched),
+      `${untouched} 该留在工作目录的账本里，不该被顺手摘掉`)
+    assert.ok(!engine.calls.stop.includes(untouched),
+      `${untouched} 是独立会话，连"请它停手"都不该被做`)
+  }
 })
 
 test('算删除树：parentSession 串成环也不会死循环', () => {

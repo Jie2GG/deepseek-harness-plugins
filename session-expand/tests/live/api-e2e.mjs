@@ -534,6 +534,23 @@ async function stillListed(id, wantGone) {
 const liveCase = await spawnDoomed('del-live')
 if (liveCase !== null) {
   const { doomedId, dir } = liveCase
+  // 先给这条母会话分叉两条：普通分叉与 side 分叉。用户明确要求过这条边界——
+  // **只有它自己派出去干活的子代理才跟着一起删，分叉是独立会话，不该被吃掉。**
+  const forkPlainValue = await call('session', 'fork', { request: { sessionId: doomedId } })
+  const forkSideValue = await call('session', 'fork', { request: { sessionId: doomedId, origin: 'side' } })
+  const forkPlainId = typeof forkPlainValue === 'string' ? forkPlainValue : forkPlainValue?.sessionId
+  const forkSideId = typeof forkSideValue === 'string' ? forkSideValue : forkSideValue?.sessionId
+  await new Promise((resolve) => {
+    setTimeout(resolve, 1_500)
+  })
+  const forkDirs = {
+    plain: typeof forkPlainId === 'string' ? artifactDir(forkPlainId) : '',
+    side: typeof forkSideId === 'string' ? artifactDir(forkSideId) : '',
+  }
+  check('分出来两条会话可以当靶子（普通分叉与 side 分叉，各自都有产物）',
+    typeof forkPlainId === 'string' && typeof forkSideId === 'string'
+    && forkDirs.plain !== '' && forkDirs.side !== '',
+    brief({ forkPlainId, forkSideId, plainDir: forkDirs.plain.slice(-40), sideDir: forkDirs.side.slice(-40) }))
   const deleted = await postDelete({ sessionId: doomedId })
   check('活会话删得成：答成功、点名删掉它、并拿走产物目录',
     deleted.status === 200 && deleted.payload?.ok === true
@@ -541,6 +558,26 @@ if (liveCase !== null) {
     && Number(deleted.payload?.removedDirs ?? 0) === 1, deleted.text.slice(0, 220))
   check('借来的那一步单独点名：回执里 retired 认得出它是靠退场才送走的（不冒充公开能力）',
     (deleted.payload?.retired ?? []).includes(doomedId), 'retired=' + brief(deleted.payload?.retired))
+  // 连带范围就看这一条：删母会话只该带走它自己（加上它派出去的子代理），
+  // 分叉是独立会话，既不该进 deleted、也不该被从账本里摘掉。
+  check('回执里被带走的只有母会话这一条（分叉一条都没混进来）',
+    (deleted.payload?.deleted ?? []).length === 1
+    && (deleted.payload?.deleted ?? []).includes(doomedId)
+    && (deleted.payload?.subagents ?? []).length === 0,
+  `deleted=${brief(deleted.payload?.deleted)}｜subagents=${brief(deleted.payload?.subagents)}`)
+  const plainStillListed = await stillListed(forkPlainId, false)
+  const sideStillListed = await stillListed(forkSideId, false)
+  check('删掉母会话没有吃掉普通分叉：清单里还在、产物目录也还在',
+    plainStillListed === false && forkDirs.plain !== '' && existsSync(forkDirs.plain),
+    `inList=${String(plainStillListed === false)}｜dir=${forkDirs.plain.slice(-44)}`)
+  check('删掉母会话没有吃掉 side 分叉：那条旁路对话同样原样留着',
+    sideStillListed === false && forkDirs.side !== '' && existsSync(forkDirs.side),
+    `inList=${String(sideStillListed === false)}｜dir=${forkDirs.side.slice(-44)}`)
+  // 分叉既然是独立会话，删掉母会话之后它还得能用：读得到状态才算没被顺手搅动。
+  const forkUsable = await call('session', 'state', { request: { sessionId: forkPlainId } })
+  check('被分叉出来的那条照常能用（读得到宿主状态，不是只剩个空壳）',
+    forkUsable !== null && forkUsable !== undefined && forkUsable.running === false,
+    brief({ cursor: forkUsable?.cursor, active: forkUsable?.active }))
   check('活会话删完现场核对：产物目录当场没了', dir !== '' && !existsSync(dir), dir.slice(-56))
   check('活会话删完：会话清单里这一行真的走了（不再留"删了但行还在"的半态）',
     await stillListed(doomedId, true), '15 秒后仍留在清单里')
@@ -565,6 +602,13 @@ if (liveCase !== null) {
   check('重复删同一条：回一句找不到，不会当成功',
     again.status === 200 && again.payload?.ok === false && again.payload?.code === 'unknown-session',
     again.text.slice(0, 140))
+  // 收尾：两条分叉各自单独删得掉（删完不留验收垃圾），顺带再证一次它们本来就不在母那一刀里。
+  const cleanPlain = await postDelete({ sessionId: forkPlainId })
+  const cleanSide = await postDelete({ sessionId: forkSideId })
+  check('两条分叉单独也删得掉（它们与母会话是各自独立的产物）',
+    cleanPlain.payload?.ok === true && cleanSide.payload?.ok === true
+    && !existsSync(forkDirs.plain) && !existsSync(forkDirs.side),
+  brief({ plain: cleanPlain.payload?.code ?? cleanPlain.payload?.ok, side: cleanSide.payload?.code ?? cleanSide.payload?.ok }))
 }
 
 // —— 现场二：删一条**冷的**会话（这台 DSH 现在没握着它）——

@@ -413,7 +413,10 @@ appearance, clipboardText}, {start, end, draftRev})`。任何一环不满足就*
 → `shell.overlay` 里的 `DeleteDialog` 用宿主 `Modal` 问一句 → 点「删除」才
 `fetch('session-expand/delete', {method:'POST', body:{sessionId}})`（**只交 id，不交路径**）
 → 宿主半区 `deleteSession()`：`sessionPersistence.list()` 认会话 → `buildDeleteTree()` 算出
-「后代在前、根在后」的整树 → 逐条 `artifactDirOf()` + `lstat` 验位置（不是 jsonl 后端 / 形状不对 /
+「后代在前、根在后」的整树（**只收 `origin === 'subagent'` 且父链能追到根的那些**：`side` 分叉虽然带着
+`parentSession` 指回来源也不算，普通分叉连 `parentSession` 都不带，见
+`packages/api/session-controller/src/commands.ts:305-307`——分叉是独立会话，不跟着母会话消失）→
+逐条 `artifactDirOf()` + `lstat` 验位置（不是 jsonl 后端 / 形状不对 /
 符号链接都拒）→ 逐条 `ctx.parallel('workspace/session-stop')` → 按 `SETTLE_DELAYS_MS` 有界窗口复查
 （`workspace/session-activity` + `turnBoundaryOf`）→ 仍忙则拒 `busy`
 → **还活着的那几条先送下台**：`deps.retire(id)` 借宿主存储条目上那个 `detach()`（用户已授权这一处），
@@ -601,6 +604,13 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   `src/client.ts` 字典里那句文案（中英两份都要）、`tests/session-delete.test.mjs`、
   两个真机脚本里的现场核对。顺序上只有一种错法要盯：**任何"先删了再说"都会造半态**，
   接口层"活会话被拒时目录必须还在、清单必须还在"那两条会当场红。
+- 想扩大**连带范围**（让分叉也跟着消失）→ 判据只有一处：`src/session-delete.ts:buildDeleteTree()`，
+  条件是 `origin === 'subagent'` **并且** `parentSession` 的父链能追到被删那条。松成"只看
+  `parentSession`"就会把 `side` 聊天一起吃掉（它带 `parentSession` 指回来源，但 `origin` 是
+  `'side'`；普通分叉连 `parentSession` 都不带，见
+  `packages/api/session-controller/src/commands.ts:305-307`）。用户明确要的是"分叉不连带"，
+  要改先改这条判据 + `tests/session-delete.test.mjs` 那两条分叉检查 + 两层真机的分叉现场 +
+  确认框那句 `deleteBody` 与详情页的说明，四处一起动。
 - 想改成**批量删**（按时间 / 按工作区清一批）→ 别在界面侧自己凑列表：清单归宿主的 `sessionQuery`
   与 `session/list` 管，插件只认 `sessionPersistence` 的快照；批量就是逐条 POST，
   但每条活会话都会被单独拒（今天的行为），要批量清的是"这台 DSH 开机后没碰过"的那些存量。
@@ -637,7 +647,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   连接的取消信号带上、分块按序拼回原字节、`content-length` 照引用报且 `cache-control` 带
   `immutable`、零字节文件也算读成、第一块就拿不到时改口 500、开流之后才失败就断掉响应不再补 JSON、
   客户端已取消时不记 500。
-- `tests/session-delete.test.mjs` — 删除这件事本身（34 项，全靠假宿主，不起 DSH）。
+- `tests/session-delete.test.mjs` — 删除这件事本身（36 项，全靠假宿主，不起 DSH）。
   替身把宿主那几样接缝做成可控开关：清单里有哪些会话（`snapshots`）、谁活着（`live`）、
   谁有一个没收口的轮（`running`）、哪家还有活（`activity`）、停不停得下来（`stopKeepsRunning`）、
   盘上哪条是真目录 / 符号链接 / 不存在（`dirs`）、哪一次 `rm` 要抛错（`removeThrows`）、
@@ -757,7 +767,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   断言替换记录被宿主接受、`deriveMessages()` 只剩「A → 模型 A → 改后的 B」、原记录仍在流水账里、
   `foldEvent` 的成员表与 `session.surface.nodes` / `foldSurface` 逐次对齐；读数里的块序按
   「附件在前、正文在后」断言。
-- `tests/live/api-e2e.mjs` — 真机接口层（现 83 项）：新建会话 → 发问 → 用界面同一份形状
+- `tests/live/api-e2e.mjs` — 真机接口层（现 89 项）：新建会话 → 发问 → 用界面同一份形状
   （`{"seq":…,"text":"…"}` + `submittedAttachments` 一张 1×1 PNG）跑 `/edit-message` →
   核对宿主收下带附件的命令、图片被落成 durable 附件、替换记录块序、区间与 `sourceEventSeqs`、
   模型重新回答、追问只记得新内容、读数 `statuses`/`quiet`/`positions` 与日志逐条对账；
@@ -783,7 +793,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 109 项，`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 124 项，`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →
@@ -838,15 +848,22 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   归档用 `uiWorkspace.archiveSession(id,{stopActivity:true})` 且随后只重试一次删除、
   只归档成时报 `deleteArchivedOnly` 不发 `deleteDone` 也不刷新、连归档都没成就不打第二次删除）；
   `client-copy` 里钉住删除框那两行样式用宿主错误色 token、并钉住 CSS 模板串里不许出现反引号；
-  接口层现 83 项，其中删除这 20 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
+  接口层现 89 项，其中删除这 26 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
   现场一**活会话删得成** 6（回执点名 `deleted` 与 `retired`、产物目录当场没了、清单不再认得、
   过 3 秒不复活、宿主 `session/events` 回 `session/not-found`、重复删回 `unknown-session`）、
+  现场一活会话删得成 6（回执点名 `deleted` 与 `retired`、产物目录当场没了、清单不再认得、
+  过 3 秒不复活、宿主 `session/events` 回 `session/not-found`、重复删回 `unknown-session`）、
+  **分叉不被连带删 6**（先给母会话分叉出普通分叉与 side 分叉各一条：回执里 `deleted` 只有一条且
+  `subagents` 为空、两条分叉都还在清单与盘上、状态照常读得出、最后各自单独删得掉）、
   现场二冷删除 7（有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、
-  主会话还在）——**其中六条是 `fs.existsSync` 直接看盘**，不信界面说法。
-  界面层现 109 项，其中删除这一轮 23 条：靶子 2、菜单行 5、确认框与取消 6、
-  **删掉当前正开着的那条** 7（那一行走了、只少这一条、POST 200 且只交 id、通知条报
-  「已删除会话「…」」、宿主输入区自己进入 removed 的锁定样子 `contenteditable=false`——
-  这条从前只能从源码推断，现在在真浏览器里量到了）、冷删除 3（环境没冷会话时只执行"当场上话说清"那一条）。
+  主会话还在）——**其中有六条是 `fs.existsSync` 直接看盘**，不信界面说法。
+  覆盖这几件事：菜单那一行的字形 / 红色 / 排位 / 分隔线，确认框是宿主 `Modal` 且焦点在「取消」、
+  取消时一次请求都不发，**删母会话而两种分叉都原样留着**（侧栏多出一行独立的新行、宿主的分叉
+  不动当前视图、母会话那一行走了而分叉那一行还在、总数只少 1、路由只被点名一次且只提母会话 id、
+  点开分叉视图切得过去、发送框照常能用 `contenteditable=true`），**删掉当前正开着的那条**
+  （那一行走了、只少这一条、POST 200 且只交 id、通知条报「已删除会话「…」」、框跟着收掉、
+  宿主输入区自己进入 removed 的锁定样子 `contenteditable=false`——这条从前只能从源码推断，
+  现在在真浏览器里量到了），以及旧会话那条（环境没冷会话时只执行"当场上话说清"那一条）。
   跑这两层的环境前提：**改了宿主半区或 `dsh.client.inject` 必须重启实例**；冷删除要挑
   "这台 DSH 开机后没打开过"的会话，跑一次用掉一条（脚本会逐条试，撞上活的就按 `session-live` 换下一条）；
   侧栏会把旧会话折在「展开更多会话」那道水位后面，界面层脚本先要点开它才挑得到靶子。

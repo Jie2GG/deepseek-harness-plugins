@@ -1112,8 +1112,98 @@ try {
     cancelled.open === false && (await sessionRows(currentSession)).has === true && deleteHits.length === 0,
     JSON.stringify({ open: cancelled.open, hits: deleteHits.length }))
 
-  // 这次真删：删的就是当前正开着的那条——丙这条路上最关键的一次现场。
+  // —— 先分叉一条：删母会话时这条分叉必须原样留着（用户点名要的那条边界）——
+  // 本轮实测：宿主点「分叉会话」并不把视图切到新会话（会话区根上的 id 前后一样），
+  // 所以分叉的身份要从侧栏行里认：分叉之前记下所有 id，之后多出来的那一条才是它。
+  const idsOfRows = () => page.evaluate(() => Array.from(
+    document.querySelectorAll('[data-row-key^="session:"]'),
+  ).map((el) => String(el.getAttribute('data-row-key') ?? '').replace(/^session:/u, '')))
+  const idsBeforeFork = await idsOfRows()
   await page.click(rowSelector, { button: 'right' })
+  if (!await step('点开宿主菜单准备分叉', (t) => page.waitForFunction(
+    () => document.querySelector('[data-context-menu]') !== null, null, { timeout: t },
+  ), 10_000)) throw new Error('no session context menu for forking')
+  check('点了宿主自己那颗「分叉会话」', clickMenuRow('^分叉会话|fork session$'))
+  let forkSession = ''
+  {
+    const deadline = Date.now() + 25_000
+    for (;;) {
+      const extra = (await idsOfRows()).filter((id) => !idsBeforeFork.includes(id))
+      if (extra.length > 0) {
+        forkSession = extra[0]
+        break
+      }
+      if (Date.now() > deadline) break
+      await new Promise((resolve) => {
+        setTimeout(resolve, 400)
+      })
+    }
+  }
+  check('分叉出来的是一条独立的新会话（侧栏里多出一行它自己的行）',
+    forkSession !== '',
+    forkSession === '' ? `分叉前 ${String(idsBeforeFork.length)} 行，之后一行都没多出来` : forkSession.slice(0, 46))
+  const viewAfterFork = await page.evaluate((prev) => String(
+    document.querySelector('[data-conversation-session]')?.getAttribute('data-conversation-session') ?? '',
+  ), currentSession)
+  check('宿主的分叉不动当前视图（本轮实测如此，记下现场；视图仍留在母会话上）',
+    viewAfterFork === currentSession, `视图在 ${viewAfterFork.slice(0, 24)}…`)
+
+  if (forkSession !== '') {
+    const forkRow = await sessionRows(forkSession)
+    check('侧栏里分叉那条是独立的一行（不是挂在母会话底下的从属项）',
+      forkRow.has === true, JSON.stringify(forkRow))
+    // 现在删**母会话**：分叉那一行必须还在。
+    const rowsBeforeParentDelete = await sessionRows(currentSession)
+    const hitsBeforeParentDelete = deleteHits.length
+    await page.click(rowSelector, { button: 'right' })
+    if (!await step('在母会话那一行点开菜单', (t) => page.waitForFunction(
+      () => document.querySelector('[data-context-menu]') !== null, null, { timeout: t },
+    ), 10_000)) throw new Error('no session context menu for the parent row')
+    check('选中了母会话那一行的「删除会话」', clickMenuRow('^删除会话|delete session$'))
+    if (!await step('母会话的确认框起来', (t) => page.waitForFunction(
+      () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+        .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
+      null, { timeout: t },
+    ), 10_000)) throw new Error('no delete dialog for the parent')
+    check('确认框里点「删除」', clickDialogButton('^删除|delete$'))
+    const parentGone = await waitRowGone(currentSession, 25_000)
+    check('删掉母会话：它那一行从侧栏走了', parentGone, currentSession.slice(0, 46))
+    const hitsSeenForParent = await waitDeleteHits(hitsBeforeParentDelete + 1)
+    check('宿主半区只被要求删母会话那一条（界面上从头到尾没提名分叉）',
+      hitsSeenForParent === hitsBeforeParentDelete + 1
+      && deleteHits.at(-1)?.asked === currentSession,
+      JSON.stringify(deleteHits.slice(hitsBeforeParentDelete).map((hit) => String(hit.asked).slice(0, 22))))
+    const forkStillThere = await sessionRows(forkSession)
+    check('删掉母会话没有吃掉它分叉出来的那条：那一行还在侧栏',
+      forkStillThere.has === true, JSON.stringify(forkStillThere))
+    check('这一趟只少了母会话那一条（总数对比）',
+      forkStillThere.total === rowsBeforeParentDelete.total - (parentGone ? 1 : 0),
+      `${String(rowsBeforeParentDelete.total)} → ${String(forkStillThere.total)}`)
+    // 分叉还在，就得还能用：点开它，视图切得过去，输入区也该照常能用。
+    await page.click(`[data-row-key="session:${forkSession}"]`)
+    const forkOpens = await step('点开分叉那条，视图切得过去', (t) => page.waitForFunction(
+      (want) => String(document.querySelector('[data-conversation-session]')
+        ?.getAttribute('data-conversation-session') ?? '') === String(want),
+      forkSession, { timeout: t },
+    ), 20_000)
+    check('删掉母会话之后，分叉照常打得开（不是只剩一个壳）', forkOpens, forkSession.slice(0, 46))
+    const forkEditor = await page.evaluate(() => {
+      const editor = document.querySelector('[data-composer-card] [contenteditable]')
+      return editor === null ? null : String(editor.getAttribute('contenteditable'))
+    })
+    check('分叉打开后能接着说话（宿主的输入区没被母会话的删除拖累）',
+      forkEditor === 'true', `contenteditable=${String(forkEditor)}`)
+    await shoot('after-delete-parent-fork-survives')
+  } else {
+    check('分叉现场这组核对没做成：侧栏没多出新行（这条边界仍由接口层那六条钉着）', false,
+      '当场跳过删除母会话与分叉存留这一段，不当成通过')
+  }
+  // 下面那段"删当前正开着的那条"改在分叉上做：视图此刻就在它身上（没分叉时仍是母会话）。
+  const openSession = forkSession === '' ? currentSession : forkSession
+  const openRowSelector = `[data-row-key="session:${openSession}"]`
+
+  // 这次真删：删的就是当前正开着的那条——丙这条路上最关键的一次现场。
+  await page.click(openRowSelector, { button: 'right' })
   if (!await step('再点开宿主菜单', (t) => page.waitForFunction(
     () => document.querySelector('[data-context-menu]') !== null, null, { timeout: t },
   ), 10_000)) throw new Error('no session context menu again')
@@ -1124,21 +1214,22 @@ try {
     null, { timeout: t },
   ), 10_000)) throw new Error('no delete dialog again')
   const hitsBeforeDelete = deleteHits.length
+  const rowsBeforeThisDelete = await sessionRows(openSession)
   check('点了「删除」', clickDialogButton('^删除|delete$'))
-  const goneNow = await waitRowGone(currentSession, 25_000)
+  const goneNow = await waitRowGone(openSession, 25_000)
   check('删掉当前这条会话：侧栏里那一行真的走了（活会话也能一键删）',
-    goneNow, currentSession.slice(0, 46))
-  const rowsAfterDelete = await sessionRows(currentSession)
+    goneNow, openSession.slice(0, 46))
+  const rowsAfterDelete = await sessionRows(openSession)
   check('这一趟只少了当前这一条（没顺手多删别家）',
-    rowsBefore.total - rowsAfterDelete.total === (goneNow ? 1 : 0),
-    `${String(rowsBefore.total)} → ${String(rowsAfterDelete.total)}`)
+    rowsBeforeThisDelete.total - rowsAfterDelete.total === (goneNow ? 1 : 0),
+    `${String(rowsBeforeThisDelete.total)} → ${String(rowsAfterDelete.total)}`)
   const hitsSeen = await waitDeleteHits(hitsBeforeDelete + 1)
   check('宿主半区那条删除路由被打了一次：POST、答 200',
     hitsSeen === hitsBeforeDelete + 1 && deleteHits.at(-1)?.method === 'POST'
     && deleteHits.at(-1)?.status === 200, JSON.stringify(deleteHits.slice(-1)))
   if (deleteHits.at(-1)?.asked !== undefined && deleteHits.at(-1).asked !== '') {
     check('请求里点名的就是要删的那条会话（界面只交 id，不交路径）',
-      deleteHits.at(-1).asked === currentSession, String(deleteHits.at(-1).asked).slice(0, 60))
+      deleteHits.at(-1).asked === openSession, String(deleteHits.at(-1).asked).slice(0, 60))
   } else {
     check('请求里点名的就是要删的那条会话（界面只交 id，不交路径）', true, 'postData 取不到，靠状态码与列表结果判定')
   }
