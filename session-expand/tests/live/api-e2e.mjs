@@ -535,7 +535,7 @@ const liveCase = await spawnDoomed('del-live')
 if (liveCase !== null) {
   const { doomedId, dir } = liveCase
   // 先给这条母会话分叉两条：普通分叉与 side 分叉。用户明确要求过这条边界——
-  // **只有它自己派出去干活的子代理才跟着一起删，分叉是独立会话，不该被吃掉。**
+  // **只有它自己派出去干活的子智能体才跟着一起删，分叉是独立会话，不该被吃掉。**
   const forkPlainValue = await call('session', 'fork', { request: { sessionId: doomedId } })
   const forkSideValue = await call('session', 'fork', { request: { sessionId: doomedId, origin: 'side' } })
   const forkPlainId = typeof forkPlainValue === 'string' ? forkPlainValue : forkPlainValue?.sessionId
@@ -558,7 +558,7 @@ if (liveCase !== null) {
     && Number(deleted.payload?.removedDirs ?? 0) === 1, deleted.text.slice(0, 220))
   check('借来的那一步单独点名：回执里 retired 认得出它是靠退场才送走的（不冒充公开能力）',
     (deleted.payload?.retired ?? []).includes(doomedId), 'retired=' + brief(deleted.payload?.retired))
-  // 连带范围就看这一条：删母会话只该带走它自己（加上它派出去的子代理），
+  // 连带范围就看这一条：删母会话只该带走它自己（加上它派出去的子智能体），
   // 分叉是独立会话，既不该进 deleted、也不该被从账本里摘掉。
   check('回执里被带走的只有母会话这一条（分叉一条都没混进来）',
     (deleted.payload?.deleted ?? []).length === 1

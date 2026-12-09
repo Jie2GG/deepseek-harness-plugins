@@ -461,7 +461,7 @@ test('删除只点名会话 id：路径、目录、编码都不从界面来，�
   assert.match(deleteSource, /if \(liveOn\.length > 0\)/u, '只要有一条送不走就整单拒')
   assert.match(deleteSource, /\.\.\.\(retired\.length === 0 \? \{\} : \{ retired \}\)/u,
     '借成功的那几条要点名进回执，不冒充公开能力的功劳')
-  // busy 那条仍然要有：冷会话名下也可能挂着没停的任务（job / 定时 / 子代理）。
+  // busy 那条仍然要有：冷会话名下也可能挂着没停的任务（job / 定时 / 子智能体）。
   assert.match(deleteSource, /code: 'busy'/u, '停不下来的活要有单独的码，别跟活会话混成一回事')
   // 借的那一处：只在 src/index.ts 的 retire 这一步里出现，且借完要用公开 get 复查。
   assert.match(hostSource, /retire: async \(id: string\) =>/u, '退场要单独成一步，别混进别的动作里')

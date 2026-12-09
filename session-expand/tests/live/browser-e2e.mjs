@@ -1104,15 +1104,19 @@ try {
   check('点「删除会话」只立起确认框', clickMenuRow('^删除会话|delete session$'))
   if (!await step('确认框起来', (t) => page.waitForFunction(
     () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
-      .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
+      .some((el) => /无法恢复|cannot be undone/iu.test(String(el.textContent ?? ''))),
     null, { timeout: t },
   ), 10_000)) throw new Error('no delete dialog')
   const asked = await dialogState()
   check('确认框用的是宿主那个 Modal，并带宿主的警示语气', asked.warning === true, JSON.stringify(asked).slice(0, 200))
-  check('框里点名了要删的是哪一条，也讲清了不能还原',
-    /删掉之后没法还原|no undo/iu.test(asked.text) && asked.text.includes('要删掉的会话'), asked.text.slice(0, 150))
-  check('框里把两种关系分开了：子代理一起没、分叉不受影响',
-    /子代理|subagent/iu.test(asked.text) && /分叉|fork/iu.test(asked.text), asked.text.slice(0, 190))
+  check('框里点名了要删的是哪一条，也说清了永久与不可恢复',
+    /要删除会话吗？|Delete this session\?/iu.test(asked.text)
+    && /永久删除该会话、其子智能体聊天|permanently deletes the session and its subagent chats/iu.test(asked.text)
+    && /无法恢复|cannot be undone/iu.test(asked.text) && asked.text.includes('要删掉的会话'),
+    asked.text.slice(0, 150))
+  check('正文只有用户要的那两句：说清删掉的是这条与它的子智能体聊天、且不可恢复',
+    /子智能体聊天|subagent chats/iu.test(asked.text) && /此操作将永久删除|This permanently deletes/iu.test(asked.text),
+    asked.text.slice(0, 190))
   check('框里有「取消」与「删除」两颗按钮',
     asked.buttons.some((label) => /^取消|cancel$/iu.test(label)) && asked.buttons.some((label) => /^删除|delete$/iu.test(label)),
     JSON.stringify(asked.buttons))
@@ -1175,7 +1179,7 @@ try {
   check('选中了正看着那一行的「删除会话」', clickMenuRow('^删除会话|delete session$'))
   if (!await step('删除确认框起来', (t) => page.waitForFunction(
     () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
-      .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
+      .some((el) => /无法恢复|cannot be undone/iu.test(String(el.textContent ?? ''))),
     null, { timeout: t },
   ), 10_000)) throw new Error('no delete dialog for the mounted session')
   check('确认框里点「删除」', clickDialogButton('^删除|delete$'))
@@ -1250,7 +1254,7 @@ try {
     check('在不是当前会话的那一行上选了「删除会话」', clickMenuRow('^删除会话|delete session$'))
     if (!await step('另一条的确认框起来', (t) => page.waitForFunction(
       () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
-        .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
+        .some((el) => /无法恢复|cannot be undone/iu.test(String(el.textContent ?? ''))),
       null, { timeout: t },
     ), 10_000)) throw new Error('no delete dialog for the other session')
     check('在那条别家会话的确认框里点「删除」', clickDialogButton('^删除|delete$'))
@@ -1302,7 +1306,7 @@ try {
     if (!clickMenuRow('^删除会话|delete session$')) break
     if (!await step('旧会话的确认框起来', (t) => page.waitForFunction(
       () => Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
-        .some((el) => /删掉之后没法还原|no undo/iu.test(String(el.textContent ?? ''))),
+        .some((el) => /无法恢复|cannot be undone/iu.test(String(el.textContent ?? ''))),
       null, { timeout: t },
     ), 8_000)) break
     check('点了那条旧会话的「删除」', clickDialogButton('^删除|delete$'))

@@ -152,7 +152,7 @@ export function parseDeleteRequest(
 }
 
 /**
- * 算出这一棵要删的树：根 + 它名下所有子代理会话（一层层往下），**后代在前、根在后**，
+ * 算出这一棵要删的树：根 + 它名下所有子智能体会话（一层层往下），**后代在前、根在后**，
  * 这样删盘时先动叶子。
  * 关系只用宿主公开的抬头字段：`origin === 'subagent'` 加 `parentSession`
  * （packages/core/session/src/types.ts:109-127 —— 注释明确写着「Presence alone does not
@@ -312,7 +312,7 @@ async function busyReason(deps: DeleteEngineDeps, id: string): Promise<string | 
 }
 
 /**
- * 删一条会话（连同它名下的子代理会话）。
+ * 删一条会话（连同它名下的子智能体会话）。
  * @param deps - 宿主能力包成的窄函数，见 src/types.ts 的 `DeleteEngineDeps`。
  * @param sessionId - 界面上点名的那条会话。
  * @returns 干成了什么、或者为什么不干。
@@ -336,7 +336,7 @@ export async function deleteSession(deps: DeleteEngineDeps, sessionId: string): 
   const live = deps.live(sessionId)
   if (known === undefined && !live) return refuse('unknown-session')
   if (known?.header?.origin === 'subagent') {
-    return refuse('subagent-session', '子代理会话不在会话列表里，请删它的主会话')
+    return refuse('subagent-session', '子智能体会话不在会话列表里，请删它的主会话')
   }
 
   const tree = buildDeleteTree(snapshots, sessionId)

@@ -1275,7 +1275,7 @@ test('删的是别家会话：视图一步都不动（用户正在写的东西�
   assert.equal(ctx.sessions.refreshes, 1, '清单照常刷一次，两件事分开')
 })
 
-test('正看着的是被连带删掉的子代理：也跟着跳（判据看那份名单，不看谁是直接被点的）', async () => {
+test('正看着的是被连带删掉的子智能体：也跟着跳（判据看那份名单，不看谁是直接被点的）', async () => {
   freshSession('se-jump-for-swept-subagent')
   const face = deleteSeat.options.inject()
   deleteReply = {

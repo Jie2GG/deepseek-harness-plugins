@@ -675,10 +675,16 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   `--dsw-specific-selector`、悬停用 `--dsw-alias-interactive-bg-hover-solid`、笔画用
   `--dsw-alias-state-error-primary`，且一条里 `order: 1`、`margin-right: -12px`、
   `width: 32px; height: 32px`、`border: none; border-radius: 999px` 都不缺，svg 那条里还有
-  `transform: rotate(45deg)`」
-  「弹窗正文用 `--dsh-content-font-size`」「点亮用 `--dsw-alias-brand-primary`」，
-  并新增「样式表里不许出现 `!important`」。写死色值那条与变量白名单
+  `transform: rotate(45deg)`」「弹窗正文用 `--dsh-content-font-size`」「点亮用
+  `--dsw-alias-brand-primary`」，并新增「样式表里不许出现 `!important`」。写死色值那条与变量白名单
   现在只看**去掉注释之后**的声明（注释里全是宿主的出处行号，不该算违规）。
+  删除确认框这边另加三条（这一轮）：
+  ① `deleteTitle` / `deleteBody` 的**中英两份逐字对账**——用户定下的是「要删除会话吗？」／
+  「此操作将永久删除该会话、其子智能体聊天。删除后无法恢复。」，改一个字就红（这句原先是
+  「记录、它名下的子会话都一起没了」，"子会话"会被读成分叉，所以才值得钉）；
+  ② 界面文案里不许再出现「子代理」——宿主的中文界面就叫**子智能体**
+  （`packages/subagent/*/locale/zh.json`、`ui-workspace/src/client/locales.ts`），一台 DSH 里不该有两种称呼；
+  ③ 字典里每条值都不许含 `**`：宿主 `Modal` 的标题与正文按纯文本渲染，星号会原样显示。
 - `tests/client-props.test.mjs` — 源码级契约钉：注入成员↔组件属性对账、`use名字()` 不许空调用、
   四处座位登记各带 `inject`/`locale`（用户行还要负 priority 且不声明 children）、
   子组件之间的键（`attachment` / `loadUrl` / `peekUrl`）单独认下来，不混进"必须有宿主来源"那条账，
@@ -854,7 +860,9 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   删成才收框并刷新加通知、被拒 / 断线 / 非 JSON 都留着框且不报喜，以及归档那三步：
   归档用 `uiWorkspace.archiveSession(id,{stopActivity:true})` 且随后只重试一次删除、
   只归档成时报 `deleteArchivedOnly` 不发 `deleteDone` 也不刷新、连归档都没成就不打第二次删除）；
-  `client-copy` 里钉住删除框那两行样式用宿主错误色 token、并钉住 CSS 模板串里不许出现反引号；
+  `client-copy` 里钉住删除框那两行样式用宿主错误色 token、CSS 模板串里不许出现反引号，
+  还把**确认框的标题与正文按用户口径逐字钉住**（改一个字就红）、界面文案不许退回「子代理」、
+  也不许混进 Markdown 星号（宿主弹窗按纯文本渲染，星号会原样显示出来）；
   接口层现 89 项，其中删除这 26 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
   现场一**活会话删得成** 6（回执点名 `deleted` 与 `retired`、产物目录当场没了、清单不再认得、
   过 3 秒不复活、宿主 `session/events` 回 `session/not-found`、重复删回 `unknown-session`）、

@@ -261,8 +261,8 @@ window.__ModuleLoader__.load({
         commandUnresolved: '编辑命令没有执行（可能被别的操作抢先，或这条提问已经不在了）。',
         // —— 删除会话：菜单那一行 + 确认框 + 每种拒绝的一句话（宿主半区只回 code，话在这里说）。——
         menuDelete: '删除会话',
-        deleteTitle: '删除会话',
-        deleteBody: '删除会把这条会话从电脑上拿走：它的记录没了，它自己派出去干活的子代理会话也一起没了，删掉之后没法还原。它正在跑的活会先停下来。从这条会话分叉出去的会话（包括 side 聊天）是独立会话，不会跟着消失。',
+        deleteTitle: '要删除会话吗？',
+        deleteBody: '此操作将永久删除该会话、其子智能体聊天。删除后无法恢复。',
         deleteTarget: '要删掉的会话',
         deleteConfirm: '删除',
         deleteCancel: '取消',
@@ -274,7 +274,7 @@ window.__ModuleLoader__.load({
         deleteArchivedOnly: '已归档「{name}」：列表里收走了。记录还在盘上——这台 DSH 重启之后再删一次，就真的删掉了。',
         deleteArchiveFailed: '归档也没成，这条会话原样留着：{detail}',
         deleteReasonUnknown: '找不到这条会话，可能已经删过了。',
-        deleteReasonSubagent: '这是子代理派出去的会话，不在会话列表里；删掉派它出来的那条主会话就会一起带走。（分叉出去的会话不一样，它是独立会话，不会被一起删。）',
+        deleteReasonSubagent: '这是子智能体派出去的会话，不在会话列表里；删掉派它出来的那条主会话就会一起带走。（分叉出去的会话不一样，它是独立会话，不会被一起删。）',
         deleteReasonBackend: '这台 DSH 的会话存储不是插件能安全删除的那种（多个会话共用一个文件），这次一个字都没删。',
         deleteReasonLocation: '这条会话在盘上的位置对不上号，为了不出意外，这次一个字都没删。',
         deleteReasonRemove: '盘上没删干净；已经拿走的部分不会回来，再删一次或重启 DSH 后再试。',
@@ -322,8 +322,8 @@ window.__ModuleLoader__.load({
         // —— Delete session: the menu row, the confirmation, and one sentence per refusal
         //    (the Host half answers with a code only; the wording lives here). ——
         menuDelete: 'Delete session',
-        deleteTitle: 'Delete session',
-        deleteBody: 'Deleting takes this session off the machine: its log is gone, along with any subagent sessions it spawned itself, and there is no undo. Anything it is still running gets stopped first. Sessions **forked** from it (side chats included) are separate sessions and stay where they are.',
+        deleteTitle: 'Delete this session?',
+        deleteBody: 'This permanently deletes the session and its subagent chats. It cannot be undone.',
         deleteTarget: 'Session to delete',
         deleteConfirm: 'Delete',
         deleteCancel: 'Cancel',
@@ -1509,7 +1509,7 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
       readonly ok?: boolean
       readonly code?: string
       readonly message?: string
-      /** 真删掉的是哪几条（子代理在前、母会话在后），跳转与否就看这份名单。 */
+      /** 真删掉的是哪几条（子智能体在前、母会话在后），跳转与否就看这份名单。 */
       readonly deleted?: readonly string[]
     }
 
@@ -1538,7 +1538,7 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
       settleDelete(): void
       /** 问宿主半区删一次；成功与拒绝都回同一个形状，由框里显示。 */
       removeSession(request: DeleteRequest): Promise<DeleteReply>
-      /** 被"还活着"挡住那一步之后，用户点的出路：先归档（宿主动词），再试一次删。 */
+      /** 退场**送不走**时的那步出路：先归档（宿主动词），再试一次删。正常路径用不到它。 */
       archiveThenDelete(request: DeleteRequest): Promise<ArchiveReply>
     }
 
@@ -1555,10 +1555,13 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
      * 删除确认框。外壳用宿主的 `Modal`（遮罩、焦点陷阱、Esc 都归它），两颗按钮照宿主自己那台
      * 「删除工作目录」弹窗的口径（同包 rows/WorkspaceDialogs.tsx:115-139）：确认那颗仍是描边
      * 按钮，只把文字染成主题错误色（rows/WorkspaceBrowser.module.css:594-609）；进行中与失败那两行
-     * 也是宿主那两档字号与颜色。初始焦点放在安全的「取消」上（宿主的 `data-modal-autofocus`）。
-     * 被"这条会话还活在这台 DSH 里"挡住时，框里再多一颗出路按钮（先归档、再试一次删）：
-     * 归档是宿主的公开动词，能把那一行从列表里收走；删这一条要不要等重启，由那一步的结果如实报。
-     */
+      * 也是宿主那两档字号与颜色。初始焦点放在安全的「取消」上（宿主的 `data-modal-autofocus`）。
+      * 标题与正文是用户定下的口径（「要删除会话吗？」／「此操作将永久删除该会话、其子智能体聊天。
+      * 删除后无法恢复。」），别再改回长句——正文只说"永久删掉什么 + 不可恢复"，
+      * 连带范围由「其子智能体聊天」这一句点明（分叉不在这份名单里，见 src/session-delete.ts）。
+      * 万一退场那一步送不走（宿主换了内部实现之类），框里才多出一颗出路按钮「先归档，再删一次」：
+      * 归档是宿主的公开动词，能把那一行从列表里收走；删这一条要不要等重启，由那一步的结果如实报。
+      */
     function DeleteDialog(props: any) {
       const t = props.t as Say
       const useDeleteRequest: (selector: (current: DeleteRequest | null) => unknown) => unknown = props.useDeleteRequest

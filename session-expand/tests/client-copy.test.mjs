@@ -112,3 +112,35 @@ test('样式只用宿主主题变量，不写死颜色', () => {
   assert.match(css, /\.dshsession-action\[data-dshsession-state="active"\] \{ color: var\(--dsw-alias-brand-primary\)/u,
     '正在编辑那条要点亮，颜色用宿主品牌色')
 })
+
+/** 从字典里按 key 取出中英两份的值（值里没有 ASCII 单引号，这条约束由下面第三条测试守着）。 */
+function valuesOf(key) {
+  return [...dict.matchAll(new RegExp(`^ {8}${key}: '([^']*)',$`, 'gmu'))].map((match) => match[1] ?? '')
+}
+
+test('删除确认框的标题与正文就是用户定下的那两句话，一字不改', () => {
+  // 用户给的口径：标题问一句，正文只说"永久删掉什么 + 不可恢复"，连带范围由「其子智能体聊天」点明。
+  // 这句被钉死是有原因的：先前那句「记录、它名下的子会话都一起没了」里的"子会话"会被读成分叉。
+  assert.deepEqual(valuesOf('deleteTitle'), ['要删除会话吗？', 'Delete this session?'],
+    'deleteTitle 被改动了（中英两份都要跟着用户口径）')
+  assert.deepEqual(valuesOf('deleteBody'),
+    ['此操作将永久删除该会话、其子智能体聊天。删除后无法恢复。',
+      'This permanently deletes the session and its subagent chats. It cannot be undone.'],
+    'deleteBody 被改动了（中英两份都要跟着用户口径）')
+})
+
+test('界面文案用宿主自己的说法「子智能体」，不许退回「子代理」', () => {
+  // 宿主的中文界面就叫子智能体（packages/subagent/*/locale/zh.json 与 ui-workspace 的 locales.ts），
+  // 插件跟着它说，用户在一台 DSH 里不会看到两种称呼。
+  const stale = [...dict.matchAll(/^ {8}([A-Za-z]\w*): '([^']*)',$/gmu)]
+    .filter(([, , value]) => value.includes('子代理'))
+    .map(([, key]) => key)
+  assert.deepEqual(stale, [], `这些文案还写着"子代理"：${stale.join(', ')}`)
+})
+
+test('字典里每一条都是纯文本：宿主弹窗按文字渲染，不许混进 Markdown 星号', () => {
+  const starred = [...dict.matchAll(/^ {8}([A-Za-z]\w*): '([^']*)',$/gmu)]
+    .filter(([, , value]) => value.includes('**'))
+    .map(([, key]) => key)
+  assert.deepEqual(starred, [], `这些文案里有 Markdown 星号，界面上会原样显示：${starred.join(', ')}`)
+})

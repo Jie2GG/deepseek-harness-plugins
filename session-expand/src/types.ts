@@ -294,7 +294,7 @@ export interface SessionSnapshotLike {
   readonly header?: {
     readonly id?: string
     readonly cwd?: string
-    /** `'subagent'` 是子代理会话，`'side'` 是旁路对话；缺席就是普通会话。 */
+    /** `'subagent'` 是子智能体会话，`'side'` 是旁路对话；缺席就是普通会话。 */
     readonly origin?: string
     /** 直接派生来源；普通分叉不带这个字段（packages/core/session/src/types.ts:109-127）。 */
     readonly parentSession?: string
@@ -403,9 +403,9 @@ export interface DeleteOutcome {
   readonly ok: boolean
   readonly code?: string
   readonly message?: string
-  /** 已经删掉的会话 id，**先删的排在前面**（子代理先走，根最后）。 */
+  /** 已经删掉的会话 id，**先删的排在前面**（子智能体先走，根最后）。 */
   readonly deleted?: readonly string[]
-  /** 其中属于子代理的那几个。 */
+  /** 其中属于子智能体的那几个。 */
   readonly subagents?: readonly string[]
   /** 真的从盘上拿走几个目录。 */
   readonly removedDirs?: number
