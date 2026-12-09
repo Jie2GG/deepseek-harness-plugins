@@ -237,7 +237,8 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
     声明了却没框可收的情况看 `facade.ts:484-487`）→ 插件
     `ctx.remote.commands.execute(sessionId, '/edit-message ' + JSON.stringify({seq, text: args}), attachments)`
     → `{kind:'success'}` 时宿主自己 `commit-draft` 清空发送框（`machine.ts:193` / 211），
-    `{kind:'error', text}` 时草稿与附件都留着（失败原因是宿主命令侧的中文兜底文案 `refusalText`）
+    `{kind:'error', text}` 时草稿与附件都留着（失败原因是命令出口那句中英并列的兜底文案
+    `refusalText`，界面把它整句认回来、只贴当前界面语言那一份，见 `localizeRefusal`）
   - **取消**：`cancelSessionEdit()` = 取 `draftBackups` 里那份备份 → `mode.set(null)` →
     `restoreBackup()`：先逐枚 `removeAttachment` 摘掉当前附件、再 `setDraft(备份正文)`、最后 `addAttachments(备份附件)`。
     还完附件要按备份里的 `occurrences` 走 `reinsertChips()`，把用户自己贴的引用芯片按原位贴回去
@@ -267,12 +268,13 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
 | `src/types.ts` | `declare module '@deepseek-ai/dsh-llm'` → `session-edit-wake` | 唤醒消息的来源形状（`kind:'retry'`，不带 rpcId 宿主版本） |
 | `src/state.ts` | `EMPTY_STATE` `foldEvent()` `viewOf()` `stateSchema` `viewSchema` | 纯折叠：surface 成员表 + `turnStarts`（宿主 `turn/start` 换算）+ 真人提问登记 + 编辑记录 + **两行操作提示的身份**（`openCommands` 待配对的命令 id → `command/done` 成功才转进 `commandIds`；`wakeArmed` 时间窗内的第一条空正文 retry 转进 `wakeIds`，`turn/end` 关掉这个窗）；读数 `statuses`、`positions`（版本清单）与 `quiet`（要点名的 id）；memo 在 `viewCache`（WeakMap） |
 | `src/state.ts` | `blocksOf` `messageIdOf` `sourceKindOf` `textOf` `nonTextBlocksOf` | 事件载荷读数（只有 `user/message` 的 data 就是消息本体）；命令载荷另走 `asCommandRecord` / `commandIdOf` |
-| `src/edit.ts` | `parseRequest()` `mergedContent()` `planEdit(…, attachments)` `runEdit(…, attachments)` `refusalText()` `successText()` | 纯计划（区间/守卫/**附件合并**）+ 落账（append → flush → followup）。`mergedContent` 定块序：原附件 → 新附件 → 正文（照宿主发送框 `ui-conversation/src/client/service.ts:307`）；正文为空不写空 text 块 |
+| `src/edit.ts` | `parseRequest()` `mergedContent()` `planEdit(…, attachments)` `runEdit(…, attachments)` `REFUSAL_COPY` `REFUSAL_JOIN` `refusalText()` `successText()` | 纯计划（区间/守卫/**附件合并**）+ 落账（append → flush → followup）。`mergedContent` 定块序：原附件 → 新附件 → 正文（照宿主发送框 `ui-conversation/src/client/service.ts:307`）；正文为空不写空 text 块。`REFUSAL_COPY` 是十条拒绝的中英两份说法，`refusalText` 用 `REFUSAL_JOIN` 把它俩拼成一句并列 —— 宿主的 `CommandResult` 只有 `kind`/`text`、没有 code（`packages/interaction/commands/src/types.ts:34-41`），宿主半区也没有语言读数，只能这样回 |
 | `src/attachment-route.ts` | `ATTACHMENT_ROUTE_PATH` `attachmentHandler(deps)`（内部 `parseFileRef` / `requestParams` / `sendJson` / `sendMethodNotAllowed` / `hasControlChar`） | 已入库**文件**字节交回浏览器的那条只读 GET 路由：方法限定、本人限定、三个参数逐项守卫、分块流式、第一块之前才允许改口成状态码 |
 | `src/session-delete.ts` | `DELETE_ROUTE_PATH` `deleteHandler(deps)` `deleteSession(deps, id)` `parseDeleteRequest()` `buildDeleteTree()` `artifactDirOf()` `encodeSegment()` `sameOrigin()` `sleep()`（内部 `refuse` / `detail` / `busyReason` / `inspectDir` / `isAbsoluteSafe` / `lastSegment` / `parentPath`，常量 `SETTLE_DELAYS_MS` / `LOG_FILE_PATTERN` / `MAX_SESSION_ID_LENGTH` / `MAX_BODY_LENGTH`） | 删除一条会话的全部决定：只认 id 不认路径、位置形状逐条验、活会话整单拒（`session-live`）、有界窗口复查停活、先叶子后根删、收尾降级、删完复查复活。盘上两个动作由 `src/index.ts` 注入成 `DeleteFsLike`，本模块不 import node，纯离线可测 |
 | `src/types.ts` | `SessionSnapshotLike` `SessionPersistenceLike` `WorkspaceLike` `WorkspaceRegistryLike` `DeleteFsLike` `DeleteEngineDeps` `DeleteOutcome` `DeleteRouteDeps` `DeleteCode` | 删除这条路的宿主接缝与回执形状。`DeleteCode` 是宿主半区与界面之间的**唯一暗号表**：界面按它查文案（`src/client.ts:DELETE_REASONS` 必须逐条覆盖，`client-props` 层跨文件核对） |
 | `src/client.ts` | `UserRow` `CancelButton` `OverwriteDialog` `AttachmentDock` `DeleteDialog` `contentParts` `readView` `pickVersion` `collectHides` `applyHideStyles` `writeSessionStyle` `chatNodeKey` `quietRowKeys` `stringsOf` `createStore` `faceFor` `faceOf`-族动词 `makeClaim` `editToken` `editLine` `parseEditToken` `mentionRefs` `composerFor` `chip` `applyMentionChips` `mentionPresent` `reinsertChips` `replaceAndChip` `backupOf` `restoreBackup` `linkClaims` `linkBlocks` `formatClock` `pad2` `previewText` `deleteReasonOf` `askHostDelete` `afterHostDelete` `deleteFace` | 六处登记的渲染（四处会话级座位 + 整帧的删除确认框 + keyed 图标槽）+ 发送框流程（含正文里 `@` 引用复原成芯片）+ 会话菜单里那一行删除。会话级 store 三份（`editMode` / `pendingOverwrite` / `editView`），整页一份的 `deleteRequest`；`faces: Map<sessionId, EditFace>`、`draftBackups`（含 `occurrences`）、`presence`（路径存在性缓存）、`disposed` 收尾标志；样式只剩一类（点名隐藏 `data-dshsession-style`）加删除框那两行宿主口径。旧的气泡编辑器、补全事件转发、菜单锚定三套都已删除 |
 | `src/client.ts` | `DELETE_REASONS` `DeleteReply` `DeleteRequest` `DeleteFace` `Say` | 删除这件事在界面上的三份表：待确认的形状、注入面、**拒绝码 → 那一句人话**的映射（每个码都写成一次字面量 `t('deleteReason…')`，漏一个码 `client-props` 就红） |
+| `src/client.ts` | `REFUSAL_JOIN` `REFUSAL_KEYS` `REFUSAL_KEYS_BY_TEXT` `localizeRefusal()` + 两份字典里的 `editReason*` 十键 | 编辑被命令侧拒掉时界面上那句话：反查表把命令出口回的整句（单句中文、单句英文、并列那一串都认）认回字典键，再按当前界面语言说一遍；认不回来原样贴，字典缺这一项时（`t` 把键名当文案回传）也退回原文。**这两处话必须逐字一致**，对案由 `tests/client-copy.test.mjs` 钉住，那份码表从 `EditRefusalCode` 的 union 现取，不再手写清单 |
 
 ## 关键流程
 
@@ -303,8 +305,10 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
 同一趟里宿主还写了 `command/run` / `command/done`（命令留痕）与那条空正文 retry（续跑回执）：
 `foldEvent` 认出它们的业务 id，读数 `quiet` 下发 → 界面 `quietRowKeys` + `chatNodeKey` 写成点名规则，
 于是界面上既不剩「edit-message …」也不剩「已请求继续生成」，**日志一条没少**。
-编辑失败那次（`command/done` 是 `error`）不留名 —— 那行留着当反馈；claim 的 `{kind:'error'}` 文案
-由宿主显示在发送框上方的 notice 里，草稿留着可改可重试。
+ 编辑失败那次（`command/done` 是 `error`）不留名 —— 那行留着当反馈；claim 的 `{kind:'error'}` 文案
+ 由宿主显示在发送框上方的 notice 里，草稿留着可改可重试。
+ 那一句先过 `localizeRefusal`：命令出口回的是中英并列，界面上只贴当前语言那一份。
+ 手敲 `/edit-message` 那条路上没有插件界面参与，落进日志的仍是并列那一句 —— 两种表现都是设计好的。
 
 ### 发送框里已有内容 → 覆盖确认
 
@@ -497,6 +501,12 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
 - 改 `planEdit` 的守卫、区间或 `mergedContent` 的块序 → 同步 `refusalText` 码表、
   `tests/edit.test.mjs`（块序与附件合并的断言都在那）、`tests/command.test.mjs`（处理器透传），
   以及 `api-e2e.mjs` 里"附件在前、正文在后"与"原图不重传"两项。
+- 改**任何一条拒绝的说法** → 两处一字不差一起改：`src/edit.ts` 的 `REFUSAL_COPY`（中英两份）与
+  `src/client.ts` 两份字典里对应的 `editReason*` 键。只改一处不会崩，但界面认不回那句、只能贴双语；
+  这条对案由 `tests/client-copy.test.mjs` 逐字钉住。新增拒绝码要动三处：`EditRefusalCode` 的 union、
+  `REFUSAL_COPY`、`REFUSAL_KEYS` 加两份字典的键 —— 漏哪一处都有测试当场红，不再像早先那样
+  手写一份码表漏掉 `invalid_keep` 还照样绿。措辞上的雷记一笔：`invalid_keep` 原先写成
+  「需要一串非空的附件 id」，把**合法的空清单** `[]`（意思是这次一个都不带）说成了非法。
 - 改命令名 → 五处一起动：`src/types.ts:EDIT_COMMAND_NAME`（折叠认留痕 + 界面认 claim 都用它）、
   `src/index.ts:COMMAND_NAME`、`src/client.ts:COMMAND_LINE` 与 `EDIT_CLAIM_NAME`、
   `tests/state.test.mjs` 的命令名、`docs/DETAIL{,.zh}.md` 与根 README 索引行。
@@ -641,6 +651,12 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
 - `tests/edit.test.mjs` — 入参解析、区间计算、**原附件保留 / 新附件排在前、正文在后**、
   非图片非文件块不混进记录、`mergedContent` 空正文不写空 text 块、全部拒绝分支、落账调用形态
   （假 session/agent，含带附件那条）。
+  本轮补上 `keepAttachments` 的**形状对案**（此前离线层零覆盖，只有真机接口层一条在守）：
+  七种畸形写法逐条点名拒（`"all"`、`null`、`[""]`、`[123]`、数组套数组、对象、布尔），
+  三种合法写法各按其意思收（不写＝一律保留、`[]`＝一个都不带、点名＝只留点过的），
+  并在 `planEdit` 里现场比一遍"空清单只剩正文、不写时那张原图仍在"。
+  拒绝文案那条也改了：码表从 `EditRefusalCode` 的 union 里现取（早先手写那份漏了 `invalid_keep`
+  也照样绿），另钉十条都齐、每条都是"中文 + 分隔 + 英文"正好两段、后半段不能有汉字。
 - `tests/command.test.mjs` — 宿主半区那条命令：登记形状（`input.attachments:true`、`recordInput:false`、
   hint 提 `seq`、描述提"送进 DSH 发送框"）、处理器把宿主落库的附件与原附件一起写进替换记录、
   不带附件的旧调用形状照旧可用、忙时与取消信号拒绝且一条记录都不落、投影单元键与 `stateVersion` 没被顺手改。
@@ -714,6 +730,11 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   的兜底（不许把键名写进草稿）、**`composer.beginCommand(` 全仓只许一处出手**、
   「行首已是我们的活芯片就 return」与「行首不是字面 token 就 return」两条观测判据、
   `CHIP_SETTLE_DELAYS_MS` 与那段"正文是想要正文的后缀"的事后核对。
+  本轮（编辑拒绝话术本地化）再加一批：`refusalText` 必须回**中英并列那一句**（钉住
+  `` `${copy.zh}${REFUSAL_JOIN}${copy.en}` `` 那一行）、`REFUSAL_COPY` 的条数必须等于
+  `EditRefusalCode` union 里的码数、界面回执必须过 `localizeRefusal(`（不许再直接把
+  `execution.result.text` 贴出去）、反查表要认得并列那一整串、字典缺项时退回原文那条判断都在，
+  以及反查表只能建在 `DICT` 之后（`const REFUSAL_KEYS:` 的位置得排在字典后面）。
   取消那颗换到「模型框右侧、发送键左侧」这一轮再加两条：反向钉住不去 `inject` 宿主的
   `conversation.input.model` / `conversation.input.activity`（两份 single 座位，抢了就挤掉宿主自己的控件），
   正向钉住那颗按钮的 Tooltip 带 `portal: true`。改照加号那一轮又把"官方件必须被用上"的匹配放宽到
@@ -725,6 +746,8 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   并且**可以按宿主那样晚一帧才落地**（`initializationLandsLater = true`：真实宿主的换正文要等 React 提交，
   替身早先是同步生效的，所以"重复点编辑吃正文"那条 bug 在离线层完全看不出来）；语言替身
   `ctx.locale.bind(ns)` 返回跟着 `ctx.locale.tokenBase` 走的翻译函数，可以把界面切成中文主干 `/编辑#`。
+  本轮这个替身多一个开关 `ctx.locale.serve`：默认只回**键名**（等于字典缺项），
+  往里面塞"键 → 文案"就模拟出"当前界面语言真的会说那一句"，拒绝对案那几条靠它验本地化。
   那颗取消按钮在渲染层只钉接线与官方件用法：Tooltip 必须带 `portal`（就是会被发送框卡片盖住的那种坑）、
   按钮必须带 `className: 'dshsession-cancel'` 且**没有内联 `style`**（形状与落位都归样式表；
   替身量不出几何，只能在真浏览器层证明）。字形那一条现在钉的是**官方 `IconPlusOutlineMedium`、
@@ -737,6 +760,8 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   （取消一字不动、Esc 等同取消、覆盖才写）、取消还回正文与附件、换编辑目标不弹第二次确认、
   删芯片即退出且 ✕ 消失、空框进编辑不弹确认、忙线 `sending` 与 `blocked` 都只提示、
   冷会话不动发送框、`beginCommand` 失败仍有 `matchEnter` 兜底、宿主命令拒绝时草稿与备份都留着、
+  命令出口那句被**认回当前语言**（喂英文句 → 界面说中文句；喂中英并列整串 → 只留一份；
+  认不回的与字典缺项的都原样贴，另钉 `invalid_keep` 那句在界面上不再提"非空"）、
   补全源五条入口的认领与让位（别人的 `/goal` 不抢）、刷新只凭 token 复原认领、
   卸载只还在原稿（已被用户改掉的下一条不抢）。替身 `boundSource` 照宿主口径拒绝无 selector 的调用。
   发送框替身现在**同时管两套坐标**（`stubDoc` 片段模型：detect 里芯片算一格 U+FFFC、剪贴板里展开成
@@ -806,7 +831,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 122 项：侧栏里挑得到旧会话时 125 项；`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 124 项：侧栏里挑得到旧会话时 127 项；`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →
@@ -847,7 +872,8 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   那两行操作提示在 DOM 里但 `display: none` 且点名规则只作用本会话；控制台零未捕获异常。
   截图：`browser-overwrite-dialog.png`、`browser-editing-composer.png`、`browser-at-menu-in-composer.png`、
   `browser-editing-typed.png`、`browser-user-row.png`、`browser-viewing-old.png`、
-  `browser-composer-menu.png`、`browser-after-send.png`。
+  `browser-composer-menu.png`、`browser-hand-typed-refusal.png`（本轮新增：手敲命令被拒那一行）、
+  `browser-after-send.png`。`shoot(tag)` 会自动加 `browser-` 前缀，所以下文提到截图都按落盘名写。
   注意：宿主半区（`src/edit.ts`、`src/index.ts` 的折叠与命令、`src/attachment-route.ts` 那条路由）
   **和 `package.json` 的 `dsh.client.inject`**
   改动都必须**重启被测实例**才生效 —— 浏览器半区是静态文件，重新 build + 刷新就换；
@@ -870,8 +896,14 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   `subagents` 为空、两条分叉都还在清单与盘上、状态照常读得出、最后各自单独删得掉）、
   现场二冷删除 7（有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、
   主会话还在）——**其中有六条是 `fs.existsSync` 直接看盘**，不信界面说法。
-  界面层现 122 项（侧栏里挑得到旧会话时 125 项），删除这一段占 44 条（分叉边界新增 15 条、
+  界面层现 124 项（侧栏里挑得到旧会话时 127 项），删除这一段占 44 条（分叉边界新增 15 条、
   删完跳新会话与删别家不跳新增 8 条）。
+  本轮另加两条**手敲命令**的现场证据（在编辑那一段末尾，截图 `browser-hand-typed-refusal.png`）：
+  在发送框里直接敲一条 `keepAttachments` 形状不对的 `/edit-message`、点宿主发送键，
+  界面上留下的那一行必须**中英两句都在**（这条路没有插件界面翻译）且不再出现"非空"那种说法。
+  两条都读那一行的**整行文本**，不读视觉宽度：宿主把这条命令行按自身宽度截断（本轮截图实测只显示到
+  前半句中文，后半句英文在文本里被省略号切掉），所以"看得全"不是这里的判据，截图只当目视材料。
+  从界面上点「编辑」那一路的**单语**显示不在这里验 —— 那要靠替身真的说出另一种语言，归渲染层。
   差的那三条就是冷删除分支里的「点了那条旧会话的「删除」／那一行从侧栏走了／只少了这一条」——
   没有冷靶子时它们不跑，脚本会当场说明；本轮两次运行正好各撞到一种，现场对得上。
   覆盖这几件事：菜单那一行的字形 / 红色 / 排位 / 分隔线，确认框是宿主 `Modal` 且焦点在「取消」、

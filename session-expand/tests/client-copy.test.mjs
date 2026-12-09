@@ -10,10 +10,22 @@ import { fileURLToPath } from 'node:url'
 
 const root = new URL('../', import.meta.url)
 const source = await readFile(new URL('src/client.ts', root), 'utf8')
+const editSource = await readFile(new URL('src/edit.ts', root), 'utf8')
 const pkg = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
 
 /** 组件里用到的文案键。 */
 const used = new Set([...source.matchAll(/\bt\('([A-Za-z]\w*)'/gu)].map((match) => match[1] ?? ''))
+
+/**
+ * 命令侧那十条拒绝的文案是**运行时按整句认回来再动态 `t(key)`** 的，源码里没有 `t('editReason…')`
+ * 这一写死的样子，所以上面那条静态正则看不见它们。把清单里点过名的键一起算作"用到"。
+ */
+const refusalKeysBlock = source.slice(
+  source.indexOf('const REFUSAL_KEYS:'),
+  source.indexOf('const REFUSAL_KEYS_BY_TEXT:'),
+)
+assert.ok(refusalKeysBlock.length > 0, '找不到拒绝文案的键清单 REFUSAL_KEYS')
+for (const match of refusalKeysBlock.matchAll(/'([A-Za-z]\w*)'/gu)) used.add(match[1] ?? '')
 
 const dictStart = source.indexOf('const DICT')
 const dictEnd = source.indexOf('/** 插件自己的样式')
@@ -129,6 +141,54 @@ test('删除确认框的标题与正文就是用户定下的那两句话，一�
     'deleteBody 被改动了（中英两份都要跟着用户口径）')
   assert.ok(!/deleteTarget/.test(source),
     '框里那行「要删掉的会话」用户嫌没用，已经去掉；这个键不许再长回来')
+})
+
+/** 拒绝码 → 字典键：invalid_keep → editReasonInvalidKeep（每一段都起大写，前缀是 editReason）。 */
+function refusalKeyOf(code) {
+  const tail = code.split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('')
+  return `editReason${tail}`
+}
+
+/**
+ * 命令出口与界面各存一份同样的话（宿主半区手上没有语言读数，只能并列回显；界面那份走字典按
+ * 当前语言说）。两份一旦漂了字，界面就认不回那句、只能贴双语 —— 所以逐字钉在这里。
+ * 码表也不手写：从 `EditRefusalCode` 的 union 里取，早先那种手写清单漏一条照样绿的坑不再踩。
+ */
+test('编辑被拒的十句话：宿主半区与界面字典逐字一致，并列用的分隔也一致', () => {
+  const union = editSource.slice(
+    editSource.indexOf('export type EditRefusalCode'),
+    editSource.indexOf('/** 拒绝结果。'),
+  )
+  const codes = [...union.matchAll(/^\s*\| '([a-z_]+)'$/gmu)].map((match) => match[1] ?? '')
+  assert.equal(codes.length, 10, `拒绝码清单变了：${codes.join(', ')}`)
+
+  const copies = [...editSource.matchAll(/^ {2}([a-z_]+): \{\n {4}zh: '([^']*)',\n {4}en: '([^']*)',\n {2}\},/gmu)]
+    .map((match) => ({ code: match[1] ?? '', zh: match[2] ?? '', en: match[3] ?? '' }))
+  assert.deepEqual(copies.map((copy) => copy.code), codes, 'REFUSAL_COPY 必须与 EditRefusalCode 一字不差对齐')
+
+  for (const copy of copies) {
+    const key = refusalKeyOf(copy.code)
+    assert.ok(zhKeys.has(key) && enKeys.has(key), `字典缺这一条拒绝的文案：${key}`)
+    assert.deepEqual(valuesOf(key), [copy.zh, copy.en],
+      `${key}：界面字典与 src/edit.ts 的 REFUSAL_COPY 不再逐字相同（改一处要改两处）`)
+    assert.ok(!copy.zh.includes('**') && !copy.en.includes('**'), `${key}：宿主弹窗按文字渲染`)
+  }
+
+  const joinOf = (text) => (text.match(/const REFUSAL_JOIN = '([^']*)'/u) ?? [])[1] ?? null
+  assert.equal(joinOf(editSource), ' / ', '命令出口并列两句用的分隔')
+  assert.equal(joinOf(source), joinOf(editSource), '界面整句反查的分隔必须与宿主半区同一个，否则认不回那句')
+})
+
+test('invalid_keep 那句要说准：空清单合法、不写才是全部保留', () => {
+  const values = valuesOf('editReasonInvalidKeep')
+  assert.equal(values.length, 2, '这条中英两份都要在')
+  for (const value of values) {
+    assert.ok(!/非空|non-empty/iu.test(value), `还在说"非空"，会把合法的空清单 [] 说成非法：${value}`)
+    assert.ok(value.includes('keepAttachments'), '要点名是哪个字段写错了')
+    assert.ok(value.includes('[]'), '要说清空清单的意思是这次一个都不带')
+  }
 })
 
 test('界面文案用宿主自己的说法「子智能体」，不许退回「子代理」', () => {

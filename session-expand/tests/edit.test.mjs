@@ -6,7 +6,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EMPTY_STATE, foldEvent } from '../lib/state.js'
-import { mergedContent, parseRequest, planEdit, runEdit, refusalText, successText } from '../lib/edit.js'
+import {
+  mergedContent, parseRequest, planEdit, REFUSAL_COPY, REFUSAL_JOIN, refusalText, runEdit, successText,
+} from '../lib/edit.js'
 
 const IMAGE = { attachmentId: 'att-1', mediaType: 'image/png', bytes: 8, width: 4, height: 4 }
 /** 编辑时在发送框里新加的一张图：随命令提交进来，由宿主落库后交给我们。 */
@@ -89,6 +91,39 @@ test('解析命令参数：只接受带定位信息的 JSON 对象', () => {
   assert.deepEqual(parseRequest('[]'), { ok: false, code: 'invalid_json' })
   assert.deepEqual(parseRequest('{"messageId":"m3"}'), { ok: false, code: 'missing_text' })
   assert.deepEqual(parseRequest('{"text":"没有定位信息"}'), { ok: false, code: 'not_found' })
+})
+
+/**
+ * 联动清单那一条是这一轮补上的：原先整个形状校验只有真机接口层一条在守，离线层没网。
+ * 判据很窄（要么不写、要么是一串非空字符串），但它的**代价不对称**——静默把用户的附件丢了
+ * 比拒一条命令严重得多，所以四种写错的样子都必须当场拒，且拒得清红皂白。
+ */
+test('联动清单的形状：写错形状明确拒绝，不写＝一律保留、写 []＝一个都不带', () => {
+  const base = '{"seq":3,"text":"x","keepAttachments":'
+  assert.deepEqual(parseRequest(`${base}"all"}`), { ok: false, code: 'invalid_keep' }, '写成字符串')
+  assert.deepEqual(parseRequest(`${base}null}`), { ok: false, code: 'invalid_keep' }, '写成 null')
+  assert.deepEqual(parseRequest(`${base}[""]}`), { ok: false, code: 'invalid_keep' }, '数组里一项是空串')
+  assert.deepEqual(parseRequest(`${base}[123]}`), { ok: false, code: 'invalid_keep' }, '数组里一项是数字')
+  assert.deepEqual(parseRequest(`${base}[["sha256:a"]]}`), { ok: false, code: 'invalid_keep' }, '数组里套了数组')
+  assert.deepEqual(parseRequest(`${base}{}}`), { ok: false, code: 'invalid_keep' }, '写成对象')
+  assert.deepEqual(parseRequest(`${base}true}`), { ok: false, code: 'invalid_keep' }, '写成布尔')
+
+  // 三种合法写法各有各的意思，不能一概当成"没写"。
+  assert.deepEqual(parseRequest('{"seq":3,"text":"x"}'), { seq: 3, text: 'x' }, '不写这个字段＝原附件一律保留')
+  assert.deepEqual(parseRequest(`${base}[]}`), { seq: 3, text: 'x', keepAttachments: [] }, '空清单合法＝这次一个都不带')
+  assert.deepEqual(parseRequest(`${base}["sha256:a","sha256:b"]}`),
+    { seq: 3, text: 'x', keepAttachments: ['sha256:a', 'sha256:b'] }, '点名保留照原顺序收下')
+})
+
+test('空清单真的把原附件都去掉，缺省时一条不少', () => {
+  const state = baseState()
+  const dropped = planEdit(state, LIVE_NODES, { seq: 3, text: '不带图', keepAttachments: [] }, IDLE)
+  assert.equal(dropped.ok, true)
+  assert.deepEqual(dropped.content, [{ type: 'text', text: '不带图' }], '空清单只剩正文')
+  const keptAll = planEdit(state, LIVE_NODES, { seq: 3, text: '全部保留' }, IDLE)
+  assert.equal(keptAll.ok, true)
+  assert.deepEqual(keptAll.content, [{ type: 'image', attachment: IMAGE }, { type: 'text', text: '全部保留' }],
+    '不写这个字段时那张原图仍在')
 })
 
 test('计划：改 B 会把 B 到最新一条全部请出有效会话', () => {
@@ -233,13 +268,18 @@ test('落账：入参解析失败直接返回拒绝，不碰会话', async () =>
   assert.deepEqual(harness.calls, [])
 })
 
-test('拒绝码与文案一一对应，每个码都有兜底话术', async () => {
-  const codes = [
-    'invalid_json', 'missing_text', 'empty_text', 'busy', 'queued',
-    'not_found', 'rolled_back', 'not_editable', 'empty_surface',
-  ]
+test('拒绝码与文案一一对应：十条都齐，命令出口中英并列回显', async () => {
+  // 码表直接从文案表取键：早先这里手写一份清单，漏了 invalid_keep 也照样绿，等于没守。
+  const codes = Object.keys(REFUSAL_COPY)
+  assert.equal(codes.length, 10, '十条拒绝码都要有文案（少一条就是新增拒绝忘了写话术）')
   for (const code of codes) {
-    assert.ok(refusalText(code).length > 0, code)
+    const copy = REFUSAL_COPY[code]
+    assert.ok(copy.zh.length > 0 && copy.en.length > 0, code)
+    const halves = refusalText(code).split(REFUSAL_JOIN)
+    assert.equal(halves.length, 2, `${code}：命令出口必须正好并列两句`)
+    assert.match(halves[0], /[\u4e00-\u9fff]/u, `${code}：前半是中文`)
+    assert.ok(!/[\u4e00-\u9fff]/u.test(halves[1] ?? ''), `${code}：后半不能有汉字，否则英文用户读不到`)
+    assert.equal(halves[1], copy.en, `${code}：并列的就是字典里那份英文`)
   }
   // 计划层与落账层出现的拒绝码都必须有文案。
   const harness = fakeHarness({ nodes: [] })
@@ -250,6 +290,21 @@ test('拒绝码与文案一一对应，每个码都有兜底话术', async () =>
   assert.equal(result.ok, false)
   assert.ok(codes.includes(result.code))
   assert.ok(refusalText(result.code).length > 0)
+})
+
+/**
+ * 这一条钉的是措辞事故本身：原先写成「需要一串非空的附件 id」，把合法的空清单 [] 说得像非法
+ * （[] 的意思恰恰是"这次一个原附件都不带"）。字段名要留着——真机接口层就靠它在报错里认出是哪条。
+ */
+test('invalid_keep 的说法要准：不提"非空清单"，把不写与写 [] 的两种意思说全', () => {
+  const copy = REFUSAL_COPY.invalid_keep
+  assert.ok(!/非空/u.test(copy.zh), '中文不能再写成"一串非空的附件 id"')
+  assert.ok(!/non-empty/iu.test(copy.en), '英文同理')
+  assert.ok(copy.zh.includes('keepAttachments') && copy.en.includes('keepAttachments'), '点名是哪个字段写错了')
+  assert.ok(copy.zh.includes('[]') && copy.en.includes('[]'), '要说清空清单合法、意思是全部不带')
+  assert.match(copy.zh, /不写/u)
+  assert.match(copy.en, /leave it out/iu)
+  assert.equal(refusalText('invalid_keep'), `${copy.zh}${REFUSAL_JOIN}${copy.en}`)
 })
 
 test('命令文案：有回退与没有回退两种说法', () => {

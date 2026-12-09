@@ -186,6 +186,8 @@ that session spawned itself), and the attachment objects themselves — the same
   Continue button, and command records such as `/goal` or `/compact`, still show normally.
   When an edit **fails**, its command row stays as feedback, and the send box shows the reason —
   your text and attachments are kept, so you can fix it and send again.
+  That reason **follows your interface language**: one sentence in Chinese on a Chinese DSH,
+  one in English on an English one.
 
 ## When editing is refused
 
@@ -197,6 +199,33 @@ that session spawned itself), and the attachment objects themselves — the same
   saving always replaces the newest version.
 - Phase one only edits **ordinary prompts you sent yourself**. Model replies, tool results, injected
   context, skill hints and compaction summaries cannot be edited.
+
+### What the refusal says
+
+A refusal names the reason and the next step, never an internal term — for example:
+
+- “The session is still generating a reply - stop this turn before editing.”
+- “Messages are still queued for sending - clear the queue before editing.”
+- “That message already left the live conversation, so it cannot be edited in place.”
+- “That message is not a prompt you sent; this release edits your own prompts only.”
+- “"keepAttachments" must be an array of attachment ids: leave it out to keep every original
+  attachment, or pass [] to keep none.”
+
+That last one is worth spelling out: the attachment list has exactly three meaningful shapes —
+**leaving the field out** keeps every original attachment, **`[]`** keeps none of them, and a list of
+ids keeps only the ones you named. An empty list is not an error.
+
+Why the wording can show up in two languages: DSH hands a command's outcome back as **one plain
+sentence** — neither the viewer's language nor a refusal code travels with it — so the command side
+carries one bilingual sentence. Two situations then differ, on purpose:
+
+- Editing from the interface (press Edit, then send): the plugin recognises that sentence and repeats
+  it in your interface language only, never both languages.
+- Typing `/edit-message …` into the send box by hand: no plugin interface is involved on that path, so
+  the conversation keeps the bilingual sentence, readable to both languages.
+  One caveat, stated up front: that row renders in DSH's own command-row style and gets ellipsized when
+  it is too wide (the screenshot from this round shows exactly that), so both languages are not always
+  visible at a glance — the whole sentence stays in the session journal and is never dropped.
 
 ## How counts work
 

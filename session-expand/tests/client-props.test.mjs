@@ -500,3 +500,36 @@ test('删除的每一种拒绝码都有一句话：宿主半区只回码，话�
       `码 ${code} 在界面上没有对应的一句话（漏一条就等于把内部术语丢给用户）`)
   }
 })
+
+/**
+ * 编辑这一路的本地化形状：命令出口只有一句 `text` 可回（宿主的 `CommandResult` 没有 code 这一项），
+ * 所以它回一句**中英并列**；界面再把整句认回字典键、按当前界面语言说一遍。
+ * 两边任何一边松掉，界面上要么贴双语、要么贴一句外语 —— 都要在这条里红。
+ */
+test('命令侧拒绝的话要过界面本地化：不许把中英并列那句原样贴给用户', async () => {
+  const editSource = await readFile(new URL('../src/edit.ts', import.meta.url), 'utf8')
+
+  // 宿主半区：十条拒绝集中成一份两份语言的表，回给宿主的是"中文 + 分隔 + 英文"那一串。
+  assert.match(editSource, /export const REFUSAL_COPY: Record<EditRefusalCode, RefusalCopy>/u,
+    '命令侧的拒绝文案要集中成一份中英两份的表，不许散回 switch 里')
+  assert.ok(editSource.includes('`${copy.zh}${REFUSAL_JOIN}${copy.en}`'),
+    '命令出口必须并列两种语言：手敲命令那条路上没有插件界面可翻译')
+  // 码表不许改回手写清单：文案的条数由 EditRefusalCode 这份 union 撑着（漏一条就是漏文案）。
+  const copyEntries = [...editSource.matchAll(/^ {2}([a-z_]+): \{\n {4}zh: '/gmu)].length
+  const declaredCodes = [...editSource
+    .slice(0, editSource.indexOf('/** 拒绝结果。'))
+    .matchAll(/^\s*\| '([a-z_]+)'$/gmu)].length
+  assert.equal(copyEntries, declaredCodes, 'REFUSAL_COPY 的条数与 EditRefusalCode 的码数不再相等')
+  assert.ok(copyEntries >= 10, `文案表缩水了：只有 ${String(copyEntries)} 条`)
+
+  // 界面：回执过 localizeRefusal，不再把命令出口那句直接贴出去。
+  assert.ok(source.includes("text: localizeRefusal(execution.result.text ?? t('editFailed'))"),
+    '编辑失败那句话要由界面按当前语言说，而不是原样贴命令出口那句')
+  assert.match(source, /const key = REFUSAL_KEYS_BY_TEXT\[raw\.trim\(\)\]/u, '整句要认回字典键')
+  assert.ok(source.includes("return value === '' || value === key ? raw : value"),
+    '字典给不出这句话时退回原文：宁可贴一句外语，也不把键名或自造的话贴上去')
+  assert.match(source, /if \(sentences\.length > 1\) map\[sentences\.join\(REFUSAL_JOIN\)\] = key/u,
+    '中英并列那一整串也要认得，否则界面上就还是双语')
+  assert.ok(source.indexOf('const REFUSAL_KEYS:') > source.indexOf('const DICT'),
+    '反查表只能在字典建好之后拼，建早了读到的是空表')
+})

@@ -939,6 +939,40 @@ try {
     await page.keyboard.press('Delete')
   }
 
+  // 手敲命令那一条路：没有插件界面参与翻译，界面上留下的就该是命令出口那句**中英并列**，
+  // 两种语言的人都读得懂；而它不再把合法的空清单 [] 说成"非空"要求。
+  // （从界面上点「编辑」那一路的单语显示由离线渲染层钉：那里替身的 t() 会说当前语言那一句。）
+  // 两条都判那一行的**整行文本**，不判视觉宽度：宿主把这条命令行按自身宽度省略号截断
+  // （本轮截图实测只显示到中文那半句），所以"两种语言一次看全"不是这里的判据，截图只当目视材料。
+  const handEditor = await page.$('[data-composer-card] [contenteditable="true"]')
+  let handRow = ''
+  if (handEditor !== null) {
+    await handEditor.click()
+    await page.keyboard.type('/edit-message {"seq":8,"text":"手敲一条清单形状不对的编辑","keepAttachments":"all"}')
+    const handSend = await page.$('[data-composer-card] button[class*="primary"]')
+    if (handSend !== null) await handSend.click()
+    try {
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-conversation-session] *'))
+        .some((el) => el.childElementCount === 0 && el.offsetParent !== null
+          && (el.textContent ?? '').includes('keepAttachments')), null, { timeout: 20_000 })
+      handRow = await page.evaluate(() => {
+        const leaves = Array.from(document.querySelectorAll('[data-conversation-session] *'))
+          .filter((el) => el.childElementCount === 0 && el.offsetParent !== null
+            && (el.textContent ?? '').includes('keepAttachments'))
+          .map((el) => String(el.textContent ?? '').replace(/\s+/gu, ' ').trim())
+        return leaves.length > 0 ? (leaves[leaves.length - 1] ?? '') : ''
+      })
+    } catch { /* 下面两条断言会报现场 */ }
+    await shoot('hand-typed-refusal')
+    await page.keyboard.press('Control+A')
+    await page.keyboard.press('Delete')
+  }
+  check('手敲命令被拒时界面上留的是中英并列那一句（这条路没有插件界面翻译）',
+    handRow.includes('要写成附件 id 的数组') && handRow.includes('must be an array of attachment ids'),
+  handRow === '' ? '界面上找不到那一行' : handRow.slice(0, 220))
+  check('那句拒绝不再把合法的空清单说成非法（不提"非空"）',
+    handRow !== '' && !handRow.includes('非空') && !/non-empty/iu.test(handRow), handRow.slice(0, 160))
+
 // —— 删除会话：菜单那一行、确认框、删正看着的那条要跳走、删别家不要跳 ——
   /** 当前这条会话的 id：宿主把会话 id 标在会话区根上（本插件的样式也用它限定作用域）。 */
   const currentSession = await page.evaluate(() => String(

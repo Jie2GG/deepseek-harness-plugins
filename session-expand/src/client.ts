@@ -259,6 +259,18 @@ window.__ModuleLoader__.load({
         sendBusy: '上一条正在发送，等它发完再编辑。',
         editFailed: '这次编辑没有生效。',
         commandUnresolved: '编辑命令没有执行（可能被别的操作抢先，或这条提问已经不在了）。',
+        // —— 编辑被命令侧拒掉时的那十句话：命令出口回的是一句中英并列的兜底文案，
+        //    界面上按当前语言说这里的那一句（`localizeRefusal` 整句认回来）。——
+        editReasonInvalidJson: 'edit-message 需要一个 JSON 参数：{"messageId":"...","text":"..."}',
+        editReasonMissingText: '缺少改后的正文',
+        editReasonEmptyText: '正文不能为空：第一期只改文字，请写上新的提问内容',
+        editReasonBusy: '会话正在生成回复，先停止本轮再编辑',
+        editReasonQueued: '还有排队待发的消息，先处理完队列再编辑',
+        editReasonNotFound: '没找到这条消息，或它已经不在当前会话记录里',
+        editReasonRolledBack: '这条消息已经退出当前有效会话，不能再就地编辑',
+        editReasonNotEditable: '这条消息不是你自己发送的提问，第一期不支持编辑',
+        editReasonEmptySurface: '这个会话还没有可用于替换的有效消息',
+        editReasonInvalidKeep: '"keepAttachments" 要写成附件 id 的数组：不写这个字段就原附件全部保留，写 [] 就一个都不带',
         // —— 删除会话：菜单那一行 + 确认框 + 每种拒绝的一句话（宿主半区只回 code，话在这里说）。——
         menuDelete: '删除会话',
         deleteTitle: '要删除会话吗？',
@@ -318,6 +330,18 @@ window.__ModuleLoader__.load({
         sendBusy: 'A message is still being sent — wait for it before editing.',
         editFailed: 'The edit did not land.',
         commandUnresolved: 'The edit command did not run (it may have been superseded, or the prompt is gone).',
+        // —— Edit refused by the command layer: the Host half answers with one bilingual
+        //    sentence; the UI says this one instead, in the current interface language. ——
+        editReasonInvalidJson: 'edit-message needs one JSON argument: {"messageId":"...","text":"..."}',
+        editReasonMissingText: 'The new message text is missing.',
+        editReasonEmptyText: 'The text cannot be empty: this release edits text only, so write a new prompt.',
+        editReasonBusy: 'The session is still generating a reply - stop this turn before editing.',
+        editReasonQueued: 'Messages are still queued for sending - clear the queue before editing.',
+        editReasonNotFound: 'That message was not found, or it no longer belongs to this conversation.',
+        editReasonRolledBack: 'That message already left the live conversation, so it cannot be edited in place.',
+        editReasonNotEditable: 'That message is not a prompt you sent; this release edits your own prompts only.',
+        editReasonEmptySurface: 'This session has no live message to replace yet.',
+        editReasonInvalidKeep: '"keepAttachments" must be an array of attachment ids: leave it out to keep every original attachment, or pass [] to keep none.',
         // —— Delete session: the menu row, the confirmation, and one sentence per refusal
         //    (the Host half answers with a code only; the wording lives here). ——
         menuDelete: 'Delete session',
@@ -360,6 +384,38 @@ window.__ModuleLoader__.load({
         ...Object.values(DICT).map((entry) => String(entry.tokenBase ?? EDIT_TOKEN_BASE)),
       ]),
     ]
+
+    /** 与 `src/edit.ts` 的 `REFUSAL_JOIN` 同一个分隔：命令出口那一句就是用它在两种语言之间拼的。 */
+    const REFUSAL_JOIN = ' / '
+
+    /**
+     * 命令侧那十条拒绝在字典里的键，顺序与 `src/edit.ts` 的 `EditRefusalCode` 一一对应。
+     * 两份语言的句子分别写在 `DICT.zh` 与 `DICT.en` 里，对案测试（client-copy 那一条）钉住
+     * 它们与 `REFUSAL_COPY` 逐字一致 —— 一处改了另一处没跟，界面就认不回那句话。
+     */
+    const REFUSAL_KEYS: readonly string[] = [
+      'editReasonInvalidJson', 'editReasonMissingText', 'editReasonEmptyText', 'editReasonBusy',
+      'editReasonQueued', 'editReasonNotFound', 'editReasonRolledBack', 'editReasonNotEditable',
+      'editReasonEmptySurface', 'editReasonInvalidKeep',
+    ]
+
+    /**
+     * 把命令出口回的那句兜底文案认回字典键：单句中文、单句英文、两种语言并列那一整串都认。
+     *
+     * 为什么会有整串：`/edit-message` 是公开命令，用户手敲它时没有插件界面参与，
+     * 宿主落进日志的就是那句中英并列；界面只在这一次提交的回执上把它换成单语。
+     */
+    const REFUSAL_KEYS_BY_TEXT: Record<string, string> = (() => {
+      const map: Record<string, string> = {}
+      for (const key of REFUSAL_KEYS) {
+        const sentences = Object.keys(DICT)
+          .map((language) => String(DICT[language]?.[key] ?? ''))
+          .filter((sentence) => sentence !== '')
+        for (const sentence of sentences) map[sentence] = key
+        if (sentences.length > 1) map[sentences.join(REFUSAL_JOIN)] = key
+      }
+      return map
+    })()
 
     /** 两位补零，与宿主官方时钟同口径。 */
     function pad2(value: number): string {
@@ -1679,6 +1735,19 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           return EDIT_TOKEN_BASES.includes(value) ? value : EDIT_TOKEN_BASE
         }
 
+        /**
+         * 命令出口回的是一句中英并列的兜底文案（见 `src/edit.ts` 的 `REFUSAL_COPY`），
+         * 界面上这一轮把它认回来，只说当前界面语言那一句。认不回来就原样贴：
+         * 宿主自己的别的文案、以后新加的拒绝、以及字典缺这一项时 `t` 把键名当文案回传的那一种，
+         * 都宁可贴一句外语，也不自己编一句没有的话。
+         */
+        const localizeRefusal = (raw: string): string => {
+          const key = REFUSAL_KEYS_BY_TEXT[raw.trim()]
+          if (key === undefined) return raw
+          const value = String(t(key) ?? '')
+          return value === '' || value === key ? raw : value
+        }
+
         for (const language of Object.keys(DICT)) {
           ctx.effect(() => ctx.locale.register(NS, language, DICT[language]), `session-expand: ${language} 文案`)
         }
@@ -2042,7 +2111,7 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
             const execution = result.value
             if (execution === undefined) return { kind: 'error', text: t('commandUnresolved') }
             if (execution.result !== undefined && execution.result.kind === 'error') {
-              return { kind: 'error', text: execution.result.text ?? t('editFailed') }
+              return { kind: 'error', text: localizeRefusal(execution.result.text ?? t('editFailed')) }
             }
             // 编辑落定：备份的草稿已经没必要还了（发送框由宿主自己清空），搬进栏的记录也一起作废。
             draftBackups.delete(sessionId)

@@ -655,6 +655,11 @@ const ctx = {
     registered: [],
     /** 芯片主干的字面值，测试可调：默认英文主干，改成 `/编辑#` 就验中文界面那一条。 */
     tokenBase: '/edit#',
+    /**
+     * 翻译替身：默认**只回键名**（断言只看键名在不在）。要模拟"界面真的会说这句话"时往这里塞
+     * 键 → 文案，`bind` 先认这一份；拒绝对案那几条就靠它把当前语言那一句喂回插件。
+     */
+    serve: {},
     register(ns, language, dict) {
       this.registered.push({ ns, language, keys: Object.keys(dict) })
       return () => {}
@@ -667,6 +672,10 @@ const ctx = {
       const self = this
       return (key, params) => {
         if (key === 'tokenBase') return self.tokenBase
+        const served = self.serve[key]
+        if (typeof served === 'string') {
+          return params === undefined ? served : `${served}:${JSON.stringify(params)}`
+        }
         return params === undefined ? key : `${key}:${JSON.stringify(params)}`
       }
     },
@@ -1034,6 +1043,7 @@ function freshSession(label) {
   initializationBlocked = false
   initializationLandsLater = false
   ctx.locale.tokenBase = '/edit#'
+  ctx.locale.serve = {}
   commandRefusal = null
   commandTransportFailure = null
   publishComposer()
@@ -1802,7 +1812,23 @@ test('在发送框里点发送：芯片后的正文与新加附件一起交给 /
   assert.equal(face.hooks.editMode.getSnapshot(), null)
 })
 
-test('命令被宿主拒绝：文案交回宿主显示，发送框里的内容与备份都留着', async () => {
+/**
+ * 走一遍「进编辑 → 发送 → 命令侧拒绝」：`raw` 是命令出口回的那句话（宿主半区只会说中英并列那一条），
+ * `serve` 是当前界面语言手里的字典，用来验插件会不会把它换成单语那一句。
+ */
+const refusedWith = async (raw, serve, label) => {
+  const sessionId = freshSession(label)
+  const face = faceOf(sessionId)
+  face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 0 })
+  ctx.locale.serve = serve
+  commandRefusal = raw
+  const outcome = await hostSend('改后的提问')
+  commandRefusal = null
+  ctx.locale.serve = {}
+  return { outcome, face, sessionId }
+}
+
+test('命令被拒绝、界面字典里没这句时原样贴回命令出口那句，发送框里的内容与备份都留着', async () => {
   const sessionId = freshSession('se-refused')
   sessionInput.setDraft('我正要发的话')
   const face = faceOf(sessionId)
@@ -1812,12 +1838,56 @@ test('命令被宿主拒绝：文案交回宿主显示，发送框里的内容�
 
   const outcome = await hostSend('改后的提问')
   assert.equal(outcome.kind, 'error')
-  assert.equal(outcome.text, '会话正在生成回复，先停止本轮再编辑')
+  // 替身的 t 只回键名（相当于字典缺这一项）：这时宁可把命令出口那句原样贴，也不自己编一句。
+  assert.equal(outcome.text, '会话正在生成回复，先停止本轮再编辑',
+    '字典给不出这句话时原样贴，不许把键名或自造的话贴上去')
   // 失败时宿主不清草稿（commit-draft 只在 success 之后跑）：发送框里仍是用户当时写的这份。
   assert.equal(composerState().draft, '/edit#8 原来的问法', '编辑没生效时不该清发送框，用户改完可以直接再发')
   commandRefusal = null
   face.cancelSessionEdit()
   assert.equal(composerState().draft, '我正要发的话', '失败之后点取消仍要还回原草稿')
+})
+
+test('命令出口那句是英文时，界面上换成当前语言那一句', async () => {
+  const { outcome } = await refusedWith(
+    'This session has no live message to replace yet.',
+    { editReasonEmptySurface: '这个会话还没有可用于替换的有效消息' },
+    'se-refused-en',
+  )
+  assert.equal(outcome.kind, 'error')
+  assert.equal(outcome.text, '这个会话还没有可用于替换的有效消息', '整句认回字典键，再按当前语言说')
+})
+
+test('手敲命令时宿主落的是中英并列那句；界面上只显示当前语言那一份', async () => {
+  const joined = '会话正在生成回复，先停止本轮再编辑 / The session is still generating a reply - stop this turn before editing.'
+  const { outcome } = await refusedWith(
+    joined,
+    { editReasonBusy: '这边正生成回复，先停本轮' },
+    'se-refused-joined',
+  )
+  assert.equal(outcome.text, '这边正生成回复，先停本轮', '并列那串要整条认回来，只留当前语言那一句')
+  assert.ok(!outcome.text.includes('The session'), '界面上不该把另一种语言一起贴出来')
+})
+
+test('认不回的拒绝文案原样贴，不自己编一句（宿主自己的话、以后新加的拒绝都算）', async () => {
+  const { outcome } = await refusedWith(
+    '宿主自己那句插件没见过',
+    { editReasonBusy: '这边正生成回复，先停本轮' },
+    'se-refused-unknown',
+  )
+  assert.equal(outcome.kind, 'error')
+  assert.equal(outcome.text, '宿主自己那句插件没见过')
+})
+
+test('联动清单那句拒绝在界面上不再说"非空"，也不带英文', async () => {
+  const { outcome } = await refusedWith(
+    '"keepAttachments" must be an array of attachment ids: leave it out to keep every original attachment, or pass [] to keep none.',
+    { editReasonInvalidKeep: '"keepAttachments" 要写成附件 id 的数组：不写这个字段就原附件全部保留，写 [] 就一个都不带' },
+    'se-refused-keep',
+  )
+  assert.equal(outcome.kind, 'error')
+  assert.ok(!/非空/u.test(outcome.text), '界面上那句不能再说"非空"：空清单 [] 是合法的')
+  assert.ok(outcome.text.includes('[]') && outcome.text.includes('不写'), '不写与写 [] 的两种意思要说全')
 })
 
 test('宿主 RPC 失败也照实报出来，不静默当成编辑成功', async () => {
