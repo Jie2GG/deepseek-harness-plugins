@@ -124,9 +124,11 @@ test('删除确认框的标题与正文就是用户定下的那两句话，一�
   assert.deepEqual(valuesOf('deleteTitle'), ['要删除会话吗？', 'Delete this session?'],
     'deleteTitle 被改动了（中英两份都要跟着用户口径）')
   assert.deepEqual(valuesOf('deleteBody'),
-    ['此操作将永久删除该会话、其子智能体聊天。删除后无法恢复。',
+    ['此操作将永久删除该会话及其子智能体聊天。删除后无法恢复。',
       'This permanently deletes the session and its subagent chats. It cannot be undone.'],
     'deleteBody 被改动了（中英两份都要跟着用户口径）')
+  assert.ok(!/deleteTarget/.test(source),
+    '框里那行「要删掉的会话」用户嫌没用，已经去掉；这个键不许再长回来')
 })
 
 test('界面文案用宿主自己的说法「子智能体」，不许退回「子代理」', () => {

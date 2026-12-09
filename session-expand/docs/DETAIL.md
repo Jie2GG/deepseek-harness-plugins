@@ -115,10 +115,10 @@ a trash glyph, red, sitting after DSH's own Archive row. That menu, the row, the
 all DSH's; the plugin only registers one row with the host's menu service and draws nothing itself.
 
 Pressing it asks first, in plain words: the title is **“Delete this session?”** and the body says
-**“This permanently deletes the session and its subagent chats. It cannot be undone.”**, and the row
-below names exactly which session is about to go. Focus starts on **Cancel**, so deleting takes a
-deliberate second press;
-Escape or clicking outside also just cancels, and cancelling never touches the disk.
+**“This permanently deletes the session and its subagent chats. It cannot be undone.”** — just those
+two lines, nothing else (the session it removes is the row you clicked). Focus starts on **Cancel**,
+so deleting takes a deliberate second press; Escape or clicking outside also just cancels, and
+cancelling never touches the disk.
 
 The delete is **real**: this session's log is taken off the machine, together with the **subagent chats** it spawned itself
 (the rows the host marks as `subagent`), and its leftovers are cleaned out of the workspace's session list plus the

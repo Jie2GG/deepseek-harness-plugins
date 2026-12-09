@@ -262,8 +262,7 @@ window.__ModuleLoader__.load({
         // —— 删除会话：菜单那一行 + 确认框 + 每种拒绝的一句话（宿主半区只回 code，话在这里说）。——
         menuDelete: '删除会话',
         deleteTitle: '要删除会话吗？',
-        deleteBody: '此操作将永久删除该会话、其子智能体聊天。删除后无法恢复。',
-        deleteTarget: '要删掉的会话',
+        deleteBody: '此操作将永久删除该会话及其子智能体聊天。删除后无法恢复。',
         deleteConfirm: '删除',
         deleteCancel: '取消',
         deletePending: '正在删除…',
@@ -324,7 +323,6 @@ window.__ModuleLoader__.load({
         menuDelete: 'Delete session',
         deleteTitle: 'Delete this session?',
         deleteBody: 'This permanently deletes the session and its subagent chats. It cannot be undone.',
-        deleteTarget: 'Session to delete',
         deleteConfirm: 'Delete',
         deleteCancel: 'Cancel',
         deletePending: 'Deleting…',
@@ -1556,7 +1554,7 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
      * 「删除工作目录」弹窗的口径（同包 rows/WorkspaceDialogs.tsx:115-139）：确认那颗仍是描边
      * 按钮，只把文字染成主题错误色（rows/WorkspaceBrowser.module.css:594-609）；进行中与失败那两行
       * 也是宿主那两档字号与颜色。初始焦点放在安全的「取消」上（宿主的 `data-modal-autofocus`）。
-      * 标题与正文是用户定下的口径（「要删除会话吗？」／「此操作将永久删除该会话、其子智能体聊天。
+      * 标题与正文是用户定下的口径（「要删除会话吗？」／「此操作将永久删除该会话及其子智能体聊天。
       * 删除后无法恢复。」），别再改回长句——正文只说"永久删掉什么 + 不可恢复"，
       * 连带范围由「其子智能体聊天」这一句点明（分叉不在这份名单里，见 src/session-delete.ts）。
       * 万一退场那一步送不走（宿主换了内部实现之类），框里才多出一颗出路按钮「先归档，再删一次」：
@@ -1647,10 +1645,9 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           'data-dshsession-action': 'delete-confirm',
         }, busy ? t('deletePending') : t('deleteConfirm'))),
       },
+      // 正文只有用户要的那两句：不再点名"要删掉的是哪一条"（从哪一行开的菜单就是哪一条，
+      // 删成的通知条里也会把名字说一遍），框里只留可能出现的拒绝原因那一行。
       h('div', { className: 'dshsession-dialog' },
-      h('p', { className: 'dshsession-dialog-row' },
-      h('span', { className: 'dshsession-dialog-label' }, t('deleteTarget')),
-      h('span', { className: 'dshsession-dialog-text', 'data-dshsession-preview': 'session' }, previewText(request.displayTitle))),
       reason === '' ? null : h('div', { className: 'dshsession-delete-reason', role: 'alert' }, reason)))
     }
 

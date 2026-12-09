@@ -1109,8 +1109,10 @@ test('删除确认框：没点删除时这一座位什么都不画，画出来�
   assert.equal(tree.props.tone, 'warning', '这是不可逆动作，用宿主的警示语气')
   assert.equal(tree.props.closeLabel, 'deleteCancel')
   const texts = textsOf(tree)
-  assert.ok(texts.includes('deleteTarget') && texts.includes('那条不要的会话'),
-    `框里要点名删的是哪一条，实为：${texts.join(' | ')}`)
+  // 框里只有标题、正文那两句与两颗按钮：以前那行「要删掉的会话 〈名字〉」被用户当成没用的提示，
+  // 已经去掉（删的是哪一条由"从哪一行开的菜单"决定，删成的通知条里也会把名字说一遍）。
+  assert.ok(!texts.includes('deleteTarget') && !texts.includes('那条不要的会话'),
+    `框里不该再有点名那一行，实为：${texts.join(' | ')}`)
   assert.ok(buttonLabeled(tree, 'deleteCancel') !== undefined && buttonLabeled(tree, 'deleteConfirm') !== undefined,
     '取消与删除两颗按钮都要在')
   assert.equal(buttonLabeled(tree, 'deleteCancel').props['data-modal-autofocus'], true,

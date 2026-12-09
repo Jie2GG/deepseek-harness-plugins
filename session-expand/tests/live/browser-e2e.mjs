@@ -1109,14 +1109,13 @@ try {
   ), 10_000)) throw new Error('no delete dialog')
   const asked = await dialogState()
   check('确认框用的是宿主那个 Modal，并带宿主的警示语气', asked.warning === true, JSON.stringify(asked).slice(0, 200))
-  check('框里点名了要删的是哪一条，也说清了永久与不可恢复',
+  check('框里就是用户要的那两句：标题问一句、正文说清永久与不可恢复',
     /要删除会话吗？|Delete this session\?/iu.test(asked.text)
-    && /永久删除该会话、其子智能体聊天|permanently deletes the session and its subagent chats/iu.test(asked.text)
-    && /无法恢复|cannot be undone/iu.test(asked.text) && asked.text.includes('要删掉的会话'),
+    && /永久删除该会话及其子智能体聊天|permanently deletes the session and its subagent chats/iu.test(asked.text)
+    && /无法恢复|cannot be undone/iu.test(asked.text),
     asked.text.slice(0, 150))
-  check('正文只有用户要的那两句：说清删掉的是这条与它的子智能体聊天、且不可恢复',
-    /子智能体聊天|subagent chats/iu.test(asked.text) && /此操作将永久删除|This permanently deletes/iu.test(asked.text),
-    asked.text.slice(0, 190))
+  check('框里没有多余的提示行（不再点名「要删掉的会话」）',
+    !/要删掉的会话|Session to delete/iu.test(asked.text), asked.text.slice(0, 190))
   check('框里有「取消」与「删除」两颗按钮',
     asked.buttons.some((label) => /^取消|cancel$/iu.test(label)) && asked.buttons.some((label) => /^删除|delete$/iu.test(label)),
     JSON.stringify(asked.buttons))
