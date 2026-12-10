@@ -94,7 +94,10 @@ test('样式只用宿主主题变量，不写死颜色', () => {
   assert.ok(used.size >= 6, `插件样式引用的宿主变量过少：${String(used.size)}`)
   const offList = [...used].filter((name) =>
     !name.startsWith('--dsw-alias-') && !name.startsWith('--dsw-radius-') && !name.startsWith('--dsw-specific-')
-    && !name.startsWith('--dsh-content-font-') && !name.startsWith('--dsh-composer-'))
+    && !name.startsWith('--dsh-content-font-') && !name.startsWith('--dsh-composer-')
+    // --dsw-focus-ring-* 放行：那是宿主自己那族焦点口径（packages/client/ui-theme/src/styles/focus.css:3），
+    // 宿主组件里也用同一写法画 focus-visible（ui-primitives/src/client/ImageLightbox.module.css:54）。
+    && !name.startsWith('--dsw-focus-'))
   assert.deepEqual(offList, [], `引用了宿主公开口径之外的 CSS 变量：${offList.join(', ')}`)
   // 取消那颗整颗照宿主发送框自己那颗加号（.add：32px 圆钮、无边框、满圆角、灰底、悬停换一档灰），
   // 红色只用在笔画上，而且必须是宿主主题的错误色（深色模式下要跟着变档）。
@@ -123,6 +126,34 @@ test('样式只用宿主主题变量，不写死颜色', () => {
     '框里那行拒绝原因也用宿主错误色')
   assert.match(css, /\.dshsession-action\[data-dshsession-state="active"\] \{ color: var\(--dsw-alias-brand-primary\)/u,
     '正在编辑那条要点亮，颜色用宿主品牌色')
+  // 设置页那一节的复刻口径：整节撑满内容列、只有表格体滚；表头粘性；四列网格；
+  // 状态一格三档颜色与 trigger 的 32px 都只用宿主 token，插件不自调色、也不用 !important。
+  assert.match(css, /\.dshsession-mgmt \{ display: flex; flex-direction: column; box-sizing: border-box; height: 100%; min-height: 0;[^}]*max-width: 760px/u,
+    '这一节要撑满设置的内容列（只有表格体滚动），宽度跟着宿主那一列的节奏封顶')
+  assert.match(css, /\.dshsession-mgmt-head, \.dshsession-mgmt-row \{ display: grid; grid-template-columns: 22px minmax\(0, 1fr\) 66px 112px/u,
+    '表头与行必须是同一套四列网格：勾选 22px、名字占满、状态 66px、操作 112px')
+  assert.match(css, /\.dshsession-mgmt-head \{ position: sticky; top: 0;[^}]*background: var\(--dsw-alias-bg-layer-1\)/u,
+    '表头要钉住，颜色用宿主那层卡片底（深浅色都跟着主题走）')
+  assert.match(css, /\.dshsession-mgmt-table \{[^}]*border: \.5px solid var\(--dsw-alias-border-l2\); border-radius: var\(--dsw-radius-md\)/u,
+    '表格外框用宿主的边框刻度与圆角，不自调灰')
+  assert.match(css, /\.dshsession-mgmt-filter \{[^}]*height: 32px;[^}]*border: \.5px solid var\(--dsw-alias-border-l4\)/u,
+    '那颗筛选 trigger 要和搜索框同高同边框，三个控件排在一条线上')
+  assert.match(css, /\.dshsession-mgmt-status-running \{ color: var\(--dsw-alias-state-success-primary\)/u,
+    '状态那一格：运行中用宿主成功色')
+  assert.match(css, /\.dshsession-mgmt-status-unarchived \{ color: var\(--dsw-alias-state-warn-primary\)/u,
+    '未归档用宿主警示色')
+  assert.match(css, /\.dshsession-mgmt-status-archived \{ color: var\(--dsw-alias-label-tertiary\)/u,
+    '已归档退回宿主三级文字色（不再是重点）')
+  assert.match(css, /\.dshsession-mgmt-link \{[^}]*color: var\(--dsw-alias-label-tertiary\)[^}]*font-size: 12px/u,
+    '行上与批量的操作都是文字按钮，颜色用宿主三级文字')
+  assert.match(css, /\.dshsession-mgmt-link-danger:hover:not\(:disabled\) \{ color: var\(--dsw-alias-state-error-primary\)/u,
+    '删除那颗只在悬停时染宿主错误色，且禁用时不染')
+  assert.match(css, /\.dshsession-mgmt-rowcheck \{[^}]*accent-color: var\(--dsw-alias-state-business-primary\)/u,
+    '勾选框用宿主业务主色（原生 checkbox 的官方配色口径）')
+  assert.match(css, /\.dshsession-mgmt-problem \{[^}]*color: var\(--dsw-alias-state-error-primary\)/u,
+    '那一行问题是宿主错误色的描边与底色')
+  assert.match(css, /\.dshsession-mgmt-date \{[^}]*font-variant-numeric: tabular-nums/u,
+    '那一列日期要用等宽数字，不然整列对不齐')
 })
 
 /** 从字典里按 key 取出中英两份的值（值里没有 ASCII 单引号，这条约束由下面第三条测试守着）。 */

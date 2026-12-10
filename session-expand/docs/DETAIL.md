@@ -163,6 +163,61 @@ that session spawned itself), and the attachment objects themselves — the same
   other sessions, and DSH gives no verb for reclaiming them. Deleted sessions do not go to a trash bin:
   their logs really leave the machine.
 
+## Managing sessions from Settings
+
+Open DSH's Settings (the button at the bottom of the sidebar, or Ctrl+Alt+,) and the navigation
+gains a **Sessions** page. It is laid out like a session ledger: a heading with
+“Search, filter, archive or delete sessions.” under it, one toolbar row, and below that a single
+bordered table card — **only the table scrolls**, while the heading, the toolbar and the
+“N selected” row stay put.
+
+- **Toolbar**: a search box (filter by name, live as you type) plus **two dropdowns**. The left one
+  picks a **workspace** — “All workspaces” by default, then every workspace actually present in the
+  list, ordered by name, with “No workspace” appearing only when some session really has none.
+  The right one picks the **state**: All sessions / Active / Archived. Both are DSH's own dropdown
+  menus, not a hand-rolled overlay.
+- **Header row**: the leftmost cell is **Select all** (it draws as indeterminate when only part of
+  the screen is ticked), then three columns: Session / State / Actions.
+- **Two lines per session**: the name you already see in the interface (a session that was never
+  titled falls back to its id), and underneath it **workspace name · update date**, e.g.
+  `default-workspace · 2026-12-09`.
+- **The state cell says one word**: **Running** (green), **Active** (amber) or **Archived** (grey),
+  all coloured with DSH's own theme state tokens.
+- **Only two text actions per row**: **Archive / Unarchive** and **Delete** (Delete takes the theme
+  error colour on hover). Deleting here is the same action as “Delete session” in the session menu:
+  one and the same confirmation dialog, the same refusal wording, the same "archive, then delete"
+  way out.
+- **Archiving a running session asks you first**: pressing Archive never stops your work behind your
+  back — the Host answers “this session still has work”, and the dialog lists exactly what would be
+  stopped (a turn in progress, how many running subagents, how many background jobs, how many
+  scheduled follow-ups; anything DSH reports under a name this page does not special-case is still
+  listed with its count, never swallowed). **Stop and archive** does the stop and the archive;
+  **Cancel** changes nothing and the session keeps running. Bulk archive is even more conservative:
+  it **stops nothing**, skips the running ones and reports “Archived N; M running sessions were
+  skipped.”
+- **Bulk actions**: only after you tick something does “N selected” gain two text buttons on its
+  right — **Archive selected** and **Delete selected** (with nothing ticked they are not drawn at all,
+  so an empty run cannot be started). Delete asks first in a dialog naming the count, then it deletes
+  **one session at a time**: the first one that will not go stops the run, and a dismissible problem
+  row states how many went, which one stopped it and why. Rows that were deleted leave the list
+  **immediately**, without waiting for the Host to refresh.
+
+This page reads the same book as the sidebar: delete or archive a session in another window and this
+list follows at once. When the session list cannot be read at all, that cell says so and offers a
+**Retry** instead of pretending to still load; an empty catalogue says “No sessions yet”, and a
+filter that matches nothing says “No sessions match”.
+
+**Subagent sessions are not listed**: deleting the session that spawned one removes them together.
+A session **forked** from another is its own row and is never deleted along with its source.
+**A blank session you never sent anything in is not listed either**: that is the draft slot DSH keeps
+for a new session, it has no title to show (the row would read as a bare workspace name), so the ledger
+skips it — send the first message there and it appears on its own, no refresh needed. To delete such an
+untouched blank session, use the “…” menu on its sidebar row instead.
+Changing a filter or the search clears the selection, so you never delete something you can no longer see.
+
+With nothing ticked, “Delete selected” is disabled, so you cannot start an empty run; this page only
+manages sessions themselves — it never rewrites the content of a session.
+
 ## What you will see
 
 - An edited message grows a **version stepper** to the left of its timestamp: `< 2/2 >`

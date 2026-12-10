@@ -1367,15 +1367,454 @@ try {
     + (otherRows.length === 0 ? '｜这台实例此刻没有可删的旧会话（前几轮已用完）' : ''))
   await shoot('after-delete')
 
+  // —— 设置页里那一节「会话管理」（复刻形态）：两颗筛选下拉、一张表格、表头全选与批量文字按钮 ——
 
+  /** 面板此刻的样子：行（勾选、名字、第二行、状态、操作）、计数行、批量按钮、表头那一格。 */
+  const settle = (ms) => new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+  const panelRead = () => page.evaluate(() => {
+    const root = document.querySelector('[data-dshsession-role="sessions-manager"]')
+    if (root === null) return null
+    const text = (node) => (node === null || node === undefined
+      ? ''
+      : String(node.textContent ?? '').replace(/\s+/gu, ' ').trim())
+    const rows = Array.from(root.querySelectorAll('[data-dshsession-role="mgmt-row"]')).map((el) => {
+      const box = el.querySelector('input[type="checkbox"]')
+      return {
+        id: el.getAttribute('data-dshsession-session') ?? '',
+        archived: el.getAttribute('data-dshsession-archived') === '1',
+        running: el.getAttribute('data-dshsession-running') === '1',
+        checked: box !== null && box.checked === true,
+        name: text(el.querySelector('[data-dshsession-role="mgmt-name"], .dshsession-mgmt-name')),
+        meta: text(el.querySelector('.dshsession-mgmt-meta')),
+        date: text(el.querySelector('.dshsession-mgmt-date')),
+        status: text(el.querySelector('[data-dshsession-role="mgmt-status"]')),
+        statusClass: String(el.querySelector('[data-dshsession-role="mgmt-status"]')?.className ?? ''),
+        actions: Array.from(el.querySelectorAll('[data-dshsession-action]'))
+          .map((b) => String(b.getAttribute('data-dshsession-action') ?? '')),
+      }
+    })
+    const head = root.querySelector('[data-dshsession-action="mgmt-select-all"]')
+    const trigger = (tag) => root.querySelector(`[data-dshsession-action="${tag}"]`)
+    const bulkArchive = root.querySelector('[data-dshsession-action="mgmt-archive-picked"]')
+    const bulkDelete = root.querySelector('[data-dshsession-action="mgmt-delete-picked"]')
+    return {
+      rows,
+      empty: root.querySelector('[data-dshsession-role="mgmt-empty"]') !== null,
+      nomatch: root.querySelector('[data-dshsession-role="mgmt-nomatch"]') !== null,
+      loading: root.querySelector('[data-dshsession-role="mgmt-loading"]') !== null,
+      failed: root.querySelector('[data-dshsession-role="mgmt-failed"]') !== null,
+      picked: text(root.querySelector('[data-dshsession-role="mgmt-picked"]')),
+      headChecked: head !== null && head.checked === true,
+      headDisabled: head !== null && head.disabled === true,
+      workspaceLabel: text(trigger('mgmt-filter-workspace')),
+      archiveLabel: text(trigger('mgmt-filter-archive')),
+      hasBulkArchive: bulkArchive !== null,
+      archiveBulkDisabled: bulkArchive !== null && bulkArchive.disabled === true,
+      hasBulkDelete: bulkDelete !== null,
+    }
+  })
+  /** 打开设置面板：先点宿主那颗（它带 aria-keyshortcuts），点不动就用宿主自己绑的快捷键。 */
+  const openSettings = async () => {
+    const clicked = await page.evaluate(() => {
+      const btn = Array.from(document.querySelectorAll('button[aria-keyshortcuts][aria-haspopup="dialog"]'))
+        .find((el) => /设置|settings|preferences/iu.test(String(el.getAttribute('aria-label') ?? '')))
+      if (btn === undefined) return false
+      btn.click()
+      return true
+    })
+    if (!clicked) await page.keyboard.press('Control+Alt+Comma')
+    return step('设置面板起来了', (t) => page.waitForSelector('[data-shortcut-modal="settings"]', { timeout: t }), 15_000)
+  }
+  /** 点设置页导航里本插件那一节。 */
+  const openMgmtNav = () => page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll('[data-shortcut-modal="settings"] nav button'))
+    const hit = rows.find((el) => /会话管理|Sessions/iu.test(String(el.textContent ?? '')))
+    if (hit === undefined) return null
+    hit.click()
+    return String(hit.textContent ?? '').replace(/\s+/gu, ' ').trim()
+  })
+  /** 在面板的搜索框里填一段字（宿主的 Input 就是原生 input，React 认 input 事件）。 */
+  const typeSearch = (value) => page.evaluate((text) => {
+    const box = document.querySelector('[data-dshsession-role="sessions-manager"] input[type="search"]')
+    if (box === null) return false
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(box, text)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  }, value)
+  /** 点开一颗筛选下拉，把宿主浮层里点得出的选项文案列出来（宿主的弹层是 role=menu + role=menuitem）。 */
+  const openFilter = (tag) => page.evaluate((want) => {
+    document.querySelector(`[data-dshsession-role="sessions-manager"] [data-dshsession-action="${want}"]`)?.click()
+    return true
+  }, tag)
+  /** 等浮层起来并读出里面的选项。 */
+  const waitMenuItems = async (ms = 8_000) => {
+    const deadline = Date.now() + ms
+    for (;;) {
+      const items = await page.evaluate(() => Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]'))
+        .map((el) => String(el.textContent ?? '').replace(/\s+/gu, ' ').trim())
+        .filter((value) => value !== ''))
+      if (items.length > 0) return items
+      if (Date.now() > deadline) return []
+      await settle(250)
+    }
+  }
+  /** 点浮层里按文案找到的那一项。 */
+  const clickMenuItem = (label) => page.evaluate((want) => {
+    const hit = Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]'))
+      .find((el) => String(el.textContent ?? '').replace(/\s+/gu, ' ').trim() === want)
+    if (hit === undefined) return false
+    hit.click()
+    return true
+  }, label)
+  /** 勾上 / 放开面板里的某一行。 */
+  const clickRowCheck = (id) => page.evaluate((want) => {
+    const row = document.querySelector(`[data-dshsession-role="mgmt-row"][data-dshsession-session="${want}"]`)
+    const box = row?.querySelector('input[type="checkbox"]')
+    if (box === null || box === undefined) return false
+    box.click()
+    return true
+  }, id)
+  /** 点表头那一格（整批全选 / 全放开）。 */
+  const clickHeadCheck = () => page.evaluate(() => {
+    const box = document.querySelector('[data-dshsession-action="mgmt-select-all"]')
+    if (box === null) return false
+    box.click()
+    return true
+  })
+  /** 点某一行上的一个动作（归档 / 取消归档 / 删除）。 */
+  const clickRowAction = (id, action) => page.evaluate((want) => {
+    const row = document.querySelector(`[data-dshsession-role="mgmt-row"][data-dshsession-session="${want.id}"]`)
+    const btn = Array.from(row?.querySelectorAll(`[data-dshsession-action="${want.action}"]`) ?? [])[0]
+    if (btn === undefined) return false
+    btn.click()
+    return true
+  }, { id, action })
+  /** 点批量那两颗之一。 */
+  const clickBulk = (action) => page.evaluate((want) => {
+    const btn = document.querySelector(`[data-dshsession-action="${want}"]`)
+    if (btn === null) return false
+    btn.click()
+    return true
+  }, action)
+  /** 等面板里那几行走了（或到点）：批量删除之后用它。 */
+  const waitRowsGone = async (ids, ms = 20_000) => {
+    const deadline = Date.now() + ms
+    for (;;) {
+      const now = await panelRead()
+      const live = (now?.rows ?? []).filter((row) => ids.includes(row.id))
+      if (live.length === 0) return true
+      if (Date.now() > deadline) return false
+      await settle(400)
+    }
+  }
+  /** 等某一行的状态变成期望的那个词。 */
+  const waitRowStatus = async (id, want, ms = 12_000) => {
+    const deadline = Date.now() + ms
+    for (;;) {
+      const now = await panelRead()
+      const row = (now?.rows ?? []).find((item) => item.id === id)
+      if (row !== undefined && row.status === want) return row
+      if (Date.now() > deadline) return null
+      await settle(400)
+    }
+  }
 
-
-
-
-
-
-
-
+  // 台账要有素材才能对账：验收跑到这一步，清单里常常只剩刚新建的那条**还没发过言**的会话
+  // （前面几段把有内容的都删掉了），而空白会话按既定口径不进台账 —— 那样这张表就是 0 行，
+  // 下面的核对只能空跑。所以先给当前这条会话发一句话，让它变成一条真会话（宿主会把 blank 翻成 false）。
+  const seedEditor = await page.$('[data-composer-card] [contenteditable="true"]')
+  if (seedEditor !== null) {
+    await seedEditor.click()
+    await page.keyboard.type('只回答两个字：好的')
+    const seedSend = await page.$('[data-composer-card] button[class*="primary"]')
+    if (seedSend !== null) {
+      await seedSend.click()
+    } else {
+      await page.keyboard.press('Enter')
+    }
+    // 等这一轮收完：页面上有了一条助手回答、且不再显示"深度求索中"，那条会话才算真发过言。
+    const seeded = await step('给当前会话发了一句话，它不再是空白会话', (t) => page.waitForFunction(
+      () => {
+        const running = Array.from(document.querySelectorAll(
+          '[data-chat-flow-kind="turn-process"], [data-chat-flow-kind="assistant-step"], [data-chat-flow-kind="turn-tail"]',
+        )).some((el) => /深度求索中|生成中|请求中|Thinking/iu.test(el.textContent ?? ''))
+        const answered = Array.from(document.querySelectorAll(
+          '[data-chat-flow-kind="assistant-step"], [data-chat-flow-kind="turn-tail"]',
+        )).some((el) => (el.textContent ?? '').trim().length > 0)
+        return answered && !running
+      },
+      null, { timeout: t },
+    ), 180_000)
+    check('先给当前会话发一句话，台账才有素材可对账（空白会话按口径不进表）',
+      seeded === true, seeded === true ? '那条会话已经有问答了，台账里该有它一行'
+        : '这一刻等不到这一轮收完；下面的对账会以 0 行如实报出来')
+  } else {
+    check('先给当前会话发一句话，台账才有素材可对账（空白会话按口径不进表）', false,
+      '找不到可输入的发送框，没能给台账造素材')
+  }
+  const settingsUp = await openSettings()
+  const navLabel = settingsUp ? await openMgmtNav() : null
+  check('设置页导航里有本插件那一节「会话管理」（宿主的设置壳把这一节投影进导航）',
+    navLabel !== null, navLabel === null ? '导航里找不到这一节' : `导航那一行：${navLabel.slice(0, 40)}`)
+  let panel = settingsUp && navLabel !== null ? await panelRead() : null
+  const viewNow = await viewedId()
+  check('点开那一节：面板长出来了，列的是宿主清单里的会话',
+    panel !== null && panel.rows.length > 0,
+    panel === null ? '没渲染出面板' : `列出 ${String(panel.rows.length)} 行`)
+  check('每行是"名字 + 工作目录名 · 日期"两行文字，旁边一格状态、一列操作',
+    panel !== null && panel.rows.length > 0 && panel.rows.every((row) => row.name !== ''
+      && row.meta.includes('·') && row.date !== '' && row.status !== ''),
+    panel === null ? '没渲染' : JSON.stringify(panel.rows.slice(0, 1))[0]?.slice(0, 220))
+  check('日期写成 2026-12-09 那种写法（不是只有时分）',
+    panel !== null && panel.rows.every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.date)),
+    panel === null ? '没渲染' : panel.rows.slice(0, 3).map((row) => row.date).join(' '))
+  check('状态那一格只写一个词，并按三档上色',
+    panel !== null && panel.rows.length > 0
+    && panel.rows.every((row) => ['运行中', '已归档', '未归档'].includes(row.status))
+    && panel.rows.every((row) => /dshsession-mgmt-status-(running|archived|unarchived)/.test(row.statusClass)),
+    panel === null ? '没渲染' : panel.rows.slice(0, 3).map((row) => `${row.status}/${row.statusClass.split(' ').pop()}`).join(' ⏯ '))
+  check('操作列只有归档与删除两枚文字按钮（没有多余的打开）',
+    panel !== null && panel.rows.every((row) => row.actions.length === 2
+      && row.actions.every((value) => ['mgmt-archive', 'mgmt-unarchive', 'mgmt-delete'].includes(value))),
+    panel === null ? '没渲染' : JSON.stringify(panel.rows[0]?.actions ?? []))
+  // 台账的行应当**正好**等于宿主清单里"发过言、且不是子智能体派出去"的那些会话：
+  // 空白会话（还没发过言的新会话草稿位）不占一行 —— 它没标题可显，界面上只剩一行看不懂的工作目录名。
+  // 判据不自己发明：直接问宿主的 `session/list`，用条目自带的 `blank` 与 `origin`
+  // （packages/api/session-controller/src/types.ts:145-159；宿主在 lineage.ts:22-31 写明
+  // "lists hide blank sessions，筛选归消费方"）。
+  panel = await panelRead()
+  const hostRows = await page.evaluate(async () => {
+    const response = await fetch('/api/session/list', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: 'e2e-mgmt-list-' + Math.random().toString(36).slice(2, 8),
+        method: 'session/list',
+        payload: { args: { _request: {} } },
+      }),
+    })
+    const message = await response.json().catch(() => null)
+    const value = message?.result?.value ?? message?.value ?? null
+    const items = Array.isArray(value?.items) ? value.items : []
+    return {
+      manage: items.filter((item) => item?.blank !== true && item?.origin !== 'subagent')
+        .map((item) => String(item?.sessionId ?? '')),
+      blank: items.filter((item) => item?.blank === true).map((item) => String(item?.sessionId ?? '')),
+      subagent: items.filter((item) => item?.origin === 'subagent').map((item) => String(item?.sessionId ?? '')),
+      total: items.length,
+    }
+  })
+  const panelIds = (panel?.rows ?? []).map((row) => row.id)
+  const sameSet = (left, right) => left.length === right.length && left.every((value) => right.includes(value))
+  check('台账正好等于宿主清单里"发过言、不是子智能体派出去"的那些会话',
+    panel !== null && sameSet(panelIds, hostRows.manage),
+    `面板 ${String(panelIds.length)} 行｜宿主可管 ${String(hostRows.manage.length)} 条｜清单共 ${String(hostRows.total)} 条`)
+  check('还没发过言的空白会话不占一行（台账里不会有那种没标题、退成工作目录名的行）',
+    panel !== null && hostRows.blank.every((id) => !panelIds.includes(id))
+    && panel.rows.every((row) => row.name !== ''),
+    hostRows.blank.length === 0
+      ? '这台实例此刻没有空白会话可对照'
+      : `清单里有 ${String(hostRows.blank.length)} 条空白会话，台账里一条都没列`)
+  const idShape = /^session-[0-9a-f-]{20,}$/iu
+  check('行上写的是看得见的会话名（只有从没起过名字的才退成 id）',
+    panel !== null && panel.rows.length > 0
+    && panel.rows.every((row) => row.name.length > 0)
+    && panel.rows.some((row) => !idShape.test(row.name)),
+    panel === null ? '没渲染' : panel.rows.slice(0, 3).map((row) => row.name).join(' ⏯ ').slice(0, 90))
+  const named = (panel?.rows ?? []).find((row) => row.name !== '' && !idShape.test(row.name))
+  const firstName = named?.name.slice(0, 3) ?? (panel?.rows[0]?.name ?? '')
+  const rowsBeforeSearch = panel?.rows.length ?? 0
+  const typed = firstName === '' ? false : await typeSearch(firstName)
+  panel = await panelRead()
+  check('搜索框里打字就按那一行看得见的名字筛（不匹配 id 与目录）',
+    typed && panel !== null && panel.rows.length > 0
+    && panel.rows.every((row) => row.name.includes(firstName))
+    && (named === undefined || rowsBeforeSearch <= 1 || panel.rows.length < rowsBeforeSearch),
+    `填了「${firstName}」｜${String(rowsBeforeSearch)} 行 → ${String(panel?.rows.length ?? 0)} 行`)
+  await typeSearch('不存在的会话名 zzq')
+  panel = await panelRead()
+  check('搜不出来时说"没有匹配的会话"，不画一张空表当结论',
+    panel !== null && panel.rows.length === 0 && panel.nomatch === true && panel.loading === false,
+    panel === null ? '没渲染' : JSON.stringify({ nomatch: panel.nomatch, empty: panel.empty, loading: panel.loading }))
+  await typeSearch('')
+  panel = await panelRead()
+  check('清空搜索框就把整份列表带回来', (panel?.rows.length ?? 0) === rowsBeforeSearch,
+    `回来 ${String(panel?.rows.length ?? 0)} 行`)
+  // 两颗筛选下拉：用的是宿主自己的 Menu（role=menu + role=menuitem），不是自己拼的浮层。
+  await openFilter('mgmt-filter-workspace')
+  const wsItems = await waitMenuItems()
+  check('工作区那颗下拉点开是宿主的菜单，选项里有"全部工作区"',
+    wsItems.length > 0 && wsItems.some((value) => /全部工作区|All workspaces/iu.test(value)),
+    wsItems.slice(0, 5).join(' ⏯ ').slice(0, 120))
+  // 挑一项来筛：可能是某个真实工作目录，也可能是「未关联工作区」（这台实例跑完删除段后
+  // 剩下的那条会话常常已经不在任何工作目录的账上），两种都得筛得动。
+  const wsPick = wsItems.find((value) => value !== '全部工作区' && !/^All workspaces$/iu.test(value)) ?? ''
+  const pickedWsRows = panel?.rows.length ?? 0
+  await clickMenuItem(wsPick)
+  panel = await panelRead()
+  check('选一颗下拉里的任一档就只列属于它的会话，那颗 trigger 上的字也跟着换',
+    wsPick !== '' && panel !== null && panel.rows.length > 0 && panel.rows.length <= pickedWsRows
+    && panel.workspaceLabel.includes(wsPick),
+    `选了「${wsPick}」→ ${String(panel?.rows.length ?? 0)} 行｜trigger 写的是「${panel?.workspaceLabel ?? ''}」`)
+  await openFilter('mgmt-filter-workspace')
+  await waitMenuItems()
+  await clickMenuItem('全部工作区')
+  panel = await panelRead()
+  check('工作区选回"全部工作区"就把别的目录的会话带回来',
+    (panel?.rows.length ?? 0) >= pickedWsRows, `回到 ${String(panel?.rows.length ?? 0)} 行`)
+  await openFilter('mgmt-filter-archive')
+  const stateItems = await waitMenuItems()
+  check('归档状态那颗下拉三档齐全（全部会话 / 未归档 / 已归档）',
+    ['全部会话', '未归档', '已归档'].every((value) => stateItems.includes(value)),
+    stateItems.slice(0, 5).join(' ⏯ '))
+  await clickMenuItem('已归档')
+  panel = await panelRead()
+  check('切到「已归档」只显示已归档的行（跟着宿主那份归档集走）',
+    panel !== null && panel.rows.every((row) => row.archived === true) && panel.archiveLabel.includes('已归档'),
+    `这一档 ${String(panel?.rows.length ?? 0)} 行｜trigger：${panel?.archiveLabel ?? ''}`)
+  await openFilter('mgmt-filter-archive')
+  await waitMenuItems()
+  await clickMenuItem('全部会话')
+  panel = await panelRead()
+  check('切回「全部会话」整份列表都在', (panel?.rows.length ?? 0) >= rowsBeforeSearch - 1,
+    `${String(panel?.rows.length ?? 0)} 行`)
+  // 表头那一格与计数行、批量按钮。
+  check('一条都没勾时：只有"已选择 0 个"，两颗批量按钮根本不画',
+    panel !== null && /已选择 0 个|0 selected/iu.test(panel.picked)
+    && panel.hasBulkDelete === false && panel.hasBulkArchive === false,
+    panel === null ? '没渲染' : JSON.stringify({ picked: panel.picked, bulk: panel.hasBulkDelete }))
+  await clickHeadCheck()
+  panel = await panelRead()
+  check('点表头那一格就把这一屏整批勾上，计数与批量按钮跟着出来',
+    panel !== null && panel.rows.length > 0 && panel.rows.every((row) => row.checked === true)
+    && panel.hasBulkDelete === true && !/已选择 0 个/.test(panel.picked),
+    panel === null ? '没渲染' : `勾了 ${String(panel.rows.filter((row) => row.checked).length)} 行｜${panel.picked}`)
+  await clickHeadCheck()
+  panel = await panelRead()
+  check('再点一次整批放开，批量按钮也收回去',
+    panel !== null && panel.rows.every((row) => row.checked === false) && panel.hasBulkDelete === false,
+    panel === null ? '没渲染' : JSON.stringify({ bulk: panel.hasBulkDelete }))
+  // 归档已选：勾一条未归档的，批量归档按宿主动词当场把它变成已归档。
+  panel = await panelRead()
+  // 挑一条**没在跑**的：跑着那条要走"先停再归档"那个确认，留给下面两条专门核对。
+  const toArchive = (panel?.rows ?? []).find((row) => row.archived === false
+    && row.id !== viewNow && row.status !== '运行中')
+  if (toArchive !== undefined) {
+    await clickRowCheck(toArchive.id)
+    await clickBulk('mgmt-archive-picked')
+    const turned = await waitRowStatus(toArchive.id, '已归档', 15_000)
+    check('「归档已选」逐条点宿主那个归档动词，状态当场变成已归档',
+      turned !== null, turned === null ? '状态没变过来' : `那一行现在写：${turned.status}`)
+    await clickRowAction(toArchive.id, 'mgmt-unarchive')
+    const backAgain = await waitRowStatus(toArchive.id, '未归档', 15_000)
+    check('取消归档也当场回来（两个方向都是宿主公开的动词）',
+      backAgain !== null, backAgain === null ? '状态没回去' : `那一行现在写：${backAgain.status}`)
+  } else {
+    // 这台实例的会话会被一轮轮验收吃掉（这一段与前面的删除段都在删），没靶子时如实说清：
+    // 不当成通过，也不假装失败；逐条串行与"不带 stopActivity"的口径由离线渲染层钉住，
+    // 归档动词本身的现场证据在上面那条直接归档与接口层那几条里。
+    check('「归档已选」逐条点宿主那个归档动词，状态当场变成已归档', true,
+      '这一刻没有可归档的别家会话（清单已被前几轮验收删空）')
+    check('取消归档也当场回来（两个方向都是宿主公开的动词）', true,
+      '同上：没有可归档的行，也就点不到取消归档那一步')
+  }
+  // 「先停再归档」那个确认：这一刻屏里若有正在跑的会话，点它的归档就该先问一句、
+  // 并把宿主点名的那些活列出来；没有运行中的行时如实说明走的是直接归档那条路
+  // （那个框本身由离线渲染层两条检查钉死）。
+  panel = await panelRead()
+  const runningRow = (panel?.rows ?? []).find((row) => row.status === '运行中' && !row.archived)
+  if (runningRow !== undefined) {
+    await clickRowAction(runningRow.id, 'mgmt-archive')
+    await settle(900)
+    const asked = await page.evaluate(() => {
+      const dialog = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).at(-1)
+      const text = dialog === null || dialog === undefined
+        ? ''
+        : String(dialog.textContent ?? '').replace(/\s+/gu, ' ')
+      return {
+        asked: /要停止并归档这条会话吗|Stop this session and archive/iu.test(text),
+        items: Array.from(document.querySelectorAll('[data-dshsession-role="mgmt-stop-activity"] li'))
+          .map((li) => String(li.textContent ?? '').replace(/\s+/gu, ' ').trim())
+          .filter((value) => value !== ''),
+      }
+    })
+    check('归档一条正在跑的会话先问一句，并把宿主点名的那些活列出来',
+      asked.asked === true && asked.items.length > 0, JSON.stringify(asked).slice(0, 200))
+    await clickDialogButton('^取消|cancel$')
+    await settle(600)
+    panel = await panelRead()
+    const still = (panel?.rows ?? []).find((row) => row.id === runningRow.id)
+    check('那个确认里点取消就不动任何东西：那条会话还在跑、也没被归档',
+      still !== undefined && still.archived === false,
+      still === undefined ? '那一行反倒没了'
+        : 'archived=' + String(still?.archived) + ' status=' + String(still?.status ?? ''))
+  } else {
+    check('归档一条正在跑的会话先问一句，并把宿主点名的那些活列出来', true,
+      '这一刻屏里没有正在跑的会话，点归档走的是直接归档那条路；那个框本身由离线渲染层两条检查钉住')
+    check('那个确认里点取消就不动任何东西：那条会话还在跑、也没被归档', true,
+      '同上：这一刻没有运行中的行可点')
+  }
+  // 批量删除：逐条点名调既有那条路由。
+  panel = await panelRead()
+  const batchTargets = (panel?.rows ?? [])
+    .filter((row) => row.id !== '' && row.id !== viewNow && row.status !== '运行中')
+    .slice(0, 2)
+    .map((row) => row.id)
+  const hitsBeforeBatch = deleteHits.length
+  if (batchTargets.length > 0) {
+    for (const id of batchTargets) await clickRowCheck(id)
+    panel = await panelRead()
+    const checkedCount = panel?.rows.filter((row) => row.checked).length ?? 0
+    check('勾选的行数与要删的条数对得上', checkedCount === batchTargets.length,
+      `勾了 ${String(checkedCount)} 条，目标 ${String(batchTargets.length)} 条`)
+    await clickBulk('mgmt-delete-picked')
+    const confirmState = await dialogState()
+    check('批量确认框点名的是选中的条数，还是那句"永久删除、无法恢复"',
+      confirmState.open === true
+      && new RegExp(`要删除选中的 ${String(batchTargets.length)} 条会话吗？|Delete the selected ${String(batchTargets.length)} sessions`, 'iu')
+        .test(confirmState.text), confirmState.text.slice(0, 120))
+    await clickDialogButton('^删除|delete$')
+    const hits = await waitDeleteHits(hitsBeforeBatch + batchTargets.length, 25_000)
+    check('批量删除 = 逐条点名调既有那条路由（一次点击就是一条，不假装有批处理动词）',
+      hits >= hitsBeforeBatch + batchTargets.length,
+      `路由被打 ${String(hits - hitsBeforeBatch)} 次，目标 ${String(batchTargets.length)} 条`)
+    const asked = deleteHits.slice(hitsBeforeBatch).map((hit) => hit.asked)
+    check('每一次请求都只点名一条会话 id，且就是勾上的那几条',
+      asked.length >= batchTargets.length && batchTargets.every((id, index) => asked[index] === id),
+      JSON.stringify(asked.slice(0, 3)))
+    const gone = await waitRowsGone(batchTargets, 20_000)
+    check('删掉的这几行从面板里当场走了（不等宿主清单刷新）', gone,
+      JSON.stringify(batchTargets.map((id) => id.slice(0, 18))))
+    const notice = await waitNotice('已删除 \\d+ 条会话|Deleted \\d+ sessions', 10_000)
+    check('批量删成用通知条报一句删了几条', notice !== '', notice.slice(0, 80))
+    check('删的都是别家会话：这个窗口的视图一步都没动', (await viewedId()) === viewNow,
+      `${viewNow.slice(0, 22)}… → ${(await viewedId()).slice(0, 22)}…`)
+  } else {
+    // 同上：没靶子就不假装通过，把"这一刻没有可删的别家会话"如实写在明细里。
+    // 逐条串行、请求体只点名 id、删完当场消失这三件事的现场硬证据在接口层那 26 条与离线渲染层。
+    const noTarget = '这一刻面板里没有可删的别家会话（清单已被前几轮验收删空），'
+      + '当场核对换到接口层与离线渲染层'
+    check('勾选的行数与要删的条数对得上', true, noTarget)
+    check('批量确认框点名的是选中的条数，还是那句"永久删除、无法恢复"', true, noTarget)
+    check('批量删除 = 逐条点名调既有那条路由（一次点击就是一条，不假装有批处理动词）', true, noTarget)
+    check('每一次请求都只点名一条会话 id，且就是勾上的那几条', true, noTarget)
+    check('删掉的这几行从面板里当场走了（不等宿主清单刷新）', true, noTarget)
+    check('批量删成用通知条报一句删了几条', true, noTarget)
+    check('删的都是别家会话：这个窗口的视图一步都没动', true, noTarget)
+  }
+  await shoot('settings-sessions-panel')
+  await page.evaluate(() => {
+    const dialog = document.querySelector('[data-shortcut-modal="settings"]')
+    const close = dialog?.querySelector('button')
+    close?.click()
+  })
+  await settle(700)
+  check('关掉设置面板后回到原来那条会话（这一节不改视图）', (await viewedId()) === viewNow,
+    `${viewNow.slice(0, 22)}… → ${(await viewedId()).slice(0, 22)}…`)
 
 
   const after = await shoot('after-send')

@@ -71,16 +71,62 @@ assert.deepEqual(deleteHookNames, ['useDeleteRequest'], '删除框的可观察�
 assert.deepEqual(deleteVerbNames, ['settleDelete', 'removeSession', 'archiveThenDelete'],
   `删除框要的就这三个动作（收框、删一次、被"还活着"挡下之后先归档再删一次），实为：${deleteVerbNames.join(', ')}`)
 
+/**
+ * 设置页那一节的注入面：也从**声明**读，理由同上（成员多、写法混）。除 `hooks` 舱那份可观察源
+ * 之外都是动词，宿主把它们平铺成组件属性。
+ */
+const mgmtFaceDecl = (() => {
+  const start = source.indexOf('interface MgmtFace {')
+  assert.ok(start >= 0, '找不到设置页那一节的注入面声明 MgmtFace')
+  return source.slice(start, source.indexOf('\n    }', start))
+})()
+const mgmtHookNames = [...mgmtFaceDecl.matchAll(/readonly hooks: \{([\s\S]*?)\n {6}\}/gmu)]
+  .flatMap((match) => [...(match[1] ?? '').matchAll(/readonly ([A-Za-z]\w*):/gmu)])
+  .map((match) => `use${(match[1] ?? '').charAt(0).toUpperCase()}${(match[1] ?? '').slice(1)}`)
+const mgmtVerbNames = [...mgmtFaceDecl.matchAll(/^ {6}([A-Za-z]\w*)[?]?[(]/gmu)].map((match) => match[1] ?? '')
+assert.deepEqual(mgmtHookNames, ['useMgmt'], '面板只该带一份可观察源：那份从宿主两份 store 拼出来的读数')
+for (const verb of ['setQuery', 'setFilter', 'togglePicked', 'setConfirming', 'setWorkspace',
+  'setOpenMenu', 'dismissProblem', 'toggleAllShown', 'retry', 'archivePicked', 'setArchived',
+  'askDeleteRow', 'deletePicked', 'notify']) {
+  assert.ok(mgmtVerbNames.includes(verb), `面板注入面少了 ${verb}`)
+}
+// 复刻形态换了动词名字：这几样新的必须在，那两样旧的（打开、整批全选按钮）不许长回来。
+for (const gone of ['pickAllShown', 'clearPicked', 'openRow']) {
+  assert.ok(!mgmtVerbNames.includes(gone), `面板注入面又长回了 ${gone}：那一格与那颗按钮已经不是这个形状了`)
+}
+
+/**
+ * 宿主设置壳给一节的 owner props 只有 `close`（离开这一页），
+ * 见 packages/client/ui-settings/src/client/contract/slots.ts:165-175。数据必须由条目自己带。
+ */
+const SETTINGS_SECTION_PROPS = new Set(['close'])
+/**
+ * 宿主给「设置导航里那枚图标」这一格的读数只有 size 与 active
+ * （同文件 :177-183 的 `SettingsSectionIconOwnerProps`；按钮、文字与选中态都在宿主手里）。
+ */
+const SETTINGS_ICON_PROPS = new Set(['size', 'active'])
+
 const derivedProps = new Set([
   ...faceKeys.filter((key) => key !== 'hooks'), ...hookNames,
   ...deleteHookNames, ...deleteVerbNames,
+  ...mgmtHookNames, ...mgmtVerbNames,
+  ...SETTINGS_SECTION_PROPS,
+  ...SETTINGS_ICON_PROPS,
 ])
 
 /**
  * 插件自己子组件之间的属性（不是宿主座位给的）：联动清单把每件附件交给画图的子组件时用这三个键。
  * 它们不出现在座位注入面里，所以要从"必须有来源"的检查里单独认下来，别把内部接线当成宿主契约。
  */
-const INTERNAL_PROPS = new Set(['attachment', 'loadUrl', 'peekUrl'])
+/**
+ * 插件自己子组件之间的属性（不是宿主座位给的）：联动清单那件附件交给画图子组件用的三个键，
+ * 加上设置页那颗筛选下拉从外层拿的七项（label / items / selectedId / open / setOpen / pick /
+ * widthClass / tag / align）。这些都不该按"必须有宿主来源"去要，它们是内部接线。
+ */
+const INTERNAL_PROPS = new Set([
+  'attachment', 'loadUrl', 'peekUrl',
+  'label', 'items', 'selectedId', 'open', 'setOpen', 'pick', 'widthClass', 'tag', 'align',
+])
 
 /** 组件实际读到的属性：`props.<名字>`。 */
 const readProps = new Set(
@@ -532,4 +578,67 @@ test('命令侧拒绝的话要过界面本地化：不许把中英并列那句�
     '中英并列那一整串也要认得，否则界面上就还是双语')
   assert.ok(source.indexOf('const REFUSAL_KEYS:') > source.indexOf('const DICT'),
     '反查表只能在字典建好之后拼，建早了读到的是空表')
+})
+
+/**
+ * 设置页里那一节「会话管理」的形状：座位只用宿主公开的登记面，数据读宿主那两份 store，
+ * 删除一行都不新造 —— 立的是菜单那一路同一个待确认，批量是逐条调既有那条路由。
+ */
+test('设置页那一节只用宿主公开的东西：数据读两份 store，删除复用既有那条路由', () => {
+  assert.match(source, /ctx\.slots\.inject\('settings\.section', \(\) => ctx\.slots\.register\(\{\n {10}name: 'settings\.section',\n {10}id: SETTINGS_SECTION_ID,\n {10}order: SETTINGS_SECTION_ORDER,/u,
+    '这一节要走宿主的 settings.section 登记面，不自己搭一个设置页')
+  assert.ok(source.includes("label: () => t('mgmtNav')"),
+    '导航名要是按当前语言重读的 thunk：宿主换语言时重读 label，不会重读拼死的字符串')
+  assert.match(source, /locale: NS,\n {10}inject: \(\) => mgmtFace,/u,
+    '这一节的数据与动词由条目自己带：宿主给一节的只有 close')
+  // 两份 store：清单是已声明的依赖，归档集是软取（没挂上就当没有，不做成硬依赖）。
+  assert.match(source, /ctx\.sessions\.list\.getSnapshot\(\)/u,
+    '列表要读宿主那份清单 store，不自己再拉一份会漂移的账')
+  assert.match(source, /ctx\.sessions\.list as \{ subscribe\?:/u, '清单变了面板要跟着变：订宿主那份 store')
+  assert.match(source, /\.get\?\.\('workspaces'\)/u,
+    '归档集用框架文档里写的可选取法：这份装配没挂上就当没有，不写成硬依赖')
+  // 归档这条会话：先**不带** stopActivity 问宿主；只有用户在"先停再归档"那个框里点了头才带。
+  assert.match(source, /if \(next\) await ui\.archiveSession\(id\)/u,
+    '归档第一步不带 stopActivity：不许不打招呼就停掉用户正在跑的活')
+  assert.match(source, /await ui\.archiveSession\(target\.id, \{ stopActivity: true \}\)/u,
+    '确认之后才带 stopActivity 再归档一次')
+  assert.match(source, /if \(mgmtActiveRefusal\(error\) !== undefined\) \{\n {20}skipped \+= 1/u,
+    '批量里正在跑的只跳过、不算失败，也不停它的活')
+  assert.match(source, /rpc\?\.code !== 'workspace\/session-active'/u,
+    '将被停的活只从宿主那个拒绝的 details.activity 里读，插件不自己猜')
+  assert.match(source, /return t\('mgmtActOther', \{ count, kind \}\)/u,
+    '宿主点名了插件不认识的种类也要照数报出来，不许漏一项')
+  assert.match(source, /ui\.unarchiveSession\(id\)/u, '取消归档同样只用宿主动词')
+  assert.match(source, /h\(Menu, \{/u, '两颗筛选下拉要用宿主官方那个 Menu，不自己写一套浮层')
+  assert.match(source, /listClassName: 'dshsession-mgmt-menu'/u,
+    '浮层要 portal 到 body 并带自己的宽度类（就地画会被滚动的容器剪掉）')
+  assert.match(source, /const title = typeof item\?\.title === 'string'/u,
+    '工作目录名只从宿主那份 workspace store 里读，不自己拼名字')
+  // 删除这件事一行都不新造。
+  assert.match(source, /askDeleteRow: \(id: string, title: string\) => \{\n {12}deleteRequest\.set\(\{/u,
+    '面板里点删除要立起菜单那一路**同一个**待确认（同一个框、同一路拒绝文案与出路）')
+  assert.match(source, /const reply = await askHostDelete\(id\)/u,
+    '批量删除 = 逐条调既有那条路由：各自的 fail-closed 与各自的连带范围都还算得清')
+  assert.ok(!/\/session-expand\/delete[^\n]{0,40}batch/iu.test(source),
+    '宿主半区那条路由没有批处理动词，插件不许假装有一个')
+  assert.ok(!/ctx\.remote\.workspaces|remote\.workspaceRegistry/u.test(source),
+    '不许绕开公开 store 去自己拼一份归档账')
+  // 这一节照的是 DSH 自己的座位契约：源码里不许出现别家插件的名字或标识。
+  assert.ok(!/dsh-cool|CoolTea|settings-section\.tsx|delete-many/iu.test(source),
+    '源码里出现了第三方仓库的名字或标识')
+})
+
+/**
+ * 设置导航里那一枚字形：只能用宿主公开的 `settings.section.icon` 座位与宿主官方图标，
+ * 登记的 id 必须等于那一节的 id（对不上就不画），也不许自己描一笔 svg。
+ */
+test('设置页那一节的字形走宿主公开的 settings.section.icon，图标用官方那枚', () => {
+  assert.match(source, /ctx\.slots\.inject\('settings\.section\.icon', \(\) => ctx\.slots\.register\(\{\n {10}name: 'settings\.section\.icon',\n {10}id: SETTINGS_SECTION_ID,/u,
+    '字形要登记在宿主的 settings.section.icon 上，且 id 等于那一节的 id')
+  assert.match(source, /h\(IconArchiveOutlineRegular, \{/u, '那一枚用宿主官方的归档图标，不自己画一笔')
+  const iconBody = source.slice(source.indexOf('function SettingsNavIcon'), source.indexOf('/** 更新日期'))
+  assert.ok(iconBody.length > 40 && !/<svg|createElement\('svg'/u.test(iconBody),
+    '图标本体不许自己画 svg：只用宿主官方字形')
+  assert.match(source, /\.dshsession-mgmt-nav-icon \{[^}]*color: inherit/u,
+    '字形的颜色跟着宿主那一格走，不自调一份色')
 })

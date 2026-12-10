@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session Expand",
-    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. It also adds Delete session to the session menu: even the one this window has open goes, together with the subagent sessions it spawned, while sessions forked from it (side chats included) are untouched.",
+    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. It also adds Delete session to the session menu: even the one this window has open goes, together with the subagent sessions it spawned, while sessions forked from it (side chats included) are untouched. A Sessions page in Settings lists them all — search by name, filter by archive state, archive or open one, and delete several at once through that same delete implementation.",
     "detail": "docs/DETAIL.md"
   }
 }

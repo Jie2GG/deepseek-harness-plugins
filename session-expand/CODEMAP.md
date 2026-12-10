@@ -275,6 +275,7 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
 | `src/client.ts` | `UserRow` `CancelButton` `OverwriteDialog` `AttachmentDock` `DeleteDialog` `contentParts` `readView` `pickVersion` `collectHides` `applyHideStyles` `writeSessionStyle` `chatNodeKey` `quietRowKeys` `stringsOf` `createStore` `faceFor` `faceOf`-族动词 `makeClaim` `editToken` `editLine` `parseEditToken` `mentionRefs` `composerFor` `chip` `applyMentionChips` `mentionPresent` `reinsertChips` `replaceAndChip` `backupOf` `restoreBackup` `linkClaims` `linkBlocks` `formatClock` `pad2` `previewText` `deleteReasonOf` `askHostDelete` `afterHostDelete` `deleteFace` | 六处登记的渲染（四处会话级座位 + 整帧的删除确认框 + keyed 图标槽）+ 发送框流程（含正文里 `@` 引用复原成芯片）+ 会话菜单里那一行删除。会话级 store 三份（`editMode` / `pendingOverwrite` / `editView`），整页一份的 `deleteRequest`；`faces: Map<sessionId, EditFace>`、`draftBackups`（含 `occurrences`）、`presence`（路径存在性缓存）、`disposed` 收尾标志；样式只剩一类（点名隐藏 `data-dshsession-style`）加删除框那两行宿主口径。旧的气泡编辑器、补全事件转发、菜单锚定三套都已删除 |
 | `src/client.ts` | `DELETE_REASONS` `DeleteReply` `DeleteRequest` `DeleteFace` `Say` | 删除这件事在界面上的三份表：待确认的形状、注入面、**拒绝码 → 那一句人话**的映射（每个码都写成一次字面量 `t('deleteReason…')`，漏一个码 `client-props` 就红） |
 | `src/client.ts` | `REFUSAL_JOIN` `REFUSAL_KEYS` `REFUSAL_KEYS_BY_TEXT` `localizeRefusal()` + 两份字典里的 `editReason*` 十键 | 编辑被命令侧拒掉时界面上那句话：反查表把命令出口回的整句（单句中文、单句英文、并列那一串都认）认回字典键，再按当前界面语言说一遍；认不回来原样贴，字典缺这一项时（`t` 把键名当文案回传）也退回原文。**这两处话必须逐字一致**，对案由 `tests/client-copy.test.mjs` 钉住，那份码表从 `EditRefusalCode` 的 union 现取，不再手写清单 |
+| `src/client.ts` | `SETTINGS_SECTION_ID` `SETTINGS_SECTION_ORDER` `MgmtFilter` `MgmtRow` `MgmtOption` `MgmtSnapshot` `EMPTY_MGMT` `MgmtFace` `FilterMenu` `SettingsNavIcon` `mgmtDay()` `mgmtFullTime()` `SessionsSection`，以及 apply 里的 `mgmt` store / `readMgmt()` / `syncMgmt()` / `mgmtWorkspaceState()` / `mgmtNotify()` / `mgmtSayProblem()` / `mgmtActivityLines()` / `mgmtActiveRefusal()` / `mgmtFace` | 设置页里那一节「会话管理」（台账形态）：坐在宿主的 `settings.section` 上（`id` + `order: 12` + `label` 是 thunk）；导航那一行的字形坐在宿主的 `settings.section.icon` 上（登记的 id 必须等于节的 id，只用宿主官方归档图标，不自己画 svg）。读数由宿主两份 store 拼出来——`ctx.sessions.list` 的 `ids`/`byId`/`phase` 与 workspace 那份的 `items` + `archivedSessionIds`（软取 `ctx.get('workspaces')`），两份都订变化。界面：搜索框 + 两颗 `Menu` 下拉（工作区 / 状态）、四列网格表格（表头全选格带 `indeterminate`、两行行信息、状态一格三档色、操作两枚文字按钮）、计数行只在有勾选时画批量按钮、问题条带 ×、读不出时那一格给重试。查询词、两颗下拉的档位与开合、勾选、问题条、确认框开合都是这一节的现场状态；改一档就清一次勾选。搜索只匹配看得见的名字，`origin === 'subagent'` 与 `blank === true` 的行都不进表（后者是还没发言的新会话草稿位，只会显成一行工作目录名）；批量删除 = 逐条 `await askHostDelete(id)` 并**当场**隐藏删成的行，批量归档 = 逐条 `archiveSession(id)` 且**不带** stopActivity（正在跑的只跳过并计数），单条归档被宿主拒成 `workspace/session-active` 时立「要停止并归档这条会话吗？」那个确认、把 `details.activity` 逐行列出来，点头才带 `stopActivity` 再问一次；单条删除立的是 `shell.overlay` 那**同一个**待确认 |
 
 ## 关键流程
 
@@ -491,6 +492,63 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   靠它保证卸载之后不再往宿主的发送框里插东西。插入本身另有正文前缀核对 + `draftRev` CAS 兜底。
 - 本插件不在会话之外另存东西：日志里多出来的只有宿主的替换记录、`command/*` 与那条 retry。
 
+### 设置页里那一节「会话管理」（这一轮新增）
+
+宿主设置壳渲染某一节 → 条目 `inject` 面的成员**平铺**成组件属性、`hooks` 舱那份源绑成 `useMgmt(selector)`、
+owner props 只给 `close` → `SessionsSection`：
+
+1. 读数 `mgmt` 由 `readMgmt()` 现拼：`ctx.sessions.list`（宿主清单，硬依赖）+ `ctx.get('workspaces')`
+   那份 store 的 `items`（哪条会话属于哪个目录、目录显示叫什么）与 `archivedSessionIds`
+   （软取，没挂上就当没有归档条目、每条都退成"未关联工作区"）。
+   两份都在 `ctx.effect` 里订阅变化 → 宿主或别的窗口一改，面板当场跟着改；
+   读砸了的出路是那一格里的**重试**（`ctx.sessions.refresh()`，宿主公开动词）——
+   **读失败不能画成"还在读"**：`catch` 里刻意把 `pending` 关掉，让那一格落到"无法读取会话列表"。
+2. 排序照更新时间，同名再按名字；**`origin === 'subagent'` 的行不进列表**（与删母会话时的连带范围
+   是同一条边界，改一处就要改两处，否则列表与菜单两种说法）；**`blank === true` 的行也不进列表**
+   ——那是还没发过言的新会话草稿位，没有标题，宿主 displayTitle 会退成工作目录名，留在表里就是
+   一行看不懂的字（用户实测指出）。判据只用宿主清单条目自己的 `blank`
+   （`packages/api/session-controller/src/client/sessions/service.ts:44-51`「Filtering stays with the
+   consumer」、同目录 `lineage.ts:22-31`「lists hide blank sessions」、条目形状
+   `src/types.ts:145-159`），**不许按名字长短筛**。
+3. 搜索词只匹配 `title`（宿主的 durable title → displayTitle → id 那个取法），
+   工作目录与 id 不参与——界面上看不见的不许当成搜得到。
+4. 界面形态（复刻的那套，别再退回旧形状）：一行标题 +「搜索、筛选、归档或删除会话。」；
+   工具行是宿主 `Input` 那枚搜索框 + **两颗 `Menu` 下拉**（工作区那颗按目录名排、只在真有落单会话时
+   给"未关联工作区"；状态那颗三档：全部会话 / 未归档 / 已归档）——`FilterMenu` 把 `portal` 打开，
+   因为那一列本身会滚，就地画会被容器剪掉；trigger 上写的就是当前选中的那一项。
+   表格是**四列网格**（`22px | minmax(0,1fr) | 66px | 112px`）：表头一格是原生全选 checkbox
+   （半选靠 ref 回调现场设 `indeterminate`，CSS 里没有属性写法），后三格是「会话标题 / 状态 / 操作」；
+   每行两行文字（名字 + `工作区名 · 日期`，日期由 `mgmtDay()` 写成 `2026-12-09`、悬停 `mgmtFullTime()`），
+   状态一格只写一个词并挂 `dshsession-mgmt-status-{running|archived|unarchived}` 三档宿主状态色，
+   操作是两枚文字按钮（删除那枚 `…-link-danger` 悬停才染错误色）。整节撑满内容列，**只有表体滚动**。
+5. 勾选是这一节自己的现场状态：`readMgmt()` 每次把"已不在清单里"的剔掉，改一次搜索或换一档筛选
+   就整批清掉（免得删到此刻看不见的行）；表头那一格只作用**这一屏**看得见的行。
+6. 单条删除只 `deleteRequest.set({sessionId, displayTitle, mountedSessionId})`：
+   立的是 `shell.overlay` 里那**同一个**待确认框（标题、正文、被"还活着"挡下时那颗
+   「先归档，再删一次」全都共用），面板不画第二个单条框。
+7. 批量删除 `deletePicked()`：对勾选里的 id **逐条** `await askHostDelete(id)`（既有那条
+   `POST /session-expand/delete`），上一条回执的 `deleted` 记进 `swept`，落在 `swept` 里的
+   下一跳直接认（不再单独删一次），第一条被拒就 `break`；收尾与菜单那一路一致——
+   `ctx.sessions.refresh()`、删掉了正看着那条就 `uiWorkspace.startSession()`、通知条报句数，
+   被拒的那一条同时钉进那一行问题（`mgmtSayProblem`，旁边 × 可关）。
+   删成的那些当场进 `mgmtHidden`，`readMgmt()` 立刻不画它们 —— 不等宿主刷新。
+   回给调用方的是 `{done, failedName, detail}`，`detail` 走 `deleteReasonOf(t, reply)`，
+   界面上仍是那一路的拒绝文案。
+8. 归档只用宿主动词：单条先 `archiveSession(id)`（**不带** stopActivity）、`unarchiveSession(id)`，
+   批量 `archivePicked()` 也是**逐条**调同一个动词，且**跳过已经归档的**（那是空操作，
+   所以勾的全是已归档时「归档已选」禁用）。这一节**不做"打开会话"**——行上只有状态与
+   归档 / 删除，切会话仍走侧栏。批量框用宿主 `Modal`，标题点名条数，删除那颗复用既有的
+   `dshsession-delete-action` 红，不另调一份色。
+9. **正在跑的会话不能被打招呼都不打就停**：`archiveSession(id)` 被宿主拒成
+   `workspace/session-active` 时，`rpcError.details.activity` 里点名的就是将被停的活
+   （类型 `packages/api/workspace-controller/src/types.ts:38-46`；读法照宿主自己那一处
+   `packages/client/ui-workspace/src/client/index.ts:445-452`）。`mgmtActiveRefusal()` 只认这个码，
+   `mgmtActivityLines()` 把 `kind`（`turn` / `subagent` / `job` / `schedule`，各功能自己注册）
+   翻成一行行看得见的字，**认不出的种类也照数报**，然后 `mgmtStop` 立起「要停止并归档这条会话吗？」
+   那个框（宿主 `Modal`，正文点名是哪条会话）。`confirmStop()` 才带 `stopActivity: true` 再问一次，
+   `dismissStop()` 一次都不再调。批量归档里这些一律只**跳过**（`skipped` 计数），
+   界面上报「已归档 N 条，M 条正在运行的已跳过。」——批量里不停任何人的活。
+
 ## 修改影响范围
 
 - 改 `foldEvent` 的字段或语义 → 必须递增 `src/index.ts:stateVersion` 并改 `stateSchema`（持久缓存按版本作废）；
@@ -507,6 +565,26 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   `REFUSAL_COPY`、`REFUSAL_KEYS` 加两份字典的键 —— 漏哪一处都有测试当场红，不再像早先那样
   手写一份码表漏掉 `invalid_keep` 还照样绿。措辞上的雷记一笔：`invalid_keep` 原先写成
   「需要一串非空的附件 id」，把**合法的空清单** `[]`（意思是这次一个都不带）说成了非法。
+- 改**设置页那一节**的任何一块 → 各按这几处对齐：座位 `id`/`order`/`label` 变了要跟着改
+  `tests/client-render.test.mjs` 的座位普查（现为八处）与 `tests/live/browser-e2e.mjs` 里点导航那句
+  （按文字认「会话管理 / Sessions」，不按 id 认）；面板新加一件宿主零件就要在
+  `PRIMITIVES` 替身里补同名导出，否则 `require`  destructuring 拿到 undefined；
+  新增文案键必须中英各写一份，`client-copy` 双向对账会当场红。
+- 想改**列表的行来源或过滤口径**（比如把子智能体也列出来、或改成只列当前工作区）→
+  连带范围那句就得同时改：`src/session-delete.ts` 的 `buildDeleteTree`、README「连带只认
+  `origin === 'subagent'`」那条约束、`tests/session-delete.test.mjs` 与接口层的分叉现场、
+  以及两份使用说明里那句边界说明。只改面板会出现"列表里删不掉、菜单里已经没了"。
+- 想改**空白会话（`blank === true`）进不进台账** → 一起动四处：`src/client.ts` 里 `readMgmt()` 那条
+  `continue`、`tests/client-render.test.mjs` 的「还没发过言的空白会话不占一行」那条（替身清单里那条
+  `session-m-e` 就是它的靶子）、`tests/live/browser-e2e.mjs` 里与宿主 `session/list` 的集合对账
+  （两条都是按"非空白、非子智能体"这个集合算的），以及两份使用说明里那句说明。**别改用名字长短或
+  有没有标题来筛**：名字是宿主 `displayTitle` 退出来的结果，不是判据；宿主写明筛选归消费方
+  （`client/sessions/service.ts:44-51`），要筛就筛它给的字段。
+- 想让批量删除**一次请求删一串** → 那要在宿主半区加批处理动词并改那条路由的入参与回执，
+  属于"改已定型的删除实现"；现在逐条串行是刻意的（各自的 fail-closed 与各自 `retired` 点名都算得清）。
+- 面板要加"新建会话 / 打开会话"那颗 → 用 `ctx.uiWorkspace.startSession()` / `openSession(id)`
+  （与删掉正看着那条时跳过去用的是同一批宿主动词），不要自己调 `ctx.sessions.create()` 再去拼导航。
+  但先定清楚形态：这一节现在是一张台账，行上只有状态与归档 / 删除，打开归侧栏。
 - 改命令名 → 五处一起动：`src/types.ts:EDIT_COMMAND_NAME`（折叠认留痕 + 界面认 claim 都用它）、
   `src/index.ts:COMMAND_NAME`、`src/client.ts:COMMAND_LINE` 与 `EDIT_CLAIM_NAME`、
   `tests/state.test.mjs` 的命令名、`docs/DETAIL{,.zh}.md` 与根 README 索引行。
@@ -694,6 +772,14 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   `transform: rotate(45deg)`」「弹窗正文用 `--dsh-content-font-size`」「点亮用
   `--dsw-alias-brand-primary`」，并新增「样式表里不许出现 `!important`」。写死色值那条与变量白名单
   现在只看**去掉注释之后**的声明（注释里全是宿主的出处行号，不该算违规）。
+  设置页那一节带来 47 个键（`mgmtNav` … `mgmtArchivedSkipped`，复刻形态下改成一整台账口的措辞：
+  两颗下拉的"全部工作区 / 未关联工作区 / 全部会话"、表头三列、"已选择 N 个"、"归档已选 / 删除已选"、
+  "暂无会话 / 没有匹配的会话 / 无法读取会话列表"与重试），中英两份必须同时有 —— 双向对账与
+  "不留死文案"两条都会盯着；面板新增的那批样式同样只准用上面那族宿主 token
+  （外框与分隔用 `--dsw-alias-border-l2`、trigger 边框用 `-l4` 悬停 `-l3`、卡片与表头底用
+  `--dsw-alias-bg-layer-1`、状态三档用 `--dsw-alias-state-{success,warn,business}-primary`、
+  文字用 `--dsw-alias-label-secondary` / `-tertiary`、圆角 `--dsw-radius-md`、
+  focus 环 `--dsw-focus-ring-*`，红只在悬停且 `:not(:disabled)` 时上）。
   删除确认框这边另加三条（这一轮）：
   ① `deleteTitle` / `deleteBody` 的**中英两份逐字对账**——用户定下的是「要删除会话吗？」／
   「此操作将永久删除该会话及其子智能体聊天。删除后无法恢复。」，改一个字就红（这句原先是
@@ -702,7 +788,13 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   （`packages/subagent/*/locale/zh.json`、`ui-workspace/src/client/locales.ts`），一台 DSH 里不该有两种称呼；
   ③ 字典里每条值都不许含 `**`：宿主 `Modal` 的标题与正文按纯文本渲染，星号会原样显示。
 - `tests/client-props.test.mjs` — 源码级契约钉：注入成员↔组件属性对账、`use名字()` 不许空调用、
-  四处座位登记各带 `inject`/`locale`（用户行还要负 priority 且不声明 children）、
+  四处**会话级**座位登记各带 `inject`/`locale`（用户行还要负 priority 且不声明 children），
+  整页一份的四处（删除确认框、菜单那行的 keyed 图标槽、设置页那一节、设置导航那枚字形）
+  也逐个点名，普查现在是八处登记；字形那几条另钉「登记的 id 必须等于那一节的 id」、
+  「只用宿主官方字形，`SettingsNavIcon` 本体里不许出现自画的 `<svg>`」、以及"图标颜色跟着那一格走"；
+  设置页那一节的注入面成员从 `MgmtFace` 声明里现读（`hooks` 舱只许一份源 → `useMgmt`），
+  宿主给一节的 owner props 只有 `close`，所以面板的数据与动词必须由条目自己带；
+  另钉这一节只用公开登记面、两份 store、宿主公开动词与既有那条路由，且源码里不许出现第三方仓库的痕迹词，
   子组件之间的键（`attachment` / `loadUrl` / `peekUrl`）单独认下来，不混进"必须有宿主来源"那条账，
   编辑只用宿主门面（`composer.setDraft/beginCommand/addAttachments/removeAttachment/focus/notify`
   与 `ctx.conversation.input.requestDraftInitialization`）、编辑态只认 `claim.name` 与宿主的三个冻结相位、
@@ -801,6 +893,31 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   不少，芯片与编辑态跟过来」、「芯片主干按界面语言显示：中文 `/编辑#8`、英文 `/edit#8`，且英文界面
   照样认中文主干的 token（`/编辑#x` 仍因序号不纯数字被拒）」。这几条要 `await` 真计时器
   （`waitChips()` ≈ 420ms，覆盖到最后一轮 80ms 的核对），只 `settle()` 若干轮微任务是不够的。
+  本轮把设置页那一节的 13 条重写成 19 条（复刻形态）：行就是宿主清单那份账（`ctx.sessions.list` 替身可 publish，
+  按更新时间倒排、子智能体那条不单列、**一次 fetch 都不多发**）、每行两行文字（名字 +
+  `工作区名 · 2026-12-09`，日期形状单独断言）、状态那一格只写一个词且三档之一、操作只有归档与删除两枚、
+  搜索只匹配看得见的名字且改一次查询就清勾选、工作区那颗下拉的选项（全部 / 按名字排的目录 /
+  只有真有落单会话时才给"未关联"）与选没了那档要自动退回全部、状态那颗三档跟着归档集当场变（靠触发
+  订阅验）、表头那一格的半选与整批全选只作用看得见的行、没勾时批量按钮**根本不画**、
+  批量删除逐条串行（`deleteCalls[]` 记下每次 POST 的请求体，断言只有 `sessionId` 一个键、顺序照勾选）
+  且删成的行**当场**不再画、中途被拒就停下并点名到会话名与 `deleteReasonLive` 且那一行问题可关、
+  上一条连带带走下一条时只认一次且删掉正看着那条会跳新会话、删别家时不抢着报通知、
+  「归档已选」逐条调宿主动词且跳过已归档的、单条归档失败钉在问题条上而不报"已归档"、
+  三种画法（在读 / 没有匹配的 / 读不出加重试）、单条删除立的是菜单那一路同一个待确认、
+  批量框用宿主 `Modal` 且删除那颗复用既有的 `dshsession-delete-action`。
+  其中「先停再归档」那两条是这一轮补的：替身里 `ctx.activeIds` 让宿主的 `archiveSession(id)` 照真宿主那样
+  拒成 `workspace/session-active` 并在 `rpcError.details.activity` 里给出五种活（`turn` / `subagent` ×2 /
+  `job` / `schedule` / 一个插件不认识的 `probe`），断言第一次调用**不带** stopActivity、那个框立起来、
+  五种活各有说法且未知的照数报（`mgmtActOther` 里带着 `kind`）、点「停止并归档」才带上 `stopActivity`
+  再问一次；另一条断言点「取消」后 `ctx.archives` 长度不再涨、也没报任何"已归档"。
+  批量归档那条另钉「正在跑的只跳过、不算失败、也不停下整批」（`{done:1, skipped:1}`）。
+  另有一条专盯**空白会话**：清单里那条 `blank: true` 的（宿主 displayTitle 会退成 `default-workspace`
+  这种没头没尾的字）既不进表、也不算进 `total`，把它的 `blank` 改成 false 就当场排到最前 ——
+  这一条来自用户的实测（台账里多出一行 `default-workspace`）。
+  替身这边为此补了 `ctx.sessions.list`（publish 会通知订阅者）、`ctx.get('workspaces')` 的软取
+  （现在一并喂 `items` 与 `archivedSessionIds`）与监听清单、`uiWorkspace.unarchiveSession`，
+  以及 `PRIMITIVES` 里的 `Input` / `Menu` / 两枚字形——
+  **少一件就会在解构时拿到 undefined**，这也是为什么普查要断言注册数与每座的选项形状。
 - `tests/live-session.test.mjs` — 起宿主真实 `Session`（`@deepseek-ai/dsh-session`，仅测试用）：
   断言替换记录被宿主接受、`deriveMessages()` 只剩「A → 模型 A → 改后的 B」、原记录仍在流水账里、
   `foldEvent` 的成员表与 `session.surface.nodes` / `foldSurface` 逐次对齐；读数里的块序按
@@ -831,7 +948,7 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 124 项：侧栏里挑得到旧会话时 127 项；`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 162 项：侧栏里挑得到旧会话时 165 项；`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →
@@ -896,8 +1013,31 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
   `subagents` 为空、两条分叉都还在清单与盘上、状态照常读得出、最后各自单独删得掉）、
   现场二冷删除 7（有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、
   主会话还在）——**其中有六条是 `fs.existsSync` 直接看盘**，不信界面说法。
-  界面层现 124 项（侧栏里挑得到旧会话时 127 项），删除这一段占 44 条（分叉边界新增 15 条、
+  界面层现 162 项（侧栏里挑得到旧会话时 165 项），删除这一段占 44 条（分叉边界新增 15 条、
   删完跳新会话与删别家不跳新增 8 条）。
+  删除段之后的「设置页」一段占 33 条：先给当前会话发一句话当素材（清单常被前几轮验收删空，
+  而空白会话按口径不进表），再核宿主导航里有这一节且点得开、表格列的是宿主清单里的会话、
+  每行是"名字 + `工作区名 · 日期`"两行文字且日期写成 `2026-12-09`、状态一格只写一个词并按
+  `dshsession-mgmt-status-*` 三档上色、操作只有归档与删除两枚（没有多余的打开）、正看着那条也在列表里、
+  行上是看得见的名字（没起过名字的才退成 id）、搜索与清空、两颗下拉点开后是宿主自己的菜单
+  （`role=menu` + `role=menuitem`）且选项与 trigger 上的字都跟着选中项走、表头那一格整批勾选与放开
+  会带着计数行和批量按钮出现/消失、一条没勾时那两颗按钮根本不画、「归档已选」当场把状态变成已归档
+  再取消归档回来、勾几条就点几条既有删除路由（HTTP 层记的 `asked` 逐条对账）、删掉的行不等刷新就走、
+  通知条报句数、删别家视图不动、关掉设置面板仍回到原来那条会话。
+  其中两条是**硬对账**：在页面里 POST 宿主的 `session/list`，断言面板行的 id 集合正好等于清单里
+  `blank !== true && origin !== 'subagent'` 的那一集合，并断言清单里 `blank === true` 的空白会话
+  一条都没进表（就是用户实测指出的那行 `default-workspace`）；
+  字段形状与"筛选归消费方"的口径见 `packages/api/session-controller/src/types.ts:145-159` 与
+  `client/sessions/service.ts:44-51`、`lineage.ts:22-31`。
+  最后两条盯「归档正在跑的会话要先问一句」：屏里真有运行中的行时断言那个框立起来、
+  框里的活非空、点取消就一次都不再调宿主动词；没有这种行就当场说明走的是一般归档，
+  框本身由离线渲染层两条检查钉住。**没靶子就不假装通过**这条口径也写在批量删除与
+  批量归档的"没可动的行"分支上：明细里如实写"清单已被前几轮验收删空"
+  （这台实例的会话会被一轮轮验收吃掉），硬证据在接口层那 26 条与离线渲染层。
+  截图 `browser-settings-sessions-panel.png`。两条实测教训写在这里：宿主那颗 `Checkbox` 的可见文字在
+  `label` 的**另一个** span 里
+  （`ui-primitives/src/client/Checkbox.tsx:28-36` 是 `label > span.control > input`，旁边还有一个 span），
+  从 input 只往上走一层读到的是空串 —— 要认 `box.closest('label')`。
   本轮另加两条**手敲命令**的现场证据（在编辑那一段末尾，截图 `browser-hand-typed-refusal.png`）：
   在发送框里直接敲一条 `keepAttachments` 形状不对的 `/edit-message`、点宿主发送键，
   界面上留下的那一行必须**中英两句都在**（这条路没有插件界面翻译）且不再出现"非空"那种说法。

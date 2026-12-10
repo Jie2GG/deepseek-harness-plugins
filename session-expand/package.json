@@ -4,7 +4,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "Edits a message you already sent, and deletes the sessions you no longer want: the edited text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point.",
+  "description": "Edits a message you already sent, and cleans up the sessions you no longer want: the edited text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. A Sessions page in Settings lists them all — search, filter by archive state, archive or open one, and delete one or many at once.",
   "keywords": [
     "dsh",
     "dsh-bundle",
@@ -13,7 +13,8 @@
     "message",
     "edit",
     "rewind",
-    "delete"
+    "delete",
+    "settings"
   ],
   "license": "Apache-2.0",
   "repository": {

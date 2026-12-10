@@ -121,6 +121,24 @@ const PRIMITIVES = {
   IconEditOutlineRegular: function IconEditOutlineRegular() {
     return null
   },
+  // 设置页那一节用的宿主官方件（台账形态：搜索框 + 两颗 Menu 下拉 + 官方字形）。
+  // 这里只列浏览器半区**真的解构了**的几件：多写一件用不到的替身，就会掩盖"少要了一件"的错。
+  Input: function Input() {
+    return null
+  },
+  IconArchiveOutlineRegular: function IconArchiveOutlineRegular() {
+    return null
+  },
+  IconSearchOutlineRegular: function IconSearchOutlineRegular() {
+    return null
+  },
+  /** 复刻形态改用宿主的 Menu 当筛选下拉，caret 用官方 chevron-down。 */
+  Menu: function Menu() {
+    return null
+  },
+  IconChevronDownOutlineRegular: function IconChevronDownOutlineRegular() {
+    return null
+  },
   FileTypeIcon: function FileTypeIcon() {
     return null
   },
@@ -741,6 +759,25 @@ const ctx = {
     async refresh() {
       this.refreshes += 1
     },
+    /**
+     * 宿主那份会话清单 store 的替身（设置页那一节的数据源）：`ids` / `byId` / `phase`
+     * 可写，写了就通知订阅者。面板只读这一份，不该自己去 remote 拉第二份。
+     */
+    list: {
+      value: { ids: [], byId: {}, phase: 'ready' },
+      listeners: new Set(),
+      getSnapshot() {
+        return this.value
+      },
+      subscribe(listener) {
+        this.listeners.add(listener)
+        return () => this.listeners.delete(listener)
+      },
+      publish(next) {
+        this.value = next
+        for (const listener of [...this.listeners]) listener()
+      },
+    },
     binding() {
       if (!this.bind) return undefined
       const readable = this.readable
@@ -791,12 +828,67 @@ const ctx = {
    * `archiveFails` 打开时照宿主那样拒（停不下正在跑的活就是这一类）。
    */
   archives: [],
+  /** 面板上「打开」点名的会话（宿主公开动词 openSession 的现场记录）。 */
+  opened: [],
+  /** 取消归档被点名的会话。 */
+  unarchives: [],
+  /** 宿主那份 workspace store 的替身：面板从这一份读归档集与工作目录名（软取 `ctx.get('workspaces')`）。 */
+  workspaceArchived: [],
+  workspaceItems: [],
+  /** 面板订阅归档集时登记下来的监听（软取的那路）。 */
+  workspaceListeners: [],
+  /** 软取服务：本插件只用 `ctx.get('workspaces')` 这一项，别的都回 undefined。 */
+  get(name) {
+    if (name !== 'workspaces') return undefined
+    return {
+      list: {
+        getSnapshot: () => ({
+          archivedSessionIds: ctx.workspaceArchived,
+          items: ctx.workspaceItems,
+        }),
+        subscribe(listener) {
+          ctx.workspaceListeners.push(listener)
+          return () => {
+            const at = ctx.workspaceListeners.indexOf(listener)
+            if (at >= 0) ctx.workspaceListeners.splice(at, 1)
+          }
+        },
+      },
+    }
+  },
   /** 宿主「新会话」动词被叫过几次。 */
   started: [],
+  /** 这些会话被要求归档时照宿主那样拒：`rpcError.code = workspace/session-active`，
+   *  并在 `details.activity` 里点名将被停的活（形状照 packages/api/workspace-controller/src/types.ts:38-46）。 */
+  activeIds: [],
+  /** 归档被拒时要交回的活动清单（测"框里列出将被停的活"那一条用）。 */
+  activityFor: [
+    { kind: 'turn' },
+    { kind: 'subagent', items: [{ id: 'a' }, { id: 'b' }] },
+    { kind: 'job', items: [{ id: 'j' }] },
+    { kind: 'schedule', items: [{ id: 's' }] },
+    { kind: 'probe', items: [{ id: 'p' }] },
+  ],
   uiWorkspace: {
     async archiveSession(sessionId, options) {
       ctx.archives.push({ sessionId, stopActivity: options?.stopActivity === true })
+      if (ctx.activeIds.includes(sessionId) && options?.stopActivity !== true) {
+        const error = new Error('workspace session archive failed: workspace/session-active: active')
+        error.rpcError = {
+          code: 'workspace/session-active',
+          message: 'active',
+          details: { sessionId, activity: ctx.activityFor },
+        }
+        throw error
+      }
       if (archiveFails) throw new Error('workspace/session-active')
+    },
+    async unarchiveSession(sessionId) {
+      ctx.unarchives.push(sessionId)
+      if (archiveFails) throw new Error('workspace/session-active')
+    },
+    openSession(sessionId) {
+      ctx.opened.push(sessionId)
     },
     // 宿主那颗「新会话」按钮走的同一个公开动词；删掉正看着的那条之后该跳的就是它。
     startSession() {
@@ -841,13 +933,32 @@ const dockSeat = registrations.get('conversation.input.dock#session-expand.attac
 /** 删除那一行的图标与确认框：图标挂在宿主的 keyed 图标槽上，确认框挂在整帧浮层座位上。 */
 const deleteSeat = registrations.get('shell.overlay#session-expand.delete-dialog')
 const deleteIconSeat = registrations.get('contextMenu.icon#session-expand.delete')
+/** 设置页里那一节「会话管理」：坐在宿主设置壳的 settings.section 上，id 就是它的导航键。 */
+const mgmtSeat = registrations.get('settings.section#session-expand.sessions')
+/** 这一节在设置导航里那枚字形：挂在宿主的 keyed 图标槽上，id 必须等于节的 id。 */
+const mgmtIconSeat = registrations.get('settings.section.icon#session-expand.sessions')
 assert.ok(userSeat !== undefined, `没有登记用户消息行座位，已登记：${[...registrations.keys()].join(', ')}`)
 assert.ok(cancelSeat !== undefined, `没有登记发送框里的取消按钮：${[...registrations.keys()].join(', ')}`)
 assert.ok(dialogSeat !== undefined, `没有登记覆盖确认弹窗：${[...registrations.keys()].join(', ')}`)
 assert.ok(dockSeat !== undefined, `没有登记发送框上方的附件联动清单：${[...registrations.keys()].join(', ')}`)
 assert.ok(deleteSeat !== undefined, `没有登记删除确认弹窗：${[...registrations.keys()].join(', ')}`)
 assert.ok(deleteIconSeat !== undefined, `没有把删除那行的图标挂上宿主的 keyed 图标槽：${[...registrations.keys()].join(', ')}`)
-assert.equal(registrations.size, 6, `座位登记应只有这六处，实为 ${String(registrations.size)} 处`)
+assert.ok(mgmtSeat !== undefined, `没有登记设置页里那一节会话管理：${[...registrations.keys()].join(', ')}`)
+assert.ok(mgmtIconSeat !== undefined, `没有给设置页那一节挂官方字形：${[...registrations.keys()].join(', ')}`)
+// 宿主给这一格的读数只有 size / active：插件只把官方图标摆正，尺寸跟着宿主那一格走。
+const drawnIcon = mgmtIconSeat.Component({ size: 16, active: true })
+assert.equal(drawnIcon.type, PRIMITIVES.IconArchiveOutlineRegular,
+  '那一行的图标要用宿主官方那枚归档图标，插件不自己画一笔')
+assert.equal(drawnIcon.props.size, 16, '图标尺寸听宿主那一格给的')
+assert.equal(mgmtIconSeat.Component({ size: 0, active: false }).props.size, 16,
+  '宿主给了个不像的尺寸就退回 16，不把 0 画成一个点')
+assert.equal(registrations.size, 8, `座位登记应只有这八处，实为 ${String(registrations.size)} 处`)
+// 这一节只走宿主公开的登记面：id 在本插件命名空间里、导航名是可重读的 thunk（换语言要跟着换字）。
+assert.equal(mgmtSeat.options.name, 'settings.section', '设置页那一节必须坐在宿主声明的 settings.section 上')
+assert.equal(mgmtSeat.options.order, 12, '导航位置排在"模型"之后、"插件"之前，不与内置条目抢位')
+assert.equal(mgmtSeat.options.locale, 'session', '这一节的文案走本插件的语言命名空间')
+assert.equal(typeof mgmtSeat.options.label, 'function', '导航名得是 thunk，宿主换语言时才重读得到')
+assert.equal(mgmtSeat.options.label(), 'mgmtNav', '导航名取自字典里"会话管理"那一条')
 assert.equal(deleteIconSeat.Component, PRIMITIVES.IconTrashOutlineRegular, '图标要用宿主官方那枚垃圾桶，不自己画')
 assert.equal(registeredSources.length, 1, '应当向宿主登记且只登记一个 `/` 补全源')
 assert.equal(menuRegistrations.length, 1, '会话菜单里只该由本插件加一行删除')
@@ -1888,6 +1999,504 @@ test('联动清单那句拒绝在界面上不再说"非空"，也不带英文', 
   assert.equal(outcome.kind, 'error')
   assert.ok(!/非空/u.test(outcome.text), '界面上那句不能再说"非空"：空清单 [] 是合法的')
   assert.ok(outcome.text.includes('[]') && outcome.text.includes('不写'), '不写与写 [] 的两种意思要说全')
+})
+
+// ---- 设置页那一节「会话管理」（复刻形态）：两个下拉、表格、计数行与批量文字按钮 ----------
+
+/**
+ * 面板要看的那份宿主清单：三条能管的（一条运行中、一条没挂工作目录），
+ * 加两条不该占一行的 —— 一条子智能体派出去的、一条还没发过言的空白会话。
+ */
+const MGMT_LIST = {
+  ids: ['session-m-a', 'session-m-b', 'session-m-c', 'session-m-d', 'session-m-e'],
+  byId: {
+    'session-m-a': {
+      id: 'session-m-a', title: '甲会话', displayTitle: '甲会话',
+      cwd: 'D:/a', running: true, blank: false, updatedAt: 1765000000000,
+    },
+    'session-m-b': {
+      id: 'session-m-b', title: '乙（派出去干活的）', displayTitle: '乙（派出去干活的）',
+      origin: 'subagent', running: false, blank: false, updatedAt: 1765000600000,
+    },
+    'session-m-c': {
+      id: 'session-m-c', displayTitle: '丙会话',
+      cwd: 'D:/c', running: false, blank: false, updatedAt: 1765000300000,
+    },
+    'session-m-d': {
+      id: 'session-m-d', displayTitle: '丁会话',
+      cwd: 'D:/loose', running: false, blank: false, updatedAt: 1765000100000,
+    },
+    // 空白会话：DSH 给你留着的新会话草稿位，没标题也没消息，宿主那套显示名会退成工作目录名。
+    'session-m-e': {
+      id: 'session-m-e', displayTitle: 'default-workspace',
+      cwd: 'D:/default', running: false, blank: true, updatedAt: 1765000900000,
+    },
+  },
+  phase: 'ready',
+}
+
+/** 工作目录那份 store：哪条会话属于哪个目录、目录显示叫什么名。 */
+const MGMT_WORKSPACES = [
+  { workspaceId: 'ws-a', title: '甲工作区', sessionIds: ['session-m-a'] },
+  { workspaceId: 'ws-c', title: '丙工作区', sessionIds: ['session-m-c', 'session-m-b'] },
+]
+
+/** 面板的 props：宿主只给 close，条目 inject 面的成员平铺成属性，hooks 舱那份源绑成 useMgmt。 */
+function mgmtProps() {
+  const face = mgmtSeat.options.inject()
+  return {
+    t: (key, params) => `${key}${params === undefined ? '' : `:${JSON.stringify(params)}`}`,
+    close: () => closedSettings.push(1),
+    useMgmt: (selector) => selector(face.hooks.mgmt.getSnapshot()),
+    ...face,
+  }
+}
+
+/** 这一节里被点开的设置页离开动作记在哪儿（「打开」已经不在面板上，这里只留个计数器）。 */
+const closedSettings = []
+
+/** 这份 store 整页只有一份：每条检查自己把清单、工作目录、归档集与勾选复位。 */
+function resetMgmt(list = MGMT_LIST, archived = [], workspaces = MGMT_WORKSPACES) {
+  ctx.workspaceArchived = archived
+  ctx.workspaceItems = workspaces
+  // 归档那几路现场也复位：这几份数组整页共用，不清就会串到下一条检查。
+  ctx.archives.length = 0
+  ctx.unarchives.length = 0
+  ctx.activeIds = []
+  ctx.sessions.list.publish(list)
+  const face = mgmtSeat.options.inject()
+  face.setQuery('')
+  face.setFilter('all')
+  face.setWorkspace('all')
+  face.setOpenMenu('')
+  face.setConfirming(false)
+  face.dismissProblem()
+  return face
+}
+
+/** 渲染一次这一节。 */
+const mgmtTree = () => mgmtSeat.Component(mgmtProps())
+/** 这一节里的行，按画面顺序取出行身份。 */
+const mgmtRowIds = () => find(mgmtTree(), (node) => node.props?.['data-dshsession-role'] === 'mgmt-row')
+  .map((node) => node.props['data-dshsession-session'])
+/** 某一行的节点。 */
+const mgmtRowNode = (id) => find(mgmtTree(), (node) => node.props?.['data-dshsession-session'] === id)[0]
+/** 某一行的勾选框。 */
+const mgmtRowCheck = (id) => find(mgmtRowNode(id), (node) => node.props?.type === 'checkbox')[0]
+/** 某一行状态那一格写的字。 */
+const mgmtStatusOf = (id) => JSON.stringify(find(mgmtRowNode(id),
+  (node) => node.props?.['data-dshsession-role'] === 'mgmt-status')).includes('mgmtRunning')
+  ? 'running'
+  : (mgmtRowNode(id).props['data-dshsession-archived'] === '1' ? 'archived' : 'unarchived')
+/** 某一行的读数（名字、第二行、状态、操作）。 */
+const mgmtRowRead = (id) => {
+  const row = mgmtRowNode(id)
+  const main = find(row, (node) => node.props?.className === 'dshsession-mgmt-main')[0]
+  const name = find(main, (node) => node.props?.className === 'dshsession-mgmt-name')[0]
+  const meta = find(main, (node) => node.props?.className === 'dshsession-mgmt-meta')[0]
+  /** 把一棵子树里的文字串起来：替身不展开组件，读数只能按节点取。 */
+  const textOf = (node) => (node === undefined || node === null
+    ? ''
+    : (node.children ?? []).map((child) => (typeof child === 'string' || typeof child === 'number'
+      ? String(child)
+      : textOf(child))).join(''))
+  return {
+    name: textOf(name),
+    meta: textOf(meta).replace(/\s+/gu, ' '),
+    date: textOf(find(main, (node) => node.props?.className === 'dshsession-mgmt-date')[0]),
+    status: mgmtStatusOf(id),
+    archived: row.props['data-dshsession-archived'],
+    running: row.props['data-dshsession-running'],
+    checked: mgmtRowCheck(id)?.props?.checked,
+    actions: find(row, (node) => String(node.props?.['data-dshsession-action'] ?? '').startsWith('mgmt-'))
+      .map((node) => node.props['data-dshsession-action']),
+  }
+}
+/** 面板此刻的读数。 */
+const mgmtSnapshot = () => mgmtProps().useMgmt((state) => state)
+/**
+ * 某一颗筛选下拉的节点。假 React 不展开函数组件，所以这里读到的是传给 `FilterMenu` 那一层的
+ * props（label / items / selectedId / tag），正是这一节交给下拉的内容。
+ */
+const mgmtMenu = (tag) => find(mgmtTree(), (node) => node.props?.tag === tag)[0]
+
+test('这一节的行就是宿主清单那份账：两行文字、状态一格、操作两枚', () => {
+  freshSession('se-mgmt-rows')
+  resetMgmt()
+  const calls = fetches.length
+  // 按更新时间从新到旧；乙是子智能体派出去的那条，按既有边界不列（它时间最新，正好验的是过滤）。
+  assert.deepEqual(mgmtRowIds(), ['session-m-c', 'session-m-d', 'session-m-a'],
+    '顺序照更新时间倒排；子智能体那条与那条空白会话都不列（空白那条时间最新，正验的是过滤）')
+  const read = mgmtRowRead('session-m-a')
+  assert.equal(read.name.includes('甲会话'), true, '第一行就是界面上看得见的名字')
+  assert.equal(read.meta.includes('甲工作区'), true, `第二行第一段该是工作目录名：${read.meta}`)
+  assert.match(read.date, /^\d{4}-\d{2}-\d{2}$/u, `第二行第二段该是日期，实测：${read.date}`)
+  assert.deepEqual(read.actions, ['mgmt-archive', 'mgmt-delete'], '操作列只有归档与删除两枚')
+  assert.equal(fetches.length, calls, '面板不该自己去 remote 再拉一份清单')
+})
+
+/**
+ * 还没发过言的空白会话不该在台账里占一行：它没标题可显，界面上只剩一行看不懂的工作目录名。
+ * 判据是宿主自己那份 `blank`（它写明筛选归消费方：store 带着所有行，侧栏也只挑一条空白行显，
+ * packages/api/session-controller/src/client/sessions/service.ts:44-51、lineage.ts:22-31）。
+ */
+test('还没发过言的空白会话不占一行，一发过言就进来', () => {
+  freshSession('se-mgmt-blank')
+  resetMgmt()
+  assert.equal(mgmtRowIds().includes('session-m-e'), false, '空白那条不该进台账')
+  assert.equal(mgmtSnapshot().total, 3, '总数也不该把它算进去')
+  assert.equal(mgmtRowIds().some((id) => mgmtRowRead(id).name === 'default-workspace'), false,
+    '台账里不该出现"退成工作目录名"的那种行')
+  // 它一旦发过言（宿主把 blank 翻成 false），同一份清单里就该看得见它了。
+  ctx.sessions.list.publish({
+    ...MGMT_LIST,
+    byId: { ...MGMT_LIST.byId, 'session-m-e': { ...MGMT_LIST.byId['session-m-e'], blank: false } },
+  })
+  assert.equal(mgmtRowIds()[0], 'session-m-e', '发言之后按时间排到最前')
+  assert.equal(mgmtSnapshot().total, 4, '总数跟着加一条')
+})
+
+test('状态那一格只写一个词：运行中 / 已归档 / 未归档', () => {
+  freshSession('se-mgmt-status')
+  resetMgmt(MGMT_LIST, ['session-m-c'])
+  assert.equal(mgmtStatusOf('session-m-a'), 'running', '正在跑的那条标运行中')
+  assert.equal(mgmtStatusOf('session-m-c'), 'archived', '归档集里的那条标已归档')
+  assert.equal(mgmtStatusOf('session-m-d'), 'unarchived', '其余标未归档')
+  const tree = mgmtTree()
+  assert.equal(find(tree, (node) => node.props?.['data-dshsession-role'] === 'mgmt-blank').length, 0,
+    '这一格不再另起"还没发过言"那种标记，只写一个状态词')
+})
+
+test('搜索只匹配那一行看得见的名字：改一次查询就把勾选清掉', () => {
+  freshSession('se-mgmt-search')
+  const face = resetMgmt()
+  face.togglePicked('session-m-a', true)
+  assert.deepEqual(mgmtSnapshot().picked, ['session-m-a'])
+  face.setQuery('丁')
+  assert.deepEqual(mgmtRowIds(), ['session-m-d'], '显示的是名字就按名字找')
+  assert.deepEqual(mgmtSnapshot().picked, [], '换了一屏就不许留着用户看不见的勾选')
+  face.setQuery('session-m-c')
+  assert.deepEqual(mgmtRowIds(), [], 'id 不参与匹配（那一行看不见它）')
+  face.setQuery('d:/')
+  assert.deepEqual(mgmtRowIds(), [], '工作目录也不参与匹配')
+})
+
+test('工作区那颗下拉：只列这份清单里真出现过的目录，没有挂上的才给"未关联"', () => {
+  freshSession('se-mgmt-workspace-menu')
+  const face = resetMgmt()
+  const items = mgmtMenu('mgmt-filter-workspace').props.items.map((item) => item.id)
+  // 按目录显示名排（丙 bǐng 在甲 jiǎ 前），末尾那档"未关联工作区"只在真有这种行时才给。
+  assert.deepEqual(items, ['all', 'ws-c', 'ws-a', 'none'],
+    '选项是这份清单里真出现过的工作目录，加"全部"与"未关联"')
+  assert.equal(mgmtMenu('mgmt-filter-workspace').props.selectedId, 'all')
+  face.setWorkspace('ws-c')
+  assert.deepEqual(mgmtRowIds(), ['session-m-c'], '选一个目录就只列它的会话')
+  face.setWorkspace('none')
+  assert.deepEqual(mgmtRowIds(), ['session-m-d'], '未关联那一档点得动')
+  // "未关联"那一档整个消失了（每条会话都挂上目录了）：退回"全部"，不许把这一页卡在空列表上。
+  ctx.workspaceItems = [
+    { workspaceId: 'ws-c', title: '丙工作区', sessionIds: ['session-m-a', 'session-m-b', 'session-m-c', 'session-m-d'] },
+  ]
+  for (const listener of [...ctx.workspaceListeners]) listener()
+  assert.equal(mgmtSnapshot().workspaceFilter, 'all', '筛到没得筛的那一档要自己退回全部')
+  assert.deepEqual(mgmtMenu('mgmt-filter-workspace').props.items.map((item) => item.id),
+    ['all', 'ws-c'], '没有未关联的行时那一档也跟着消失')
+})
+
+test('归档状态那颗下拉跟着宿主的归档集走（订阅到就当场变）', () => {
+  freshSession('se-mgmt-archive-menu')
+  const face = resetMgmt()
+  assert.deepEqual(mgmtMenu('mgmt-filter-archive').props.items.map((item) => item.id),
+    ['all', 'unarchived', 'archived'])
+  assert.deepEqual(mgmtRowIds(), ['session-m-c', 'session-m-d', 'session-m-a'], '默认"全部会话"')
+  face.setFilter('archived')
+  assert.deepEqual(mgmtRowIds(), [], '这会儿一条都没归档')
+  ctx.workspaceArchived = ['session-m-c']
+  for (const listener of [...ctx.workspaceListeners]) listener()
+  assert.deepEqual(mgmtRowIds(), ['session-m-c'], '归档集一变面板当场跟着变')
+  face.setFilter('unarchived')
+  assert.deepEqual(mgmtRowIds(), ['session-m-d', 'session-m-a'], '仍按更新时间倒排，只是少了已归档那条')
+})
+
+test('表头那一格：半选、整屏全选都按看得见的行算', () => {
+  freshSession('se-mgmt-head-check')
+  const face = resetMgmt()
+  const head = () => find(mgmtTree(),
+    (node) => node.props?.['data-dshsession-action'] === 'mgmt-select-all')[0]
+  assert.equal(head().props.checked, false, '一条都没勾')
+  assert.equal(mgmtSnapshot().someSelected, false)
+  face.togglePicked('session-m-a', true)
+  assert.equal(mgmtSnapshot().someSelected, true, '勾了一部分是半选')
+  assert.equal(mgmtSnapshot().allSelected, false)
+  assert.equal(typeof head().props.ref, 'function', '半选那条线只能现场设，得留一个 ref 回调')
+  face.toggleAllShown()
+  assert.deepEqual(mgmtSnapshot().picked, ['session-m-a', 'session-m-c', 'session-m-d'],
+    '整批勾上只作用这一屏看得见的行')
+  assert.equal(mgmtSnapshot().allSelected, true)
+  face.setFilter('archived')
+  assert.equal(head().props.disabled, true, '这一屏一行都没有时那一格不给点')
+})
+
+test('计数行：没勾就不出批量按钮，勾了才出"归档已选 / 删除已选"', () => {
+  freshSession('se-mgmt-selectbar')
+  const face = resetMgmt()
+  let tree = mgmtTree()
+  assert.ok(JSON.stringify(find(tree,
+    (node) => node.props?.['data-dshsession-role'] === 'mgmt-picked')[0].children)
+    .includes('mgmtPicked'), '那一行先报选了几个')
+  assert.equal(find(tree, (node) => node.props?.['data-dshsession-action'] === 'mgmt-delete-picked').length, 0,
+    '一个都没勾时批量按钮根本不该画出来（也点不出空操作）')
+  face.togglePicked('session-m-c', true)
+  tree = mgmtTree()
+  const bulk = find(tree, (node) => String(node.props?.['data-dshsession-action'] ?? '').startsWith('mgmt-archive-picked')
+    || String(node.props?.['data-dshsession-action'] ?? '').startsWith('mgmt-delete-picked'))
+    .map((node) => node.props['data-dshsession-action'])
+  assert.deepEqual(bulk, ['mgmt-archive-picked', 'mgmt-delete-picked'])
+  assert.equal(find(tree, (node) => node.props?.['data-dshsession-action'] === 'mgmt-archive-picked')[0]
+    .props.disabled, false, '丙还没归档时归档已选能点')
+  ctx.workspaceArchived = ['session-m-c']
+  for (const listener of [...ctx.workspaceListeners]) listener()
+  assert.equal(mgmtSnapshot().archivablePicked, 0, '只剩已归档的勾选时，没有还能归档的了')
+  assert.equal(find(mgmtTree(), (node) => node.props?.['data-dshsession-action'] === 'mgmt-archive-picked')[0]
+    .props.disabled, true, '这时"归档已选"要禁用')
+})
+
+test('批量删除就是逐条串行调那条既有路由，删成的行当场从列表里走', async () => {
+  freshSession('se-mgmt-batch')
+  const face = resetMgmt()
+  face.togglePicked('session-m-a', true)
+  face.togglePicked('session-m-c', true)
+  deleteQueue.push({ ok: true, deleted: ['session-m-a'], removedDirs: 1 })
+  deleteQueue.push({ ok: true, deleted: ['session-m-c'], removedDirs: 1 })
+  const before = deleteCalls.length
+  const out = await face.deletePicked()
+  assert.deepEqual(out, { done: 2, failedName: '', detail: '' })
+  const calls = deleteCalls.slice(before)
+  assert.deepEqual(calls.map((call) => call.body.sessionId), ['session-m-a', 'session-m-c'],
+    '顺序照勾选：一次调用就是既有的那一条删除，不加新的批处理语义')
+  assert.ok(calls.every((call) => call.method === 'POST' && Object.keys(call.body).length === 1),
+    '请求体只有 sessionId：路径从来不由界面交')
+  assert.equal(ctx.sessions.refreshes, 1, '删完刷一次宿主清单，与菜单那一路同一步')
+  assert.deepEqual(mgmtRowIds(), ['session-m-d'], '删成的两条当场就不画了，不等宿主刷新')
+  assert.deepEqual(mgmtSnapshot().picked, [])
+})
+
+test('批量中途被拒就停下：那一行问题上说清删成几条、为什么', async () => {
+  freshSession('se-mgmt-batch-stop')
+  const face = resetMgmt()
+  face.togglePicked('session-m-a', true)
+  face.togglePicked('session-m-c', true)
+  deleteQueue.push({ ok: true, deleted: ['session-m-a'], removedDirs: 1 })
+  deleteQueue.push({ ok: false, code: 'session-live' })
+  const before = deleteCalls.length
+  const out = await face.deletePicked()
+  assert.equal(out.done, 1, '只认已经删成的那一条')
+  assert.equal(out.failedName, '丙会话', '停在哪一条要点名到界面上看得见的名字')
+  assert.equal(out.detail, 'deleteReasonLive', '原因还是那一路的拒绝文案，面板不另起一套说法')
+  assert.equal(deleteCalls.length - before, 2, '被拒之后不再往下删')
+  const problem = find(mgmtTree(), (node) => node.props?.['data-dshsession-role'] === 'mgmt-problem')[0]
+  assert.ok(JSON.stringify(problem).includes('deleteReasonLive'), '那一行问题钉在页上让用户看得见')
+  const dismiss = find(mgmtTree(),
+    (node) => node.props?.['data-dshsession-action'] === 'mgmt-dismiss-problem')[0]
+  dismiss.props.onClick()
+  assert.equal(mgmtSnapshot().problem, '', '旁边那颗 × 关得掉')
+})
+
+test('上一条的连带已经带走了下一条：只认一条；删掉正看着那条就跳新会话', async () => {
+  freshSession('se-mgmt-batch-sweep')
+  const face = resetMgmt()
+  face.togglePicked('session-m-a', true)
+  deleteQueue.push({
+    ok: true,
+    deleted: ['session-m-a', 'session-mounted'],
+    subagents: ['session-mounted'],
+    removedDirs: 2,
+  })
+  const before = deleteCalls.length
+  const started = ctx.started.length
+  const out = await face.deletePicked()
+  assert.deepEqual(out, { done: 2, failedName: '', detail: '' }, '回执点名几条就算几条，被带走的不再单独删')
+  assert.equal(deleteCalls.length - before, 1, '只有那一次调用')
+  assert.equal(ctx.started.length, started + 1, '删掉了这个窗口正看着的那条 → 按宿主那颗「新会话」跳走')
+})
+
+test('批量删的是别家会话时不跳视图，也不抢着报通知', async () => {
+  freshSession('se-mgmt-batch-other')
+  const face = resetMgmt()
+  face.togglePicked('session-m-d', true)
+  deleteQueue.push({ ok: true, deleted: ['session-m-d'], removedDirs: 1 })
+  const started = ctx.started.length
+  const notices = menuNotices.length
+  const out = await face.deletePicked()
+  assert.deepEqual(out, { done: 1, failedName: '', detail: '' })
+  assert.equal(ctx.started.length, started, '删别家不该动用户的视图')
+  assert.equal(menuNotices.length, notices, '通知那句由点确认那一步去说，这里不抢')
+})
+
+test('归档已选也是逐条调宿主那个动词，已经归档的跳过', async () => {
+  freshSession('se-mgmt-archive-picked')
+  const face = resetMgmt(MGMT_LIST, ['session-m-c'])
+  face.togglePicked('session-m-a', true)
+  face.togglePicked('session-m-c', true)
+  const out = await face.archivePicked()
+  assert.deepEqual(out, { done: 1, skipped: 0, failedName: '', detail: '' },
+    '已归档那条不该再点一次')
+  assert.deepEqual(ctx.archives.map((entry) => entry.sessionId), ['session-m-a'])
+  assert.deepEqual(ctx.archives.map((entry) => entry.stopActivity), [false],
+    '批量归档一律不带 stopActivity：不许不打招呼就停掉用户正在跑的活')
+  // 甲此刻还在跑（宿主会点名拒绝）：批量里它只被跳过，剩下的照常归档，也不钉问题条。
+  const face2 = resetMgmt()
+  ctx.activeIds = ['session-m-a']
+  face2.togglePicked('session-m-a', true)
+  face2.togglePicked('session-m-c', true)
+  const out2 = await face2.archivePicked()
+  assert.deepEqual(out2, { done: 1, skipped: 1, failedName: '', detail: '' },
+    '跑着的那条算跳过，不算失败，也不停下整批')
+  assert.deepEqual(ctx.archives.filter((entry) => entry.sessionId === 'session-m-a')
+    .map((entry) => entry.stopActivity), [false], '跳过那次的尝试也没带 stopActivity，活没被动过')
+  assert.equal(out2.failedName, '', '跳过不是错误：不该钉在那行问题上')
+})
+
+test('单条归档走宿主公开动词；成了报一句，拒了就钉在那行问题上', async () => {
+  freshSession('se-mgmt-archive-one')
+  const face = resetMgmt()
+  await face.setArchived('session-m-d', true, '丁会话')
+  assert.deepEqual(ctx.archives.at(-1), { sessionId: 'session-m-d', stopActivity: false },
+    '没在跑的会话：一次不带 stopActivity 的归档就成，不该顺手停任何东西')
+  assert.deepEqual(menuNotices.at(-1), { text: 'mgmtArchivedToast:{"name":"丁会话"}', success: true })
+  archiveFails = true
+  await face.setArchived('session-m-a', true, '甲会话')
+  const problem = find(mgmtTree(), (node) => node.props?.['data-dshsession-role'] === 'mgmt-problem')[0]
+  assert.ok(JSON.stringify(problem).includes('mgmtActionFailed'), '拒了要钉在页上，不是闪一下就没了')
+  assert.equal(menuNotices.length, 1, '失败不再另报一句"已归档"，只剩那一行问题')
+  archiveFails = false
+})
+
+/**
+ * 归档一条**还在跑**的会话：不能偷偷停。宿主在拒绝里点名将被停的活，
+ * 框要把它们一条条列出来；点「停止并归档」才带 stopActivity 再问一次，点「取消」一次都不再调。
+ */
+test('归档正在跑的会话先问一句，框里列出宿主点名的那些活', async () => {
+  freshSession('se-mgmt-stop')
+  const face = resetMgmt()
+  ctx.activeIds = ['session-m-a']
+  await face.setArchived('session-m-a', true, '甲会话')
+  assert.deepEqual(ctx.archives, [{ sessionId: 'session-m-a', stopActivity: false }],
+    '第一次只是问宿主归档，不带 stopActivity —— 停不停要用户点头')
+  assert.equal(mgmtSnapshot().stopping?.id, 'session-m-a', '那条会话的确认立起来了')
+  const tree = mgmtTree()
+  const modal = find(tree, (node) => node.props?.title === 'mgmtStopTitle')[0]
+  assert.ok(modal !== undefined, '没弹那个框，用户就不知道有活要被停')
+  assert.equal(modal.props.description, 'mgmtStopBody:{"name":"甲会话"}', '正文要点名是哪条会话')
+  assert.equal(modal.props.tone, 'warning', '警示语气，与两个删除框一致')
+  const listed = JSON.stringify(find(tree,
+    (node) => node.props?.['data-dshsession-role'] === 'mgmt-stop-activity')[0])
+    .replace(/\\"/gu, '"')
+  // 四种已知的活各有说法；认不出的种类也要照数报，不许因为插件不认识就漏掉一项。
+  for (const key of ['mgmtActTurn', 'mgmtActSubagents', 'mgmtActJobs', 'mgmtActSchedules', 'mgmtActOther']) {
+    assert.ok(listed.includes(key), `那份清单少了 ${key} 那一项`)
+  }
+  assert.ok(listed.includes('"count":2') && listed.includes('probe'), '数量与未知的种类都要如实写出来')
+  // 那两颗按钮在 Modal 的 footer 上（不在 children 里），只能按宿主的框那样进 footer 找。
+  const confirm = find(modal.props.footer,
+    (node) => node.props?.['data-dshsession-action'] === 'mgmt-stop-confirm')[0]
+  assert.deepEqual(confirm.children, ['mgmtStopAction'])
+  await face.confirmStop()
+  assert.deepEqual(ctx.archives.at(-1), { sessionId: 'session-m-a', stopActivity: true },
+    '确认之后才带 stopActivity 再归档一次')
+  assert.equal(mgmtSnapshot().stopping, null, '确认过就收框')
+  assert.deepEqual(menuNotices.at(-1), { text: 'mgmtArchivedToast:{"name":"甲会话"}', success: true })
+})
+
+test('那个确认里点取消就一次都不再调宿主动词，那条会话的活照旧跑着', async () => {
+  freshSession('se-mgmt-stop-cancel')
+  const face = resetMgmt()
+  ctx.activeIds = ['session-m-a']
+  await face.setArchived('session-m-a', true, '甲会话')
+  const attempts = ctx.archives.length
+  const modal = find(mgmtTree(), (node) => node.props?.title === 'mgmtStopTitle')[0]
+  assert.ok(modal !== undefined, '立起确认后这一屏就该画那个框')
+  const cancel = find(modal.props.footer,
+    (node) => node.props?.['data-dshsession-action'] === 'mgmt-stop-cancel')[0]
+  cancel.props.onClick()
+  assert.equal(mgmtSnapshot().stopping, null, '取消就收框')
+  assert.equal(ctx.archives.length, attempts, '取消之后一次都不再问宿主')
+  assert.deepEqual(menuNotices, [], '取消也没报任何"已归档"')
+})
+
+test('三种画法：在读、这一屏没有符合的、读不出清单加重试', () => {
+  freshSession('se-mgmt-states')
+  resetMgmt({ ...MGMT_LIST, ids: [], byId: {}, phase: 'pending' })
+  let tree = mgmtTree()
+  assert.equal(find(tree, (node) => node.props?.['data-dshsession-role'] === 'mgmt-loading').length, 1,
+    '宿主清单还没到就说"正在载入"，不画一张空表')
+  resetMgmt()
+  const face = mgmtSeat.options.inject()
+  face.setQuery('查不到的名字')
+  tree = mgmtTree()
+  assert.ok(JSON.stringify(find(tree,
+    (node) => node.props?.['data-dshsession-role'] === 'mgmt-nomatch')[0].children)
+    .includes('mgmtNoMatches'), '有会话但这一屏筛空了：说"没有匹配的会话"')
+  face.setQuery('')
+  resetMgmt({ ids: [], byId: {}, phase: 'ready' })
+  tree = mgmtTree()
+  assert.ok(JSON.stringify(find(tree,
+    (node) => node.props?.['data-dshsession-role'] === 'mgmt-empty')[0].children)
+    .includes('mgmtEmpty'), '确实一条都没有：说"暂无会话"')
+  const read = ctx.sessions.list.getSnapshot.bind(ctx.sessions.list)
+  ctx.sessions.list.getSnapshot = () => {
+    throw new Error('store-offline')
+  }
+  try {
+    resetMgmt()
+    tree = mgmtTree()
+    const failed = find(tree, (node) => node.props?.['data-dshsession-role'] === 'mgmt-failed')[0]
+    assert.ok(failed !== undefined, '读不出要说"无法读取会话列表"，不挂着在读骗人')
+    const retry = find(tree, (node) => node.props?.['data-dshsession-action'] === 'mgmt-retry')[0]
+    assert.ok(JSON.stringify(retry.children ?? []).includes('mgmtRetry'), '那一格还要给一颗重试')
+  } finally {
+    ctx.sessions.list.getSnapshot = read
+  }
+})
+
+test('面板里点「删除」立起的是同一个待确认：同一个框，当场记下正看着哪条', () => {
+  freshSession('se-mgmt-single')
+  mountedSession = 'session-m-a'
+  const face = resetMgmt()
+  face.askDeleteRow('session-m-c', '丙会话')
+  const request = deleteSeat.options.inject().hooks.deleteRequest.getSnapshot()
+  assert.deepEqual(request, {
+    sessionId: 'session-m-c',
+    displayTitle: '丙会话',
+    mountedSessionId: 'session-m-a',
+  }, '复用菜单那一路的确认框与判据：这里只交 id，正看着哪条当场记下')
+  deleteSeat.options.inject().hooks.deleteRequest.set(null)
+  mountedSession = 'session-mounted'
+})
+
+test('批量确认框：标题点名几条、正文是那句永久与不可恢复，删除那颗用既有的红', () => {
+  freshSession('se-mgmt-confirm')
+  const face = resetMgmt()
+  face.togglePicked('session-m-a', true)
+  face.togglePicked('session-m-c', true)
+  face.setConfirming(true)
+  const modal = find(mgmtTree(), (node) => node.type === PRIMITIVES.Modal)[0]
+  assert.ok(modal !== undefined, '开了确认框就要画得出来')
+  assert.equal(modal.props.title, 'mgmtPickedTitle:{"count":2}')
+  assert.equal(modal.props.description, 'mgmtPickedBody')
+  assert.equal(modal.props.tone, 'warning', '警示语气照单条删除那一个框')
+  const buttons = find(modal.props.footer,
+    (node) => String(node.props?.['data-dshsession-action'] ?? '').startsWith('mgmt-confirm'))
+    .map((node) => [node.props['data-dshsession-action'], node.props.className ?? ''])
+  assert.deepEqual(buttons, [['mgmt-confirm-cancel', ''],
+    ['mgmt-confirm-delete', 'dshsession-delete-action']],
+    '删除那颗复用既有的红色口径类，不另调一份色')
+  face.setConfirming(false)
+  face.togglePicked('session-m-a', false)
+  face.togglePicked('session-m-c', false)
+  assert.equal(find(mgmtTree(),
+    (node) => node.props?.['data-dshsession-action'] === 'mgmt-delete-picked').length, 0,
+    '勾光了就没按钮，也就开不出一个空的批量删除')
 })
 
 test('宿主 RPC 失败也照实报出来，不静默当成编辑成功', async () => {

@@ -110,6 +110,8 @@ window.__ModuleLoader__.load({
       IconTrashOutlineRegular,
       Modal, Tooltip, useClipboardCopy,
       FileTypeIcon, fileExtension, fileSizeText,
+      // 设置页那一节的零件：搜索框与那颗筛选下拉用的宿主官方 Menu，外加两枚字形。
+      Input, Menu, IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconSearchOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives/client') as {
       Button: any
       /** 取消那颗的笔画：就用宿主那颗加号的同一枚官方字形，转 45° 当 ✕（推导见 CSS 那一大段）。 */
@@ -129,6 +131,14 @@ window.__ModuleLoader__.load({
       Modal: any
       Tooltip: any
       useClipboardCopy: (text: string) => { readonly copied: boolean; readonly onCopy: () => void }
+      /** 设置页面板用的宿主官方件（导出名见 packages/client/ui-primitives/src/client/index.ts）。 */
+      Input: any
+      /** 宿主那份下拉/菜单的共用实现：这一节的两颗筛选用它，卡片自己 portal 到 body。 */
+      Menu: any
+      /** 这一节在设置导航里那枚字形：用宿主官方的归档图标，把默认那枚齿轮换掉。 */
+      IconArchiveOutlineRegular: any
+      IconChevronDownOutlineRegular: any
+      IconSearchOutlineRegular: any
     }
 
     /** 本插件文案命名空间。 */
@@ -137,6 +147,17 @@ window.__ModuleLoader__.load({
     const PROJECTION_KEY = 'sessionEdit'
     /** 提交时送给人机命令的前缀。 */
     const COMMAND_LINE = '/edit-message '
+    /**
+     * 设置页那一节的身份与排布。宿主把 `settings.section` 的条目投影成设置面板的导航行，
+     * 条目的 `id` 同时是 `settings.section.view` 的过滤键与可选图标槽的键
+     * （`packages/client/ui-settings/src/client/contract/slots.ts:67-88`）。
+     * 内置条目占着 account -10、general 0、models 10、plugins 15、remote-connection 25，
+     * 这一节坐 12：紧跟「模型」、在「插件」之前，不与任何内置项抢位。
+     */
+    const SETTINGS_SECTION_ID = 'session-expand.sessions'
+    const SETTINGS_SECTION_ORDER = 12
+    /** 面板上那三档归档状态筛选的取值（宿主没有"会话状态"这个概念，归档集就是它的口径）。 */
+    type MgmtFilter = 'all' | 'unarchived' | 'archived'
     /** 最后一版的窗口上界：与 src/types.ts 的 OPEN_WINDOW 一致（读数走 JSON，这里本地复制）。 */
     const OPEN_WINDOW = Number.MAX_SAFE_INTEGER
     /**
@@ -298,6 +319,55 @@ window.__ModuleLoader__.load({
         deleteReasonInternal: '插件在删除这一步自己出了意外，没删。',
         deleteReasonTransport: '没连上宿主的删除接口（刷新页面，或确认 DSH 已经重启后再试）。',
         deleteReasonFallback: '这次删除没成功：{detail}',
+        // —— 设置页里的「会话管理」：两个筛选下拉、一张表格、计数行与批量文字按钮。——
+        mgmtNav: '会话管理',
+        mgmtDesc: '搜索、筛选、归档或删除会话。',
+        mgmtSearchAria: '搜索会话标题',
+        mgmtSearch: '搜索...',
+        mgmtAllWorkspaces: '全部工作区',
+        mgmtNoWorkspace: '未关联工作区',
+        mgmtAllSessions: '全部会话',
+        mgmtFilterActive: '未归档',
+        mgmtFilterArchived: '已归档',
+        mgmtColTitle: '会话标题',
+        mgmtColStatus: '状态',
+        mgmtColActions: '操作',
+        mgmtSelectAll: '全选',
+        mgmtSelectOne: '选择 {title}',
+        mgmtPicked: '已选择 {count} 个',
+        mgmtArchivePicked: '归档已选',
+        mgmtDeletePicked: '删除已选',
+        mgmtRunning: '运行中',
+        mgmtLoading: '正在载入会话…',
+        mgmtEmpty: '暂无会话',
+        mgmtNoMatches: '没有匹配的会话',
+        mgmtLoadFailed: '无法读取会话列表',
+        mgmtRetry: '重试',
+        mgmtCloseProblem: '关闭',
+        mgmtArchive: '归档',
+        mgmtUnarchive: '取消归档',
+        mgmtPickedTitle: '要删除选中的 {count} 条会话吗？',
+        mgmtPickedBody: '此操作将永久删除这些会话及其子智能体聊天。删除后无法恢复。',
+        mgmtBusy: '正在删除（{done}/{total}）…',
+        mgmtPickedDone: '已删除 {count} 条会话',
+        mgmtPickedStopped: '删成 {done} 条，停在「{name}」：{detail}',
+        mgmtArchivedPicked: '已归档 {count} 条会话',
+        mgmtArchiveStopped: '归档了 {done} 条，停在「{name}」：{detail}',
+        mgmtArchivedToast: '已归档「{name}」',
+        mgmtUnarchivedToast: '已取消归档「{name}」',
+        mgmtActionFailed: '「{name}」没改成：{detail}',
+        // 归档一条还在跑的会话：先问一句，并把宿主点名的那些活列出来。
+        mgmtStopTitle: '要停止并归档这条会话吗？',
+        mgmtStopBody: '「{name}」还有正在进行的工作。归档会先把它停下，停下的工作不会自己接着跑。',
+        mgmtStopActivity: '将被停止的工作',
+        mgmtStopAction: '停止并归档',
+        mgmtStopPending: '正在停止并归档…',
+        mgmtActTurn: '进行中的回合',
+        mgmtActSubagents: '{count} 个运行中的子智能体',
+        mgmtActJobs: '{count} 个后台任务',
+        mgmtActSchedules: '{count} 条定时提醒',
+        mgmtActOther: '{count} 项其他工作（{kind}）',
+        mgmtArchivedSkipped: '已归档 {count} 条会话，{skipped} 条正在运行的已跳过。',
       },
       en: {
         edit: 'Edit',
@@ -370,6 +440,56 @@ window.__ModuleLoader__.load({
         deleteReasonInternal: 'The plugin hit an unexpected error while deleting; nothing was deleted.',
         deleteReasonTransport: 'Could not reach the Host delete route (reload the page, or check that DSH has restarted).',
         deleteReasonFallback: 'The delete did not go through: {detail}',
+        // —— The Sessions page in Settings: two filter dropdowns, a table,
+        //    a selection count line and text bulk actions. ——
+        mgmtNav: 'Sessions',
+        mgmtDesc: 'Search, filter, archive or delete sessions.',
+        mgmtSearchAria: 'Search session titles',
+        mgmtSearch: 'Search...',
+        mgmtAllWorkspaces: 'All workspaces',
+        mgmtNoWorkspace: 'No workspace',
+        mgmtAllSessions: 'All sessions',
+        mgmtFilterActive: 'Active',
+        mgmtFilterArchived: 'Archived',
+        mgmtColTitle: 'Session',
+        mgmtColStatus: 'State',
+        mgmtColActions: 'Actions',
+        mgmtSelectAll: 'Select all',
+        mgmtSelectOne: 'Select {title}',
+        mgmtPicked: '{count} selected',
+        mgmtArchivePicked: 'Archive selected',
+        mgmtDeletePicked: 'Delete selected',
+        mgmtRunning: 'Running',
+        mgmtLoading: 'Loading sessions…',
+        mgmtEmpty: 'No sessions yet',
+        mgmtNoMatches: 'No sessions match',
+        mgmtLoadFailed: 'The session list could not be read',
+        mgmtRetry: 'Retry',
+        mgmtCloseProblem: 'Close',
+        mgmtArchive: 'Archive',
+        mgmtUnarchive: 'Unarchive',
+        mgmtPickedTitle: 'Delete the selected {count} sessions?',
+        mgmtPickedBody: 'This permanently deletes these sessions and their subagent chats. It cannot be undone.',
+        mgmtBusy: 'Deleting ({done}/{total})…',
+        mgmtPickedDone: 'Deleted {count} sessions',
+        mgmtPickedStopped: 'Deleted {done}; stopped at “{name}”: {detail}',
+        mgmtArchivedPicked: 'Archived {count} sessions',
+        mgmtArchiveStopped: 'Archived {done}; stopped at “{name}”: {detail}',
+        mgmtArchivedToast: 'Archived “{name}”',
+        mgmtUnarchivedToast: 'Unarchived “{name}”',
+        mgmtActionFailed: '“{name}” did not go through: {detail}',
+        // Archiving a running session asks first, listing the work the Host named.
+        mgmtStopTitle: 'Stop this session and archive it?',
+        mgmtStopBody: '“{name}” still has work running. Archiving stops it first, and stopped work does not resume on its own.',
+        mgmtStopActivity: 'Work that will be stopped',
+        mgmtStopAction: 'Stop and archive',
+        mgmtStopPending: 'Stopping and archiving…',
+        mgmtActTurn: 'A turn in progress',
+        mgmtActSubagents: '{count} running subagents',
+        mgmtActJobs: '{count} background jobs',
+        mgmtActSchedules: '{count} scheduled follow-ups',
+        mgmtActOther: '{count} other items ({kind})',
+        mgmtArchivedSkipped: 'Archived {count}; {skipped} running sessions were skipped.',
       },
     }
 
@@ -520,6 +640,66 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
    选择器都带「:not(:disabled)」：跟宿主一样，禁用时退回按钮自己的次要色。 */
 .dshsession-delete-action:not(:disabled) { color: var(--dsw-alias-state-error-primary); }
 .dshsession-delete-reason { margin-top: 8px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary); }
+/* —— 设置页那一节：撑满设置的内容列，只有表格体滚动；颜色与圆角一律用宿主主题 token，深浅色都跟着走。
+   边框刻度（--dsw-alias-border-l2 / l3 / l4）、卡片底（--dsw-alias-bg-layer-1）、
+   状态色（success / warn / business）与 focus 环（--dsw-focus-ring-*）都在宿主自己的主题里
+   （packages/client/ui-theme/src/styles/design-platform.css 与 focus.css），插件不自调色；
+   focus 那两行的写法照宿主自己那两处（ui-primitives/src/client/ImageLightbox.module.css:54、
+   MarkdownText.module.css:499）。—— */
+.dshsession-mgmt { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; min-height: 0; gap: 12px; max-width: 760px; color: var(--dsw-alias-label-primary); }
+.dshsession-mgmt-title { margin: 0; font-size: 18px; font-weight: 600; line-height: 26px; }
+.dshsession-mgmt-desc { margin: 2px 0 0; color: var(--dsw-alias-label-tertiary); font-size: 13px; line-height: 20px; }
+.dshsession-mgmt-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dshsession-mgmt-search { flex: 1; min-width: 120px; box-sizing: border-box; }
+.dshsession-mgmt-filter-wrap { flex: none; min-width: 0; }
+.dshsession-mgmt-filter { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 32px; max-width: 180px; padding: 0 8px 0 10px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }
+.dshsession-mgmt-filter:hover { border-color: var(--dsw-alias-border-l3); }
+.dshsession-mgmt-filter:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.dshsession-mgmt-filter-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dshsession-mgmt-filter-workspace { width: 150px; }
+.dshsession-mgmt-filter-archive { width: 120px; }
+.dshsession-mgmt-caret { display: inline-flex; flex: none; align-items: center; justify-content: center; margin-left: auto; color: var(--dsw-alias-label-tertiary); }
+.dshsession-mgmt-caret svg { display: block; width: 12px; height: 12px; }
+.dshsession-mgmt-menu.dshsession-mgmt-menu { min-width: 180px; max-width: 280px; }
+.dshsession-mgmt-problem { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; border: .5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent); border-radius: var(--dsw-radius-sm); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent); color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; }
+.dshsession-mgmt-problem span { flex: 1; min-width: 0; white-space: pre-wrap; }
+.dshsession-mgmt-problem-close { flex: none; border: 0; background: transparent; padding: 0 2px; color: inherit; font: inherit; font-size: 14px; line-height: 18px; cursor: pointer; opacity: .7; }
+.dshsession-mgmt-problem-close:hover { opacity: 1; }
+.dshsession-mgmt-selectbar { display: flex; align-items: center; gap: 10px; min-height: 22px; }
+.dshsession-mgmt-selectcount { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dshsession-mgmt-bulk { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.dshsession-mgmt-headcheck { display: flex; align-items: center; justify-content: center; }
+.dshsession-mgmt-rowcheck { justify-self: center; margin: 0; accent-color: var(--dsw-alias-state-business-primary); cursor: pointer; }
+.dshsession-mgmt-headcheck input:disabled, .dshsession-mgmt-rowcheck:disabled { cursor: not-allowed; opacity: .4; }
+.dshsession-mgmt-table { display: flex; flex: 1; flex-direction: column; min-height: 0; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); overflow: hidden; }
+.dshsession-mgmt-tablebody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dshsession-mgmt-head, .dshsession-mgmt-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 66px 112px; align-items: center; column-gap: 8px; padding: 8px 10px; }
+.dshsession-mgmt-head { position: sticky; top: 0; z-index: 1; background: var(--dsw-alias-bg-layer-1); border-bottom: .5px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-tertiary); font-size: 11.5px; line-height: 18px; }
+.dshsession-mgmt-headactions { padding-right: 5px; text-align: right; }
+.dshsession-mgmt-row + .dshsession-mgmt-row { border-top: .5px solid var(--dsw-alias-border-l2); }
+.dshsession-mgmt-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dshsession-mgmt-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dshsession-mgmt-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
+.dshsession-mgmt-meta { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; line-height: 17px; color: var(--dsw-alias-label-tertiary); }
+.dshsession-mgmt-workspace { overflow: hidden; text-overflow: ellipsis; }
+.dshsession-mgmt-sep { flex: none; opacity: .7; }
+.dshsession-mgmt-date { flex: none; font-size: 11.5px; line-height: 17px; white-space: nowrap; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.dshsession-mgmt-status { font-size: 12px; line-height: 18px; white-space: nowrap; }
+.dshsession-mgmt-status-running { color: var(--dsw-alias-state-success-primary); }
+.dshsession-mgmt-status-unarchived { color: var(--dsw-alias-state-warn-primary); }
+.dshsession-mgmt-status-archived { color: var(--dsw-alias-label-tertiary); }
+.dshsession-mgmt-actions { display: flex; justify-content: flex-end; gap: 2px; min-width: 0; }
+.dshsession-mgmt-link { border: 0; border-radius: var(--dsw-radius-sm); padding: 2px 4px; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 12px; line-height: 18px; white-space: nowrap; cursor: pointer; }
+.dshsession-mgmt-link:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dshsession-mgmt-link:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.dshsession-mgmt-link:disabled { opacity: .45; cursor: not-allowed; }
+.dshsession-mgmt-link-danger:hover:not(:disabled) { color: var(--dsw-alias-state-error-primary); }
+.dshsession-mgmt-empty { padding: 26px 12px; text-align: center; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-tertiary); }
+.dshsession-mgmt-empty p { margin: 0 0 10px; }
+/* 「先停再归档」那个框里那份活动清单：只用宿主的文字色与行高节奏，不另起一套。 */
+.dshsession-mgmt-activity { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 19px; color: var(--dsw-alias-label-secondary); }
+/* 设置导航里那枚字形：只把官方图标摆正，尺寸与颜色都听宿主那一格的（不写死、不自调色）。 */
+.dshsession-mgmt-nav-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: inherit; }
 `
 
     /** 宿主用户行的内容拆分口径一致：正文块拼成文本，图片/文件交给宿主的图片工厂渲染。 */
@@ -1707,6 +1887,527 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
       reason === '' ? null : h('div', { className: 'dshsession-delete-reason', role: 'alert' }, reason)))
     }
 
+    // —— 设置页里那一节「会话管理」的数据形状与组件。——
+
+    /**
+     * 面板的一行：宿主清单里的一行，加上 workspace 那份 store 里的归档状态与工作目录名。
+     * 清单不自己拉第二份 —— 读的是 `ctx.sessions.list` 与 workspace 那份 store
+     * （宿主侧出处 packages/api/session-controller/src/client/sessions/service.ts:28-71、
+     * packages/api/workspace-controller/src/client/service.ts:35-92 与 types.ts:134），
+     * 所以这里的行、状态与时间跟侧栏是同一本账。
+     */
+    interface MgmtRow {
+      readonly id: string
+      /** 界面上看得见的名字：宿主的 displayTitle（durable 标题 → 目录名 → id 那套取法）。 */
+      readonly title: string
+      /** 这条会话所在的目录，只当行上的悬停说明用，不当名字用。 */
+      readonly cwd: string
+      /** 所属工作目录的显示名；空串表示没挂到任何工作目录（那一格退成"未关联工作区"）。 */
+      readonly workspaceTitle: string
+      /** 所属工作目录的 id；空串同上（工作区那颗下拉里"未关联工作区"那一档就是它）。 */
+      readonly workspaceId: string
+      readonly archived: boolean
+      readonly running: boolean
+      readonly updatedAt: number
+    }
+
+    /** 一颗筛选下拉的选项（宿主 `Menu` 要的就是这个形状）。 */
+    interface MgmtOption {
+      readonly id: string
+      readonly label: string
+    }
+
+    /** 面板要渲染的那份读数：行 + 两颗下拉的选项与当前档 + 勾选、批量状态与问题条。 */
+    interface MgmtSnapshot {
+      /** 宿主清单还没到、一行都还没有：那一格画「正在载入会话…」，不画一张空表。 */
+      readonly loading: boolean
+      /** 清单读不出（store 抛错或刷新失败）：那一格画「无法读取会话列表」加一颗重试。 */
+      readonly loadFailed: boolean
+      /** 要钉在这一页上的一条问题（旁边有 × 可关）；空串表示没有。 */
+      readonly problem: string
+      readonly total: number
+      /** 这份清单里**能管理的**全部行（还没过筛选与搜索）：批量要点名每一条的名字。 */
+      readonly rows: readonly MgmtRow[]
+      /** 这一档筛选与这条查询词下看得见的行。 */
+      readonly shown: readonly MgmtRow[]
+      readonly query: string
+      /** 归档状态那颗下拉：当前那档、画在 trigger 上的字，与三个选项。 */
+      readonly filter: MgmtFilter
+      readonly archiveLabel: string
+      readonly archiveItems: readonly MgmtOption[]
+      /** 工作区那颗下拉：当前那档、trigger 上的字，与按名字排好的选项。 */
+      readonly workspaceFilter: string
+      readonly workspaceLabel: string
+      readonly workspaceItems: readonly MgmtOption[]
+      /** 哪一颗下拉开着：同一时刻只可能开着一颗。 */
+      readonly openMenu: '' | 'workspace' | 'archive'
+      /**
+       * 一条**还在跑**的会话要归档时立起来的"先停再归档"确认：宿主拒绝归档时会在
+       * `details.activity` 里点名将被停的活（`packages/api/workspace-controller/src/types.ts:38-46`
+       * 与 `SessionActivity`，kind 由各功能注册：`turn` / `subagent` / `job` / `schedule`），
+       * 这里已经把它们按当前语言翻成一行行文字；null 表示这个确认没开着。
+       */
+      readonly stopping: {
+        readonly id: string
+        readonly title: string
+        readonly lines: readonly string[]
+      } | null
+      readonly picked: readonly string[]
+      /** 勾选里还能归档的条数（已经归档的再归档是空操作，那颗按钮就不给点）。 */
+      readonly archivablePicked: number
+      /** 表头那一格：这一屏是不是全勾上了、只勾了一部分（半选由 ref 现场设）。 */
+      readonly allSelected: boolean
+      readonly someSelected: boolean
+      readonly busy: boolean
+      readonly busyDone: number
+      readonly busyTotal: number
+      /** 批量删除那个确认框开没开（框用宿主 `Modal`，就长在这一节里）。 */
+      readonly confirming: boolean
+    }
+
+    /** 空读数：第一次算出来之前的样子（还没读到清单，所以是"在读"）。 */
+    const EMPTY_MGMT: MgmtSnapshot = {
+      loading: true,
+      loadFailed: false,
+      problem: '',
+      total: 0,
+      rows: [],
+      shown: [],
+      query: '',
+      filter: 'all',
+      archiveLabel: '',
+      archiveItems: [],
+      workspaceFilter: 'all',
+      workspaceLabel: '',
+      workspaceItems: [],
+      openMenu: '',
+      stopping: null,
+      picked: [],
+      archivablePicked: 0,
+      allSelected: false,
+      someSelected: false,
+      busy: false,
+      busyDone: 0,
+      busyTotal: 0,
+      confirming: false,
+    }
+
+    /**
+     * 这一节的操作面。宿主把条目 `inject` 面的顶层成员**平铺**成组件属性，
+     * `hooks` 舱里的固定名源绑成 `use<名字>`（推导与本文件上面那几处座位一致，
+     * packages/client/ui-slots/src/client/index.ts:601-625），所以组件按这些名字直接取。
+     */
+    interface MgmtFace {
+      readonly hooks: {
+        /** 宿主把 `hooks` 舱里的固定名源绑成 `useMgmt(selector)`（与其它座位同一套约定）。 */
+        readonly mgmt: ReturnType<typeof createStore<MgmtSnapshot>>
+      }
+      /** 搜索框里那串字：只筛那一行看得见的名字；改一档或改查询就顺手清掉勾选。 */
+      setQuery(value: string): void
+      /** 归档状态那颗下拉。 */
+      setFilter(value: MgmtFilter): void
+      /** 工作区那颗下拉（'all' / 某个工作目录 id / 'none' 未关联）。 */
+      setWorkspace(value: string): void
+      /** 哪颗下拉开着。 */
+      setOpenMenu(value: '' | 'workspace' | 'archive'): void
+      /** 关掉那一行问题条。 */
+      dismissProblem(): void
+      togglePicked(id: string, next: boolean): void
+      /** 表头那一格：把这一屏看得见的行整批勾上或整批放开（被筛掉的不顺手选）。 */
+      toggleAllShown(): void
+      setConfirming(next: boolean): void
+      /** 清单读不出时那一颗重试：重新问宿主拉一次（`ctx.sessions.refresh`）。 */
+      retry(): void
+      /**
+       * 逐条归档勾选里那些还没归档的。**运行中的先跳过**：停活是会被察觉的动静，
+       * 批量里不打招呼就停掉一批不等于用户想停，所以只报个跳过数，让用户逐条点那一个确认框。
+       */
+      archivePicked(): Promise<{ done: number; skipped: number; failedName: string; detail: string }>
+      /**
+       * 归档一条会话：先**不带** stopActivity 问宿主 —— 没在跑的一步就成；
+       * 在跑的宿主会拒成 `workspace/session-active` 并在 `details.activity` 里点名将被停的活，
+       * 于是立起那个"先停再归档"的确认，绝不偷偷停用户正在跑的回合。取消归档不需要问。
+       */
+      setArchived(id: string, next: boolean, title: string): Promise<void>
+      /** 确认框里点「停止并归档」：这次带 stopActivity 再归档一次。 */
+      confirmStop(): Promise<void>
+      /** 确认框里点「取消」或按 ×：什么都不做，那条会话的活照旧跑着。 */
+      dismissStop(): void
+      /** 单条删除：立起的是与会话菜单那一行**同一个**待确认（同一个框、同一条路由）。 */
+      askDeleteRow(id: string, title: string): void
+      /** 逐条串行删掉勾选里的会话：回"删成几条、停在哪一条、原因是什么"。 */
+      deletePicked(): Promise<{ done: number; failedName: string; detail: string }>
+      notify(text: string, success?: boolean): void
+    }
+
+
+    /** 工具行上那一个筛选下拉：宿主的 `Menu` 挂在一颗自己画的 trigger 上（要和搜索框等高）。 */
+    function FilterMenu(props: any): any {
+      const t = props.t as Say
+      const label = String(props.label ?? '')
+      const items = props.items as readonly { id: string; label: string }[]
+      const selectedId = String(props.selectedId ?? '')
+      const open = props.open === true
+      const setOpen = props.setOpen as (next: boolean) => void
+      const pick = props.pick as (id: string) => void
+      return h(Menu, {
+        open,
+        // 弹层要 portal 到 body：这一节所在的选项列本身会滚，就地画会被容器剪掉。
+        portal: true,
+        align: props.align === 'end' ? 'end' : 'start',
+        items: items.map((item) => ({ id: item.id, label: item.label })),
+        selectedId,
+        listClassName: 'dshsession-mgmt-menu',
+        className: 'dshsession-mgmt-filter-wrap',
+        onSelect: (id: string) => {
+          setOpen(false)
+          pick(id)
+        },
+        onClose: () => {
+          setOpen(false)
+        },
+        anchor: h('button', {
+          type: 'button',
+          className: `dshsession-mgmt-filter ${String(props.widthClass ?? '')}`.trim(),
+          'aria-haspopup': 'menu',
+          'aria-expanded': open,
+          'data-dshsession-action': String(props.tag ?? 'filter'),
+          onClick: () => {
+            setOpen(!open)
+          },
+        },
+        h('span', { className: 'dshsession-mgmt-filter-label', title: label }, label),
+        h('span', { className: 'dshsession-mgmt-caret', 'aria-hidden': 'true' },
+          h(IconChevronDownOutlineRegular, { size: 12 }))),
+      })
+    }
+
+    /**
+     * 这一节在设置导航里的那枚字形。宿主给这一格的读数只有 `size` 与 `active`
+     * （`settings.section.icon` 的契约：`packages/client/ui-settings/src/client/contract/slots.ts:81-88`
+     * 与同文件 `SettingsSectionIconOwnerProps:177-183`；登记的 id 必须等于节的 id，对不上就不画），
+     * 按钮与文字都还在宿主手里，插件只交一枚官方图标，颜色跟着那一格走，深浅色都不自调。
+     */
+    function SettingsNavIcon(props: any): any {
+      const size = Number(props.size ?? 16)
+      return h(IconArchiveOutlineRegular, {
+        size: Number.isFinite(size) && size > 0 ? size : 16,
+        className: 'dshsession-mgmt-nav-icon',
+      })
+    }
+
+    /** 更新日期：`2026-11-12` 这种写法，与宿主那一列的密度对齐；悬停看完整时刻。 */
+    function mgmtDay(ms: number): string {
+      if (!Number.isFinite(ms) || ms <= 0) return ''
+      const at = new Date(ms)
+      return `${String(at.getFullYear())}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())}`
+    }
+
+    /** 悬停说明里的完整时刻（到分钟）。 */
+    function mgmtFullTime(ms: number): string {
+      if (!Number.isFinite(ms) || ms <= 0) return ''
+      const at = new Date(ms)
+      return `${mgmtDay(ms)} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+    }
+
+    /**
+     * 设置页里那一节的样子：一行标题与说明、一行工具（搜索 + 两个筛选下拉）、一条问题条、
+     * 一行"已选择 N 个 + 批量文字按钮"、一张表格（粘性表头：全选格 / 会话标题 / 状态 / 操作），
+     * 每行两行文字（名字 + 工作区名 · 日期）、状态一个词、操作两枚文字按钮。
+     * 零件取自宿主通用组件包（`Input`、`Menu`、`Button`、`Modal`、官方 chevron），
+     * 表格与 trigger 的形状由本插件样式照宿主那套刻度描（边框用 `--dsw-alias-border-l*`）。
+     */
+    function SessionsSection(props: any): any {
+      const t = props.t as Say
+      const useMgmt = props.useMgmt as (
+        selector: (state: MgmtSnapshot | null) => MgmtSnapshot | null,
+      ) => MgmtSnapshot | null
+      const setQuery = props.setQuery as (value: string) => void
+      const setFilter = props.setFilter as (value: MgmtFilter) => void
+      const setWorkspace = props.setWorkspace as (value: string) => void
+      const setOpenMenu = props.setOpenMenu as (value: '' | 'workspace' | 'archive') => void
+      const dismissProblem = props.dismissProblem as () => void
+      const togglePicked = props.togglePicked as (id: string, next: boolean) => void
+      const toggleAllShown = props.toggleAllShown as () => void
+      const setConfirming = props.setConfirming as (next: boolean) => void
+      const retry = props.retry as () => void
+      const archivePicked = props.archivePicked as MgmtFace['archivePicked']
+      const confirmStop = props.confirmStop as () => Promise<void>
+      const dismissStop = props.dismissStop as () => void
+      const setArchived = props.setArchived as (id: string, next: boolean, title: string) => Promise<void>
+      const askDeleteRow = props.askDeleteRow as (id: string, title: string) => void
+      const deletePicked = props.deletePicked as MgmtFace['deletePicked']
+      const notify = props.notify as (text: string, success?: boolean) => void
+      const snap = useMgmt((state) => state) ?? EMPTY_MGMT
+      const rows = snap.shown
+      const pickedSet = new Set(snap.picked)
+      /** 批量删除：跑完收框，成几条、停在哪一条都要说得出。 */
+      const runBatch = (): void => {
+        void deletePicked().then((out) => {
+          setConfirming(false)
+          if (out.failedName === '') {
+            if (out.done > 0) notify(t('mgmtPickedDone', { count: out.done }), true)
+            return
+          }
+          notify(t('mgmtPickedStopped', {
+            done: out.done,
+            name: out.failedName,
+            detail: out.detail === '' ? t('deleteReasonInternal') : out.detail,
+          }))
+        })
+      }
+      let body: any
+      if (snap.loading) {
+        body = h('div', { className: 'dshsession-mgmt-empty', 'data-dshsession-role': 'mgmt-loading' }, t('mgmtLoading'))
+      } else if (snap.loadFailed) {
+        body = h('div', { className: 'dshsession-mgmt-empty', 'data-dshsession-role': 'mgmt-failed' },
+          h('p', null, t('mgmtLoadFailed')),
+          h(Button, {
+            variant: 'outline',
+            onClick: retry,
+            'data-dshsession-action': 'mgmt-retry',
+          }, t('mgmtRetry')))
+      } else if (rows.length === 0) {
+        body = h('div', {
+          className: 'dshsession-mgmt-empty',
+          'data-dshsession-role': snap.total === 0 ? 'mgmt-empty' : 'mgmt-nomatch',
+        }, snap.total === 0 ? t('mgmtEmpty') : t('mgmtNoMatches'))
+      } else {
+        body = rows.map((row) => h('div', {
+          className: 'dshsession-mgmt-row',
+          key: row.id,
+          role: 'row',
+          'data-dshsession-role': 'mgmt-row',
+          'data-dshsession-session': row.id,
+          'data-dshsession-archived': row.archived ? '1' : '0',
+          'data-dshsession-running': row.running ? '1' : '0',
+          'data-dshsession-picked': pickedSet.has(row.id) ? 'true' : 'false',
+        },
+        h('input', {
+          className: 'dshsession-mgmt-rowcheck',
+          type: 'checkbox',
+          role: 'cell',
+          checked: pickedSet.has(row.id),
+          disabled: snap.busy,
+          'aria-label': t('mgmtSelectOne', { title: row.title }),
+          onChange: (event: any) => togglePicked(row.id, event?.target?.checked === true),
+        }),
+        h('div', { className: 'dshsession-mgmt-main', role: 'cell' },
+          h('span', { className: 'dshsession-mgmt-name', title: row.title }, row.title),
+          h('span', { className: 'dshsession-mgmt-meta' },
+            h('span', {
+              className: 'dshsession-mgmt-workspace',
+              title: row.cwd === '' ? row.workspaceTitle : row.cwd,
+            }, row.workspaceTitle === '' ? t('mgmtNoWorkspace') : row.workspaceTitle),
+            h('span', { className: 'dshsession-mgmt-sep', 'aria-hidden': 'true' }, '·'),
+            h('time', {
+              className: 'dshsession-mgmt-date',
+              ...(row.updatedAt > 0 ? { dateTime: new Date(row.updatedAt).toISOString() } : {}),
+              title: mgmtFullTime(row.updatedAt),
+            }, mgmtDay(row.updatedAt)))),
+        h('span', {
+          className: `dshsession-mgmt-status dshsession-mgmt-status-${row.running ? 'running' : row.archived ? 'archived' : 'unarchived'}`,
+          role: 'cell',
+          'data-dshsession-role': 'mgmt-status',
+        }, row.running ? t('mgmtRunning') : row.archived ? t('mgmtFilterArchived') : t('mgmtFilterActive')),
+        h('div', { className: 'dshsession-mgmt-actions', role: 'cell' },
+          h('button', {
+            type: 'button',
+            className: 'dshsession-mgmt-link',
+            disabled: snap.busy,
+            'data-dshsession-action': row.archived ? 'mgmt-unarchive' : 'mgmt-archive',
+            onClick: () => {
+              void setArchived(row.id, !row.archived, row.title)
+            },
+          }, row.archived ? t('mgmtUnarchive') : t('mgmtArchive')),
+          h('button', {
+            type: 'button',
+            className: 'dshsession-mgmt-link dshsession-mgmt-link-danger',
+            disabled: snap.busy,
+            'data-dshsession-action': 'mgmt-delete',
+            onClick: () => askDeleteRow(row.id, row.title),
+          }, t('deleteConfirm')))))
+      }
+      return h('section', {
+        className: 'dshsession-mgmt',
+        'data-dshsession-role': 'sessions-manager',
+      },
+      h('div', null,
+        h('h2', { className: 'dshsession-mgmt-title' }, t('mgmtNav')),
+        h('p', { className: 'dshsession-mgmt-desc' }, t('mgmtDesc'))),
+      h('div', { className: 'dshsession-mgmt-bar', 'data-dshsession-role': 'mgmt-bar' },
+        h(Input, {
+          className: 'dshsession-mgmt-search',
+          icon: h(IconSearchOutlineRegular, { size: 14 }),
+          type: 'search',
+          value: snap.query,
+          placeholder: t('mgmtSearch'),
+          'aria-label': t('mgmtSearchAria'),
+          disabled: snap.busy,
+          onChange: (event: any) => setQuery(String(event?.target?.value ?? '')),
+        }),
+        h(FilterMenu, {
+          t,
+          label: snap.workspaceLabel,
+          items: snap.workspaceItems,
+          selectedId: snap.workspaceFilter,
+          open: snap.openMenu === 'workspace',
+          setOpen: (next: boolean) => setOpenMenu(next ? 'workspace' : ''),
+          pick: (id: string) => setWorkspace(id),
+          widthClass: 'dshsession-mgmt-filter-workspace',
+          tag: 'mgmt-filter-workspace',
+        }),
+        h(FilterMenu, {
+          t,
+          label: snap.archiveLabel,
+          items: snap.archiveItems,
+          selectedId: snap.filter,
+          open: snap.openMenu === 'archive',
+          align: 'end',
+          setOpen: (next: boolean) => setOpenMenu(next ? 'archive' : ''),
+          pick: (id: string) => setFilter(id as MgmtFilter),
+          widthClass: 'dshsession-mgmt-filter-archive',
+          tag: 'mgmt-filter-archive',
+        })),
+      snap.problem === ''
+        ? null
+        : h('div', {
+          className: 'dshsession-mgmt-problem',
+          role: 'alert',
+          'data-dshsession-role': 'mgmt-problem',
+        },
+        h('span', null, snap.problem),
+        h('button', {
+          type: 'button',
+          className: 'dshsession-mgmt-problem-close',
+          'aria-label': t('mgmtCloseProblem'),
+          'data-dshsession-action': 'mgmt-dismiss-problem',
+          onClick: dismissProblem,
+        }, '×')),
+      h('div', { className: 'dshsession-mgmt-selectbar', 'data-dshsession-role': 'mgmt-selectbar' },
+        h('span', { className: 'dshsession-mgmt-selectcount', 'data-dshsession-role': 'mgmt-picked' },
+          snap.busy
+            ? t('mgmtBusy', { done: snap.busyDone, total: snap.busyTotal })
+            : t('mgmtPicked', { count: snap.picked.length })),
+        snap.picked.length === 0
+          ? null
+          : h('div', { className: 'dshsession-mgmt-bulk' },
+            h('button', {
+              type: 'button',
+              className: 'dshsession-mgmt-link',
+              disabled: snap.busy || snap.archivablePicked === 0,
+              'data-dshsession-action': 'mgmt-archive-picked',
+              onClick: () => {
+                void archivePicked().then((out) => {
+                  if (out.done > 0 && out.skipped > 0) {
+                    // 批量里不停任何人的活：跑着的那些只跳过，要说清跳了几条。
+                    notify(t('mgmtArchivedSkipped', { count: out.done, skipped: out.skipped }))
+                  } else if (out.done > 0) {
+                    notify(t('mgmtArchivedPicked', { count: out.done }), true)
+                  }
+                  if (out.failedName !== '') {
+                    notify(t('mgmtArchiveStopped', {
+                      done: out.done,
+                      name: out.failedName,
+                      detail: out.detail === '' ? t('mgmtActionFailed', { name: out.failedName, detail: '' }) : out.detail,
+                    }))
+                  }
+                })
+              },
+            }, t('mgmtArchivePicked')),
+            h('button', {
+              type: 'button',
+              className: 'dshsession-mgmt-link dshsession-mgmt-link-danger',
+              disabled: snap.busy,
+              'data-dshsession-action': 'mgmt-delete-picked',
+              onClick: () => setConfirming(true),
+            }, t('mgmtDeletePicked')))),
+      h('div', { className: 'dshsession-mgmt-table', 'data-dshsession-role': 'mgmt-table' },
+        h('div', {
+          className: 'dshsession-mgmt-tablebody',
+          role: 'table',
+          'aria-label': t('mgmtNav'),
+        },
+        h('div', { className: 'dshsession-mgmt-head', role: 'row', 'data-dshsession-role': 'mgmt-head' },
+          h('span', { className: 'dshsession-mgmt-headcheck', role: 'columnheader' },
+            h('input', {
+              type: 'checkbox',
+              checked: snap.allSelected,
+              // 部分勾选时那一格要画成半选（原生 input 的 indeterminate 只能现场设，
+              // 所以用一个回调 ref 在挂上时按当场事实写）。
+              ref: (node: any) => {
+                if (node !== null && node !== undefined) node.indeterminate = snap.someSelected && !snap.allSelected
+              },
+              disabled: rows.length === 0 || snap.busy,
+              'aria-label': t('mgmtSelectAll'),
+              title: t('mgmtSelectAll'),
+              'data-dshsession-action': 'mgmt-select-all',
+              onChange: toggleAllShown,
+            })),
+          h('span', { role: 'columnheader' }, t('mgmtColTitle')),
+          h('span', { role: 'columnheader' }, t('mgmtColStatus')),
+          h('span', { className: 'dshsession-mgmt-headactions', role: 'columnheader' }, t('mgmtColActions'))),
+        body)),
+      snap.confirming ? h(Modal, {
+        open: true,
+        title: t('mgmtPickedTitle', { count: snap.picked.length }),
+        description: t('mgmtPickedBody'),
+        tone: 'warning',
+        closeLabel: t('deleteCancel'),
+        onClose: () => setConfirming(false),
+        footer: h(React.Fragment, null,
+          h(Button, {
+            variant: 'outline',
+            disabled: snap.busy,
+            onClick: () => setConfirming(false),
+            'data-modal-autofocus': true,
+            'data-dshsession-action': 'mgmt-confirm-cancel',
+          }, t('deleteCancel')),
+          h(Button, {
+            variant: 'outline',
+            className: 'dshsession-delete-action',
+            disabled: snap.busy,
+            onClick: runBatch,
+            'data-dshsession-action': 'mgmt-confirm-delete',
+          }, t('deleteConfirm'))),
+      }, null) : null,
+      /**
+       * 「先停再归档」那个确认：只在宿主说"这条还有活"时立起来，正文里逐条列出将被停的活
+       * （清单来自宿主拒绝时的 `details.activity`，插件不自己猜）。点「停止并归档」才带
+       * stopActivity 再问一次，点「取消」就一次都不再调宿主动词。
+       */
+      snap.stopping === null ? null : h(Modal, {
+        open: true,
+        title: t('mgmtStopTitle'),
+        description: t('mgmtStopBody', { name: snap.stopping.title }),
+        tone: 'warning',
+        closeLabel: t('deleteCancel'),
+        onClose: dismissStop,
+        footer: h(React.Fragment, null,
+          h(Button, {
+            variant: 'outline',
+            disabled: snap.busy,
+            onClick: dismissStop,
+            'data-modal-autofocus': true,
+            'data-dshsession-action': 'mgmt-stop-cancel',
+          }, t('deleteCancel')),
+          h(Button, {
+            variant: 'outline',
+            className: 'dshsession-delete-action',
+            disabled: snap.busy,
+            onClick: () => {
+              void confirmStop()
+            },
+            'data-dshsession-action': 'mgmt-stop-confirm',
+          }, snap.busy ? t('mgmtStopPending') : t('mgmtStopAction'))),
+      }, h('ul', {
+        className: 'dshsession-mgmt-activity',
+        'aria-label': t('mgmtStopActivity'),
+        'data-dshsession-role': 'mgmt-stop-activity',
+      }, snap.stopping.lines.map((line, index) => h('li', { key: String(index) + '-' + line }, line)))))
+    }
+
+
     return {
       /**
        * 用到的浏览器侧宿主服务：座位表、文案、跑宿主命令的通道、输入框阻挡，
@@ -2719,6 +3420,553 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           locale: NS,
           inject: () => deleteFace,
         }, DeleteDialog)), 'session-expand: 删除确认弹窗')
+
+        // —— 设置页里那一节「会话管理」：数据只从宿主那两份 store 拼，删除复用上面那条路由。——
+
+        /** 面板这边的现场状态（不持久）：查询词、筛选档、勾选、批量删到哪、确认框开合。 */
+        /**
+         * 面板这边的现场状态（都不持久）：查询词、两颗下拉的档位与开合、勾选、批量删到哪、
+         * 问题条上那一句、确认框开合。改一档就清一次勾选 —— 勾选的是"这一屏看到的"，
+         * 换了一屏还留着旧勾选会让"删除已选"删到用户此刻已经看不见的东西。
+         */
+        let mgmtQuery = ''
+        let mgmtFilter: MgmtFilter = 'all'
+        let mgmtWorkspace = 'all'
+        let mgmtOpenMenu: '' | 'workspace' | 'archive' = ''
+        let mgmtPicked: readonly string[] = []
+        let mgmtBusy = false
+        let mgmtBusyDone = 0
+        let mgmtBusyTotal = 0
+        let mgmtConfirming = false
+        let mgmtProblem = ''
+        /** 「先停再归档」那个确认：立起来时带着宿主点名的那些活（已经翻成看得见的字）。 */
+        let mgmtStop: { id: string; title: string; lines: readonly string[] } | null = null
+        /** 读宿主那份清单本身抛的错，与最近一次刷新失败的错；两个都空才算读到了。 */
+        let mgmtStoreFailed = false
+        let mgmtActionFailed = false
+        /** 已经删成的那些：宿主清单刷新前先把行就地藏掉，免得出现"删了还在"的一瞬。 */
+        let mgmtHidden: readonly string[] = []
+
+        /** 面板那份可观察读数：宿主 `hooks` 舱要的就是 getSnapshot + subscribe 这一对。 */
+        const mgmt = createStore<MgmtSnapshot>()
+
+        /**
+         * 工作目录那份 store：归档集与"哪条会话属于哪个工作目录"都从这一份来。
+         * **软取**（`ctx.get('workspaces')` 是框架文档里写的可选取法）：这份装配没挂上
+         * 就只当没有归档条目、每条都退成"未关联工作区"，不因此让这一节开不出来。
+         */
+        const mgmtWorkspaceState = (): {
+          readonly archived: ReadonlySet<string>
+          readonly owners: ReadonlyMap<string, { id: string; title: string }>
+        } => {
+          const archived = new Set<string>()
+          const owners = new Map<string, { id: string; title: string }>()
+          try {
+            const face = (ctx as { get?: (id: string) => unknown }).get?.('workspaces') as {
+              list?: {
+                getSnapshot?: () => {
+                  archivedSessionIds?: readonly string[]
+                  items?: readonly { workspaceId?: string, title?: string, sessionIds?: readonly string[] }[]
+                } | undefined
+              }
+            } | undefined
+            const snapshot = face?.list?.getSnapshot?.()
+            for (const id of snapshot?.archivedSessionIds ?? []) archived.add(String(id))
+            for (const item of snapshot?.items ?? []) {
+              const id = String(item?.workspaceId ?? '')
+              if (id === '') continue
+              const title = typeof item?.title === 'string' ? item.title : ''
+              for (const sessionId of item?.sessionIds ?? []) {
+                const key = String(sessionId)
+                if (key !== '' && !owners.has(key)) owners.set(key, { id, title })
+              }
+            }
+          } catch {
+            // 读不出就当没有：那一格退成"未关联工作区"，归档状态一律按未归档。
+          }
+          return { archived, owners }
+        }
+
+        /** 把宿主两份 store 拼成面板的读数：行仍是宿主清单那份账，插件只做筛选与展示排序。 */
+        const readMgmt = (): MgmtSnapshot => {
+          mgmtStoreFailed = false
+          let ids: readonly string[] = []
+          let byId: Record<string, any> = {}
+          let pending = true
+          try {
+            const state = ctx.sessions.list.getSnapshot() as {
+              ids?: readonly string[]
+              byId?: Record<string, any>
+              phase?: string
+            } | undefined
+            ids = state?.ids ?? []
+            byId = state?.byId ?? {}
+            // 宿主这份清单只有 pending / ready 两态（sessions/manager.ts:42），面板画成"在读 / 读完了"。
+            pending = state?.phase !== 'ready'
+          } catch {
+            mgmtStoreFailed = true
+            // 读不出就是读不出，别装作还在读：那一格要说「无法读取会话列表」并给重试，
+            // 挂着"正在载入"会把一个坏掉的状态骗成"再等等就好"。
+            pending = false
+          }
+          const hidden = new Set(mgmtHidden)
+          const { archived, owners } = mgmtWorkspaceState()
+          const rows: MgmtRow[] = []
+          for (const id of ids) {
+            const summary = byId[id]
+            const key = String(id)
+            if (summary === undefined || summary === null || hidden.has(key)) continue
+            // 子智能体派出去的会话不单列：删掉派它出来的那条会一起带走 —— 与会话菜单那一路同一条边界。
+            if (summary.origin === 'subagent') continue
+            // 还没发过言的空白会话也不进这张台账：那只是 DSH 给你留着的一个新会话草稿位，
+            // 没标题可显（宿主那套显示名会退成工作目录名），留在台账里就是一行看不懂的字。
+            // 判据用的是宿主自己那份 `blank`，而它明确写着"筛选归消费方"：store 带着所有行，
+            // 侧栏自己也只挑一条空白行显（packages/api/session-controller/src/client/sessions/
+            // service.ts:44-51 与同目录 lineage.ts:22-31「lists hide blank sessions」）。
+            if (summary.blank === true) continue
+            const durable = typeof summary.title === 'string' ? summary.title.trim() : ''
+            const display = typeof summary.displayTitle === 'string' ? summary.displayTitle.trim() : ''
+            const owner = owners.get(key)
+            rows.push({
+              id: key,
+              title: durable !== '' ? durable : display !== '' ? display : key,
+              cwd: typeof summary.cwd === 'string' ? summary.cwd : '',
+              workspaceTitle: owner?.title ?? '',
+              workspaceId: owner?.id ?? '',
+              archived: archived.has(key),
+              running: summary.running === true,
+              updatedAt: typeof summary.updatedAt === 'number' && Number.isFinite(summary.updatedAt)
+                ? summary.updatedAt
+                : 0,
+            })
+          }
+          rows.sort((left, right) => right.updatedAt - left.updatedAt || left.title.localeCompare(right.title))
+          // 已经不在清单里的（被删了、被别的窗口删了）从隐藏集与勾选里一起收敛掉。
+          const alive = new Set(rows.map((row) => row.id))
+          mgmtHidden = mgmtHidden.filter((id) => !alive.has(id) && (byId[id] === undefined || byId[id] === null))
+          mgmtPicked = mgmtPicked.filter((id) => alive.has(id))
+
+          // 工作区那颗下拉：只列这份清单里真出现过的，按名字排；有没挂上的才给"未关联"那一档。
+          const titles = new Map<string, string>()
+          let hasUnassigned = false
+          for (const row of rows) {
+            if (row.workspaceId === '') hasUnassigned = true
+            else if (!titles.has(row.workspaceId)) titles.set(row.workspaceId, row.workspaceTitle)
+          }
+          const workspaceItems: MgmtOption[] = [
+            { id: 'all', label: t('mgmtAllWorkspaces') },
+            ...[...titles]
+              .sort((left, right) => String(left[1]).localeCompare(String(right[1])))
+              .map(([id, label]) => ({ id, label: label === '' ? id : label })),
+          ]
+          if (hasUnassigned) workspaceItems.push({ id: 'none', label: t('mgmtNoWorkspace') })
+          // 筛的那个工作目录没了（被删空或清单刷新掉了）就退回"全部"，不许把这一页卡在空列表上。
+          if (mgmtWorkspace !== 'all' && !workspaceItems.some((item) => item.id === mgmtWorkspace)) {
+            mgmtWorkspace = 'all'
+          }
+
+          const needle = mgmtQuery.trim().toLocaleLowerCase()
+          const shown = rows.filter((row) => {
+            if (mgmtWorkspace !== 'all') {
+              if (mgmtWorkspace === 'none') {
+                if (row.workspaceId !== '') return false
+              } else if (row.workspaceId !== mgmtWorkspace) return false
+            }
+            if (mgmtFilter === 'archived' && !row.archived) return false
+            if (mgmtFilter === 'unarchived' && row.archived) return false
+            // 搜索只匹配那一行看得见的字：显示的是名字就按名字找，不去匹配藏起来的 id 与目录。
+            if (needle === '') return true
+            return row.title.toLocaleLowerCase().includes(needle)
+          })
+          const visibleIds = shown.map((row) => row.id)
+          const pickedSet = new Set(mgmtPicked)
+          const archiveLabelOf = (value: MgmtFilter): string => (value === 'all'
+            ? t('mgmtAllSessions')
+            : value === 'archived' ? t('mgmtFilterArchived') : t('mgmtFilterActive'))
+
+          return {
+            loading: pending && rows.length === 0,
+            // 一行都拼不出来，且确实读砸了（store 抛错或最近那次刷新失败）才算"读不出"。
+            loadFailed: rows.length === 0 && !pending && (mgmtStoreFailed || mgmtActionFailed),
+            problem: mgmtProblem,
+            total: rows.length,
+            rows,
+            shown,
+            query: mgmtQuery,
+            filter: mgmtFilter,
+            archiveLabel: archiveLabelOf(mgmtFilter),
+            archiveItems: [
+              { id: 'all', label: t('mgmtAllSessions') },
+              { id: 'unarchived', label: t('mgmtFilterActive') },
+              { id: 'archived', label: t('mgmtFilterArchived') },
+            ],
+            workspaceFilter: mgmtWorkspace,
+            workspaceLabel: mgmtWorkspace === 'all'
+              ? t('mgmtAllWorkspaces')
+              : mgmtWorkspace === 'none'
+                ? t('mgmtNoWorkspace')
+                : titles.get(mgmtWorkspace) ?? t('mgmtAllWorkspaces'),
+            workspaceItems,
+            openMenu: mgmtOpenMenu,
+            stopping: mgmtStop,
+            picked: mgmtPicked,
+            archivablePicked: rows.filter((row) => pickedSet.has(row.id) && !row.archived).length,
+            allSelected: visibleIds.length > 0 && visibleIds.every((id) => pickedSet.has(id)),
+            someSelected: visibleIds.some((id) => pickedSet.has(id)),
+            busy: mgmtBusy,
+            busyDone: mgmtBusyDone,
+            busyTotal: mgmtBusyTotal,
+            confirming: mgmtConfirming,
+          }
+        }
+        const syncMgmt = (): void => {
+          mgmt.set(readMgmt())
+        }
+        syncMgmt()
+
+        /** 跟着宿主那两份 store 走：清单一变、归档集与工作目录一变，面板当场跟着变。 */
+        ctx.effect(() => {
+          const offs: Array<() => void> = []
+          try {
+            const source = ctx.sessions.list as { subscribe?: (listener: () => void) => () => void }
+            if (typeof source.subscribe === 'function') offs.push(source.subscribe(syncMgmt))
+          } catch {
+            // 没订上：读不出会有那一格重试兜着。
+          }
+          try {
+            const face = (ctx as { get?: (id: string) => unknown }).get?.('workspaces') as {
+              list?: { subscribe?: (listener: () => void) => () => void }
+            } | undefined
+            if (typeof face?.list?.subscribe === 'function') offs.push(face.list.subscribe(syncMgmt))
+          } catch {
+            // 同上。
+          }
+          syncMgmt()
+          return () => {
+            for (const off of offs) {
+              try { off() } catch { /* 宿主已经收掉了 */ }
+            }
+          }
+        }, 'session-expand: 会话管理跟着宿主的清单走')
+
+        /** 通知条：用宿主菜单服务那一条（与会话菜单删成时报的那句同一个出处）。 */
+        const mgmtNotify = (text: string, success?: boolean): void => {
+          try {
+            const menus = ctx.contextMenus as { notify?: (text: string, ok?: boolean) => void }
+            if (success === undefined) menus.notify?.(text)
+            else menus.notify?.(text, success)
+          } catch {
+            // 通知没挂上：事已经办了，不该为这一句话把界面弄成出错的样子。
+          }
+        }
+
+        /**
+         * 宿主那份归档拒绝里点名的活，翻成一行行看得见的字。`kind` 是各功能自己注册的
+         * （`turn` / `subagent` / `job` / `schedule`，见 packages/core/agent/src/types.ts:22、
+         * packages/subagent/subagent/src/control-types.ts:122、packages/jobs/jobs/src/view.ts:22、
+         * packages/schedule/schedule/src/types.ts:619）；认不出的种类也照数报出来 ——
+         * 绝不因为"插件不认识这个 kind"就不告诉用户有活要被停。
+         */
+        const mgmtActivityLines = (activity: readonly any[]): readonly string[] => activity.map((item) => {
+          const kind = String(item?.kind ?? '')
+          const count = Array.isArray(item?.items) ? item.items.length : 1
+          if (kind === 'turn') return t('mgmtActTurn')
+          if (kind === 'subagent') return t('mgmtActSubagents', { count })
+          if (kind === 'job') return t('mgmtActJobs', { count })
+          if (kind === 'schedule') return t('mgmtActSchedules', { count })
+          return t('mgmtActOther', { count, kind })
+        })
+
+        /**
+         * 从宿主那个归档拒绝里读活动清单：读法照宿主自己那一处
+         * （`packages/client/ui-workspace/src/client/index.ts:445-452` 认 `rpcError.code`
+         * 与 `rpcError.details.activity`，出处类型 `packages/api/workspace-controller/src/types.ts:38-46`）。
+         * 不是这一类拒绝就回 undefined，交给普通失败那条路。
+         */
+        const mgmtActiveRefusal = (error: unknown): readonly any[] | undefined => {
+          const rpc = (error as {
+            rpcError?: { code?: string, details?: { activity?: unknown } }
+          } | undefined)?.rpcError
+          if (rpc?.code !== 'workspace/session-active') return undefined
+          return Array.isArray(rpc.details?.activity) ? rpc.details?.activity as readonly any[] : []
+        }
+        /** 把一次失败钉在页上（那一行带 × 可关）；说人话的活儿仍由既有的拒绝文案干。 */
+        const mgmtSayProblem = (reply: { code?: string; message?: string }, name: string): void => {
+          const detail = deleteReasonOf(t, { ok: false, code: reply.code ?? '', message: reply.message ?? '' })
+          mgmtProblem = name === '' ? detail : `${detail}（${name}）`
+        }
+
+        const mgmtFace: MgmtFace = {
+          hooks: { mgmt },
+          setQuery: (value: string) => {
+            mgmtQuery = value
+            mgmtPicked = []
+            mgmtOpenMenu = ''
+            syncMgmt()
+          },
+          setFilter: (value: MgmtFilter) => {
+            if (value !== mgmtFilter) mgmtPicked = []
+            mgmtFilter = value
+            mgmtOpenMenu = ''
+            syncMgmt()
+          },
+          setWorkspace: (value: string) => {
+            if (value !== mgmtWorkspace) mgmtPicked = []
+            mgmtWorkspace = value
+            mgmtOpenMenu = ''
+            syncMgmt()
+          },
+          setOpenMenu: (value) => {
+            mgmtOpenMenu = value
+            syncMgmt()
+          },
+          dismissProblem: () => {
+            mgmtProblem = ''
+            syncMgmt()
+          },
+          togglePicked: (id: string, next: boolean) => {
+            const picked = new Set(mgmtPicked)
+            if (next) picked.add(id)
+            else picked.delete(id)
+            mgmtPicked = [...picked]
+            syncMgmt()
+          },
+          toggleAllShown: () => {
+            const snapshot = mgmt.getSnapshot() ?? EMPTY_MGMT
+            const picked = new Set(mgmtPicked)
+            const visible = snapshot.shown.map((row) => row.id)
+            if (snapshot.allSelected) {
+              for (const id of visible) picked.delete(id)
+            } else {
+              for (const id of visible) picked.add(id)
+            }
+            mgmtPicked = [...picked]
+            syncMgmt()
+          },
+          setConfirming: (next: boolean) => {
+            mgmtConfirming = next
+            syncMgmt()
+          },
+          retry: () => {
+            mgmtActionFailed = false
+            void (async () => {
+              try {
+                await ctx.sessions.refresh()
+              } catch {
+                mgmtActionFailed = true
+              }
+              syncMgmt()
+            })()
+          },
+          setArchived: async (id: string, next: boolean, title: string) => {
+            try {
+              const ui = ctx.uiWorkspace as {
+                archiveSession: (id: string, options?: { readonly stopActivity?: boolean }) => Promise<void>
+                unarchiveSession: (id: string) => Promise<void>
+              }
+              // 归档**先不带 stopActivity**：没在跑的那一步宿主直接收下；真在跑的宿主会拒成
+              // workspace/session-active，并在 details.activity 里点名将被停的活 —— 我们据此
+              // 立一个"先停再归档"的确认，绝不偷偷停掉用户正在跑的回合。取消归档不用问。
+              if (next) await ui.archiveSession(id)
+              else await ui.unarchiveSession(id)
+              mgmtProblem = ''
+              mgmtNotify(next
+                ? t('mgmtArchivedToast', { name: title })
+                : t('mgmtUnarchivedToast', { name: title }), true)
+            } catch (error: unknown) {
+              const active = next ? mgmtActiveRefusal(error) : undefined
+              if (active !== undefined) {
+                mgmtStop = { id, title, lines: mgmtActivityLines(active) }
+              } else {
+                mgmtProblem = t('mgmtActionFailed', {
+                  name: title,
+                  detail: error instanceof Error ? error.message : String(error),
+                })
+              }
+            }
+            syncMgmt()
+          },
+          /** 确认里点「停止并归档」：这一次带上 stopActivity，宿主先把那些活停下台。 */
+          confirmStop: async () => {
+            const target = mgmtStop
+            if (target === null || mgmtBusy) return
+            mgmtBusy = true
+            syncMgmt()
+            try {
+              const ui = ctx.uiWorkspace as {
+                archiveSession: (id: string, options?: { readonly stopActivity?: boolean }) => Promise<void>
+              }
+              await ui.archiveSession(target.id, { stopActivity: true })
+              mgmtProblem = ''
+              mgmtNotify(t('mgmtArchivedToast', { name: target.title }), true)
+            } catch (error: unknown) {
+              mgmtProblem = t('mgmtActionFailed', {
+                name: target.title,
+                detail: error instanceof Error ? error.message : String(error),
+              })
+            } finally {
+              mgmtBusy = false
+              mgmtStop = null
+            }
+            syncMgmt()
+          },
+          /** 确认里点「取消」或按 ×：一次都不再调宿主动词，那条会话的活照旧跑着。 */
+          dismissStop: () => {
+            mgmtStop = null
+            syncMgmt()
+          },
+          /**
+           * 批量归档：逐条调宿主那个归档动词，**不带** stopActivity ——
+           * 在跑的会被拒成 session-active，这些一律**跳过**并计入跳过数：
+           * 不打招呼就停掉一批不等于用户想停，要停就回到那一行自己点确认。
+           */
+          archivePicked: async () => {
+            const snapshot = mgmt.getSnapshot() ?? EMPTY_MGMT
+            const titleById = new Map(snapshot.rows.map((row) => [row.id, row.title]))
+            const targets = snapshot.rows.filter((row) => snapshot.picked.includes(row.id) && !row.archived)
+            let done = 0
+            let skipped = 0
+            const archived: string[] = []
+            let failedName = ''
+            let detail = ''
+            if (targets.length === 0) return { done, skipped, failedName, detail }
+            mgmtBusy = true
+            mgmtBusyDone = 0
+            mgmtBusyTotal = targets.length
+            syncMgmt()
+            try {
+              for (const row of targets) {
+                try {
+                  const ui = ctx.uiWorkspace as {
+                    archiveSession: (id: string, options?: { readonly stopActivity?: boolean }) => Promise<void>
+                  }
+                  await ui.archiveSession(row.id)
+                  done += 1
+                  archived.push(row.id)
+                  mgmtBusyDone = done
+                  syncMgmt()
+                } catch (error: unknown) {
+                  if (mgmtActiveRefusal(error) !== undefined) {
+                    skipped += 1
+                    continue
+                  }
+                  failedName = titleById.get(row.id) ?? row.id
+                  detail = error instanceof Error ? error.message : String(error)
+                  break
+                }
+              }
+            } finally {
+              mgmtBusy = false
+              mgmtBusyDone = 0
+              mgmtBusyTotal = 0
+            }
+            const stillPicked = new Set(mgmtPicked)
+            // 归档成了的那些从勾选里去掉；被跳过的（还在跑的那些）留着，方便用户逐条点确认。
+            for (const id of archived) stillPicked.delete(id)
+            mgmtPicked = [...stillPicked]
+            if (done > 0) mgmtProblem = ''
+            if (failedName !== '') {
+              mgmtProblem = t('mgmtActionFailed', { name: failedName, detail })
+            }
+            syncMgmt()
+            return { done, skipped, failedName, detail }
+          },
+          // 单条删除：立起的是与会话菜单那一行**同一个**待确认 —— 同一个确认框、同一条宿主路由、
+          // 同一路拒绝文案与出路，面板这边不另起一套说法。
+          askDeleteRow: (id: string, title: string) => {
+            deleteRequest.set({
+              sessionId: id,
+              displayTitle: title,
+              mountedSessionId: viewedSessionId(),
+            })
+          },
+          /**
+           * 批量删除 = **逐条串行**调那条既有路由，不给它添新的批处理语义：每一条仍是各自那次
+           * fail-closed 的删除（各自的连带范围、各自 `retired` 点名都算得清），第一条被拒就停下。
+           */
+          deletePicked: async () => {
+            const snapshot = mgmt.getSnapshot() ?? EMPTY_MGMT
+            const titleById = new Map(snapshot.rows.map((row) => [row.id, row.title]))
+            const targets = snapshot.picked.slice()
+            const view = viewedSessionId()
+            const swept = new Set<string>()
+            let failedName = ''
+            let detail = ''
+            let failedReply: { code?: string; message?: string } | undefined
+            mgmtBusy = true
+            mgmtBusyDone = 0
+            mgmtBusyTotal = targets.length
+            syncMgmt()
+            try {
+              for (const id of targets) {
+                // 上一条的连带已经把它带走了（它是那条会话派出去的子智能体会话）：认一条，不再单独删一次。
+                if (swept.has(id)) continue
+                const reply = await askHostDelete(id)
+                if (reply.ok !== true) {
+                  failedName = titleById.get(id) ?? id
+                  failedReply = {
+                    ...(typeof reply.code === 'string' ? { code: reply.code } : {}),
+                    ...(typeof reply.message === 'string' ? { message: reply.message } : {}),
+                  }
+                  break
+                }
+                for (const gone of reply.deleted ?? []) swept.add(gone)
+                mgmtBusyDone = swept.size
+                syncMgmt()
+              }
+            } finally {
+              mgmtBusy = false
+              mgmtBusyDone = 0
+              mgmtBusyTotal = 0
+            }
+            detail = failedName === '' || failedReply === undefined ? '' : deleteReasonOf(t, failedReply)
+            // 删成的那些当场从列表里消失（宿主清单刷新之前不留"看着删了、其实还在"的那一瞬）。
+            mgmtHidden = [...new Set([...mgmtHidden, ...swept])]
+            // 收尾与菜单那一路一模一样：刷一次清单；删掉了这个窗口正看着的那条就跳到一条新会话。
+            try {
+              const sessions = ctx.sessions as { refresh?: () => unknown }
+              sessions.refresh?.()
+            } catch {
+              // 刷不动就算了：那一行最迟在下一次清单变化时自己消失。
+            }
+            if (view !== '' && swept.has(view)) {
+              try {
+                const ui = ctx.uiWorkspace as { startSession: () => void }
+                ui.startSession()
+              } catch {
+                // 宿主拒绝新建会话时什么都不动（那是删除之前的旧样子，不算坏事）。
+              }
+            }
+            mgmtPicked = mgmtPicked.filter((id) => !swept.has(id))
+            if (failedName !== '') mgmtSayProblem(failedReply ?? {}, failedName)
+            else mgmtProblem = ''
+            syncMgmt()
+            return { done: swept.size, failedName, detail }
+          },
+          notify: mgmtNotify,
+        }
+
+        // 这一节登记在宿主的设置壳上：一条 list 条目，导航行、进入与图标都由宿主自己投影
+        // （契约见 packages/client/ui-settings/src/client/contract/slots.ts:67-88 与
+        // packages/client/ui-settings-general/src/client/SettingsSectionView.tsx：条目只收到 `close`，
+        // 数据必须自己带 —— 所以这里交的是 face，不是让面板去猜宿主的私有 store）。
+
+        ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: SETTINGS_SECTION_ID,
+          order: SETTINGS_SECTION_ORDER,
+          // 换界面语言时导航那一行的字要跟着换：设置壳按 label 这个 thunk 重读。
+          label: () => t('mgmtNav'),
+          locale: NS,
+          inject: () => mgmtFace,
+        }, SessionsSection)), 'session-expand: 设置页会话管理')
+
+        // 导航那一行的字形：宿主按节的 id 找对应图标，没登记就用自己的默认齿轮
+        // （`settings.section.icon`，同文件 :81-88 —— 这里交的是宿主官方那枚归档图标）。
+        ctx.effect(() => ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: SETTINGS_SECTION_ID,
+        }, SettingsNavIcon)), 'session-expand: 设置页那一节的字形')
       },
     }
   },

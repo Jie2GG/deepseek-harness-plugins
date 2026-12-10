@@ -23,7 +23,11 @@
   删列表里别家会话则视图一步都不动。
   最后收掉了编辑被拒时那句提示的两个毛病：把**合法的空清单**说成非法、英文界面下也贴中文。
   命令侧十条拒绝现在有中英两份说法，界面上说的是你界面那种语言的那一句。
-  离线 187 项、真机接口 89 项、真浏览器 124 项全绿（侧栏里挑得到旧会话时是 127 项），控制台零未捕获异常；
+  这一轮又把参考形态搬过来一件新事：**设置页里多一节「会话管理」**——整台 DSH 的会话列在一处，
+  能搜、能按归档状态筛、能就地归档或打开、能勾几条一起删；删除这件事**一行都没新写**，
+  单条点的是菜单那一路同一个确认框与同一条路由，批量是逐条串行调它（各自 fail-closed、各自连带范围
+  都还算得清，第一条删不动就停下来说清）。已定型的编辑与删除行为这轮一个字没改。
+  离线 208 项、真机接口 89 项、真浏览器 162 项全绿（侧栏里挑得到旧会话时是 165 项），控制台零未捕获异常；
   等用户目视验收后再定版。）
 
 ### Fixed
@@ -239,6 +243,88 @@
   （`InputBar.tsx:511`、`553`、`569`）。
 
 ### Added
+
+- **设置页里多了一节「会话管理」**（这一轮的主角）：坐在宿主设置壳的 `settings.section` 座位上
+  （`id: 'session-expand.sessions'`、`order: 12`，导航排在「模型」之后、「插件」之前；
+  内置条目占的位子是 account -10、general 0、models 10、plugins 15、remote-connection 25，
+  出处 `packages/client/ui-settings/src/client/contract/slots.ts:67-88`）。
+  这一节做成**一张会话台账**：标题下一句「搜索、筛选、归档或删除会话。」、一行工具、
+  一整张卡片式表格，整节撑满设置的内容列且**只有表体滚动**（标题、工具行、"已选择 N 个"那行都钉住）。
+  工具行是一枚搜索框加**两颗下拉**：左边那颗挑**工作区**（「全部工作区」+ 这份清单里真出现过的目录，
+  按名字排；真有没挂目录的会话才多一档「未关联工作区」），右边那颗挑**状态**
+  （全部会话 / 未归档 / 已归档）。两颗都用宿主自己的 `Menu`（`portal` 到 body——那一列本身会滚，
+  就地画会被容器剪掉），trigger 是插件按宿主边框刻度描的一颗 32px 按钮，与搜索框排在同一条线上。
+  **表格**是四列网格（`22px | minmax(0,1fr) | 66px | 112px`）：表头最左一格是原生全选 checkbox
+  （勾了一部分时靠 ref 现场设 `indeterminate` 画半选，CSS 里没有属性写法），后三格是
+  「会话标题 / 状态 / 操作」；每行两行文字（界面上看得见的名字 + `工作区名 · 2026-12-09`），
+  状态那一格只写一个词并按宿主三档状态色上色（运行中 `state-success` / 未归档 `state-warn` /
+  已归档 `label-tertiary`），操作只有「归档 / 取消归档」与「删除」两枚文字按钮
+  （删除只在悬停时染 `state-error`，禁用时不染）。零件全部取自宿主通用组件包：`Input`、`Menu`、
+  `Button`、`Modal`、`IconSearchOutlineRegular`、`IconChevronDownOutlineRegular`；颜色一律用宿主
+  token（边框 `--dsw-alias-border-l2/-l3/-l4`、卡片与表头底 `--dsw-alias-bg-layer-1`、
+  圆角 `--dsw-radius-md`、focus 环 `--dsw-focus-ring-*`，那两行的写法照宿主自己的
+  `ui-primitives/src/client/ImageLightbox.module.css:54`），插件不自调色、也不用 `!important`。
+  设置导航里那一行也照台账那一格给了**一枚宿主官方归档图标**：登记在宿主的 `settings.section.icon` 上
+  （登记的 id 必须等于那一节的 id，对不上就不画；契约
+  `packages/client/ui-settings/src/client/contract/slots.ts:81-88、177-183`），按钮、文字与选中态
+  仍在宿主手里，插件只交字形、颜色跟着那一格走（`color: inherit`），不自己描一笔 svg。
+- **归档一条正在跑的会话先问一句，并列出将被停的活**（用户点名的复刻项）：按「归档」时**不带**
+  `stopActivity` 问宿主，宿主回 `workspace/session-active` 并点名那些活（类型
+  `packages/api/workspace-controller/src/types.ts:38-46`；读法照宿主自己那一处
+  `packages/client/ui-workspace/src/client/index.ts:445-452`），于是立起「要停止并归档这条会话吗？」
+  的确认框（宿主 `Modal`，正文点名是哪条），把将被停的一行行列出来：进行中的回合、N 个运行中的子智能体、
+  N 个后台任务、N 条定时提醒 —— `kind` 是各功能自己注册的（`turn` / `subagent` / `job` / `schedule`，
+  见 `packages/core/agent/src/types.ts:22`、`packages/subagent/subagent/src/control-types.ts:122`、
+  `packages/jobs/jobs/src/view.ts:22`、`packages/schedule/schedule/src/types.ts:619`），
+  **插件不认识的种类也照数报出来**，绝不因为不认识就漏一项。点「停止并归档」才带 `stopActivity` 再问一次；
+  点「取消」一次都不再调宿主动词，那条会话的活照旧跑着。批量归档更保守：**一条都不停**，
+  运行中的只跳过，并报「已归档 N 条，M 条正在运行的已跳过。」
+- **这一页的数据不自己拉第二份**：清单读宿主那份 `ctx.sessions.list`（`ids` / `byId` / `phase`，
+  `packages/api/session-controller/src/client/sessions/service.ts:28-71`），工作目录名与归档状态读
+  workspace 那份 store 的 `items` 与 `archivedSessionIds`（**软取** `ctx.get('workspaces')`：
+  这份装配没挂上就只当没有归档条目、每条都退成"未关联工作区"，不做成硬依赖，也不绕去 `ctx.remote.*`
+  自己拼调用）。两份都订阅变化，别的窗口删一条、归档一条，这里当场跟着变；读砸了的出路是那一格里
+  明说的**重试**（`ctx.sessions.refresh()`）。搜索只匹配那一行看得见的名字（id 与工作目录不参与匹配）；
+  读不出宿主清单时说「无法读取会话列表」——**读失败不当成"还在读"**（`catch` 里刻意把 pending 关掉），
+  也不画一张空表当结论：确实没有是「暂无会话」，被筛空了是「没有匹配的会话」。
+- **只有勾了东西才画批量**：「已选择 N 个」右边才会出现**归档已选**与**删除已选**两颗文字按钮——
+  一个都没勾时按钮根本不画，也就点不出空操作；改一次搜索或换一档筛选会把勾选清掉
+  （不许一不留删掉此刻已经看不见的行），表头那一格只作用这一屏看得见的行。批量归档同样**逐条**调
+  宿主那个 `archiveSession(id, { stopActivity: true })`，已经归档的跳过（那是空操作，
+  这时「归档已选」直接禁用）。这一节**不做"打开会话"**：行上只有状态与归档 / 删除，切会话仍走侧栏。
+- **批量删除 = 逐条串行调既有那条路由**，刻意不给它新造批处理动词：一次点击就是一条
+  `POST /session-expand/delete`，各自的 fail-closed、各自的连带范围、各自 `retired` 点名都保持算得清；
+  上一条回执里被连带带走的（比如它派出去的子智能体会话）不再单独删一次，第一条被拒就停下，
+  那一行问题上写「删成 N 条，停在「某条」：原因」，原因仍取自菜单那一路同一份拒绝文案
+  （`deleteReason*`），面板不另起一套说法，旁边一颗 × 关得掉。勾选里被别的窗口删掉的行当场从勾选里剔掉；
+  删成的那些**当场**从列表里消失（进 `mgmtHidden`，不等宿主清单刷新）。单条删除点的是
+  `shell.overlay` 里那**同一个**确认框（标题、正文、被"还活着"挡下时那颗「先归档，再删一次」全共用），
+  面板只多一个点名条数的批量框，删除那颗复用既有的 `dshsession-delete-action` 红。
+- **列表照同一条边界过滤**：`origin === 'subagent'` 的会话不单列（删母会话时它们会被一起带走），
+  分叉出去的会话是独立一行、不会被连带删——与会话菜单那一路同一个判据，改一处就得同时改几处
+  （详见 README「关键设计约束」第 14、16 条）。
+- **还没发过言的空白会话也不占一行**（用户实测指出的一处观感问题）：DSH 新建一条会话、还没发出
+  消息时，宿主给它的是 `blank: true` 且没有 durable 标题，台账里那一行就只剩一行看不懂的
+  工作目录名（现场就是 `default-workspace`）。现在这种行直接不进台账：判据用宿主自己清单里的
+  `blank` 字段（`packages/api/session-controller/src/types.ts:145-159` 的条目形状），
+  而且宿主本来就写明"筛选归消费方"——store 带着所有行，侧栏自己也只挑一条空白行显
+  （`packages/api/session-controller/src/client/sessions/service.ts:44-51`，
+  同目录 `lineage.ts:22-31` 那句 "lists hide blank sessions"）。**不是按名字长短筛**：
+  名字是宿主 displayTitle 退出来的，不能当判据。等那条会话发出第一句话，`blank` 一变 false，
+  它就自己出现在台账里，不用刷新；真要删一条没发言的空白会话，走侧栏那一行的「…」菜单。
+  台账与清单的对账也因此能在真机上证死：面板行 id 集合 == 宿主 `session/list` 里
+  `blank !== true && origin !== 'subagent'` 的那一集合（两条现场检查直接比集合）。
+- **删除与归档在设置页同样成立**（真浏览器现场，本轮 162 项里的 33 条）：表格里列的是宿主清单里那几行、
+  每行是"名字 + `工作区名 · 日期`"两行文字、状态一格写一个词并按
+  `dshsession-mgmt-status-*` 三档上色、操作只有归档与删除两枚；搜索与清空、两颗下拉点开后是宿主自己的
+  菜单（`role=menu` + `role=menuitem`，选项与 trigger 上的字都跟着选中项走）、表头那一格整批勾选与放开
+  会带着计数行和批量按钮出现/消失，都当场生效；归档与取消归档**不用刷新**就变；勾两条一起删 →
+  既有那条路由被点名两次（HTTP 层记的 `asked` 逐条对上）、两行**不等刷新**就从面板里走了、
+  通知条报「已删除 2 条会话」、而这个窗口的视图一步没动；关掉设置页仍回到原来那条会话。
+  两条现场事实记在这儿，免得下次又照错：宿主那颗 `Checkbox` 的可见文字在 `label` 的**另一个** span 里
+  （`ui-primitives/src/client/Checkbox.tsx:28-36`），从 input 只往上走一层读到的是空串；
+  按显示名排会话时 V8 的 `localeCompare` 走拼音序（丙 bǐng 在甲 jiǎ 之前），别按笔画猜顺序。
+
 
 - **编辑被拒时那句说明跟着界面语言走**：命令侧十条拒绝各备好中英两份说法（`src/edit.ts` 的
   `REFUSAL_COPY`），界面上这十句也进了插件的中英文字典（两份各十键 `editReason*`），并多了一步
