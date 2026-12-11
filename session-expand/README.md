@@ -286,9 +286,20 @@
 
 ## 安装
 
-见仓库根 [README.md](../README.md) 的「Quick Start」：本目录 `pnpm install && pnpm run build`，
-然后在 DSH 插件页「添加插件」填本目录绝对路径（或 `dsh plugin --profile <name> add ./session-expand`）。
-装完在对应行上启用，刷新页面即生效。
+已经上架 npm（`@jie2gg/dsh-plugin-session-expand`，当前 `0.0.1`），两条路都行：
+
+- **从 npm 装**：`dsh plugin --profile <name> add @jie2gg/dsh-plugin-session-expand`
+  （那条 CLI 就是把参数原样转给 pnpm，所以包名直接有效）。
+- **从本地目录装**（开发时改代码要的是这条）：见仓库根 [README.md](../README.md) 的「Quick Start」——
+  本目录 `pnpm install && pnpm run build`，然后在 DSH 插件页「添加插件」填本目录绝对路径
+  （或 `dsh plugin --profile <name> add ./session-expand`）。装完在对应行上启用，刷新页面即生效。
+  `lib/` 不入库：按本地目录或 git 地址装之前**必须先构建**，否则到手缺 `lib/` 会加载失败。
+
+发布这件事有两道关（`0.0.1` 这次实测换来的，写下来免得下次再撞）：账号开了 2FA 时，网页登录换来的
+那种 token 发不动，会被 403 挡回「需要二次验证，或带 bypass 2FA 的 granular token」——要用 **Automation**
+类型的 token，或勾上 **Bypass two-factor authentication** 的 granular token；另外 scoped 包的那个 scope
+必须**先在 npm 上存在**，`@jie2gg` 是先在 npmjs.com 建好的同名免费 org（免费 org 发公开包够用；
+org 只能在网页上建，token 打那几条建 org 的 REST 入口一律回 404）。
 
 ## 使用
 

@@ -5,11 +5,18 @@
 
 ## [Unreleased]
 
-（暂无累计改动。）
+### Changed
+
+- 本插件上架到 npm 了（`@jie2gg/dsh-plugin-session-expand@0.0.1`）：装它不必再 clone 这个仓库，
+  `dsh plugin --profile <name> add @jie2gg/dsh-plugin-session-expand` 就行；开发时改代码仍旧走本地目录那条。
+  顺带把发布要过的两道关写进 README（账号开 2FA 时只有 Automation 或勾了"绕过 2FA"的 token 发得动；
+  scoped 包的那个 scope 必须先在 npm 上存在）。
 
 ## 0.0.1 - 2026-12-11
 
-首个版本：已在 Git 打上 tag `session-expand@0.0.1`（一个仓库多个插件，tag 带短名才不会撞）；仍未发布到 npm（状态 `experimental`）。
+首个版本：已发布到 npm（`@jie2gg/dsh-plugin-session-expand@0.0.1`，2026-12-11；registry 上这份 tarball 的
+`dist.shasum` 与本地 `npm pack` 逐字节一致），并在 Git 打上 tag `session-expand@0.0.1`（一个仓库多个插件，
+tag 带短名才不会撞）。
 下面这一节把从骨架到本轮的全部改动一次列全：开头几段交代这几轮的主线，之后按 Fixed / Changed / Added 分类。
 
 （这几步都围绕同一件事：编辑已经发出去的提问时，一切以 DSH 官方发送框为准。
