@@ -315,7 +315,7 @@ check('AUTH', '密码比较使用常量时间实现', HOST_SRC.includes('constan
   adminCookie = cookieOf(await login('root', 'new-admin-pw-9999'))
   check('SESSION', '改密后重新登录成功（admin 后续用例使用新会话）', adminCookie !== undefined)
 }
-check('SESSION', '会话 TTL 常量存在（12h 滑动续期）', HOST_SRC.includes('SESSION_TTL_MS = 12 * 60 * 60 * 1000'))
+  check('SESSION', '会话 TTL 常量存在（30 天滑动续期）', HOST_SRC.includes('SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000'))
 
 // ==================== C. 注入 ====================
 check('INJ', '客户端无 dangerouslySetInnerHTML / innerHTML / eval（XSS 由 React 转义）',

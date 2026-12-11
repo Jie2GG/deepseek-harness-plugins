@@ -60,7 +60,7 @@ configuration never has to be recomputed.
 - **Rate limiting**: 5 consecutive failures from one source IP lock sign-in for 30 seconds
   (`DSH_AUTH_MAX_FAILS` / `DSH_AUTH_LOCK_MS`). Only the socket address counts unless you set
   `DSH_AUTH_TRUST_PROXY=1`, which you need behind a reverse proxy — otherwise everyone looks like the proxy.
-- **Sessions** last 12 hours and are renewed on use; expired entries are swept every 5 minutes. The cookie is
+- **Sessions** last 30 days and are renewed on use; expired entries are swept every 5 minutes. The cookie is
   `HttpOnly` + `SameSite=Strict`, and also `Secure` over HTTPS (or when a *trusted* proxy reports
   `X-Forwarded-Proto: https`).
 - **Anti-lockout**: with two-factor on, the last remaining factor cannot be deleted. If a record is corrupted

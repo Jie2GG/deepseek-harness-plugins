@@ -30,7 +30,7 @@
 
 | 项目 | 值 | 出处 |
 | --- | --- | --- |
-| 会话有效期 | 12 小时滑动续期；每 5 分钟清扫一次过期项 | `src/index.ts` `SESSION_TTL_MS` / `SESSION_SWEEP_MS` |
+| 会话有效期 | 30 天滑动续期；每 5 分钟清扫一次过期项（Cookie `Max-Age` 同值，只在登录时下发一次） | `src/index.ts` `SESSION_TTL_MS` / `SESSION_SWEEP_MS` / `setAuthCookie()` |
 | 登录失败锁定 | 按来源 IP 连续 5 次失败锁 30 秒（`DSH_AUTH_MAX_FAILS` / `DSH_AUTH_LOCK_MS` 可覆盖） | `readLockConfig()` |
 | 口令校验派生 | PBKDF2-HMAC-SHA256，60000 轮 + 随机盐 | `PBKDF2_ITERATIONS` |
 | 私有模型 Key 派生 | PBKDF2-SHA256，600000 轮（OWASP 量级）+ 每配置 DEK 信封 | `DEFAULT_KDF_ITERATIONS` |

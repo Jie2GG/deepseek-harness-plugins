@@ -7,6 +7,15 @@
 
 ## Unreleased
 
+- **Changed**：会话有效期从 12 小时延长到 **30 天**（`src/index.ts` `SESSION_TTL_MS`）。浏览器 Cookie 的
+  `Max-Age` 由同一常量推导，于是从 43200 秒变成 2592000 秒；`SESSION_SWEEP_MS`（5 分钟清扫）与重启恢复时
+  `Math.min(盘上过期, now + TTL)` 的口径都不变。该 TTL **没有环境变量开关**，要改只能改常量。
+  仍未处理的两处已知错位（本轮不动行为，只记录）：Cookie 只在登录成功时下发一次（口令与通行密钥两处
+  `setAuthCookie()`），访问期间不重发 `Set-Cookie`，所以浏览器侧始终是「自登录起」的固定倒计时，
+  滑动续期只作用于服务端；`resolveSession()` 的 touch 也不置 `sessionsDirty`，续期结果要等下一次写操作
+  才顺带落盘，长时间纯使用后重启面板可能提前掉线。
+  同步文档与门禁：`README.md`「限制与阈值」、`docs/SECURITY.md` §1 与 §4、`docs/DETAIL.md` /
+  `docs/DETAIL.zh.md`，并把 `tests/security-suite.mjs` 里钉住 TTL 字面量的那条 SESSION 检查改成 30 天写法。
 - **Fixed**（提问 / 审批应答「提交 → 断线重新连接 → 回答丢失」）：宿主 0.2.3 把一次 `$events/result` 应答绑到
   **持有该事件流的同一个 Peer**（`api/gateway`：`client.peer !== peer` → `gateway/interactions-forbidden`），
   而它给一次连接选 Peer 走的是**凭据校验器链**（按登记顺序取第一个 live peer）：基线

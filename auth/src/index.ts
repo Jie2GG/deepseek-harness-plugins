@@ -453,7 +453,7 @@ const COOKIE_NAME = 'auth_' + (() => {
       audit: 'webauth-audit.jsonl',
       initLog: 'webauth-init.log',
     } as const
-    const SESSION_TTL_MS = 12 * 60 * 60 * 1000 // 会话 12 小时，滑动续期
+    const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000 // 会话 30 天，滑动续期（同时是 Cookie 的 Max-Age）
     const SESSION_SWEEP_MS = 5 * 60 * 1000
     const PBKDF2_ITERATIONS = 60000
     const MIN_PASSWORD = 8

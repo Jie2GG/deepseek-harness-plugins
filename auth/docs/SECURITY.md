@@ -18,7 +18,7 @@
 | 管理员（内部人） | 增删账号、重置口令、切换角色、清除通行密钥 | 看不到任何人的当前口令（只存哈希）；解不开别人的私有 API Key（需本人会话密钥）；全部动作进 `auth-audit.jsonl` | 重置口令会让那个人的私有 Key **不可恢复**（设计取舍，界面必须提示重录） |
 | 拿到存储或备份的人 | 读凭据记录与状态文件 | 口令存哈希；模型 Key 存 AES-256-GCM 密文（AAD 绑定 `<uid>/<profileId>`）；会话文件里是 token 的 SHA-256 而非明文 | **TOTP 密钥以 base32 明文存在凭据记录里**（宿主凭据存储即信任根，见 §10）；`auth-bootstrap.txt` 在改密前是明文 |
 | 浏览器里的第三方站点 | 带 Cookie 发跨站请求 | Cookie 是 `SameSite=Strict` + `HttpOnly`；自家写接口只认 `POST /auth/rpc/*`；`/api` 信封要求 `type=client-request` + `method` 与路径一致 + 非空 `rpcId` | 依赖宿主页面自身的 XSS 面 |
-| 会话窃取者 | 拿到一个有效 token | token 是 24 字节随机值的 hex；改密、被重置、被删除都会吊销该账号其余会话；会话 12 小时滑动 | token 在浏览器 Cookie 里，XSS 可读到 Cookie 名与值之外的东西 |
+| 会话窃取者 | 拿到一个有效 token | token 是 24 字节随机值的 hex；改密、被重置、被删除都会吊销该账号其余会话；会话 30 天滑动 | token 在浏览器 Cookie 里，XSS 可读到 Cookie 名与值之外的东西 |
 | 认证器被复制 | 把一把 passkey 用到别处 | 断言必须匹配登记过的 credential id 与该账号；计数器随使用落盘，计数器回退会被检出；`backedUp` 与 `deviceType` 一并留档 | 云同步 passkey（`backedUp=true`）本身就跨设备，这是 WebAuthn 的语义 |
 
 ## 3. 信任边界（谁信任谁）
@@ -36,7 +36,7 @@
 
 | 项 | 值 | 出处 |
 | --- | --- | --- |
-| 会话有效期 | 12 小时，每次访问滑动续期 | `src/index.ts` `SESSION_TTL_MS` |
+| 会话有效期 | 30 天，每次访问滑动续期 | `src/index.ts` `SESSION_TTL_MS` |
 | 过期清扫 | 每 5 分钟 | `SESSION_SWEEP_MS` |
 | token | 24 字节随机值（48 位 hex）；落盘只存 SHA-256 | `randomHex(24)` / `hashToken()` |
 | Cookie | `auth_<DSH_HOME 短哈希>`；`Path=/; HttpOnly; SameSite=Strict`，安全通道再加 `Secure` | `COOKIE_NAME` / `setAuthCookie()` |
