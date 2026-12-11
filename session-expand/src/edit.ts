@@ -24,10 +24,9 @@ import type {
 } from './types.ts'
 
 /**
- * 拒绝原因。命令出口只有一句 `text` 可回（宿主的 `CommandResult` 没有 code 这一项，
- * 见 packages/interaction/commands/src/types.ts:34-41），所以本模块按 code 出一句
- * **中英并列**的兜底文案；界面上那一幕再由 `src/client.ts` 的 `localizeRefusal` 整句认回来，
- * 换成当前界面语言的那一句。
+ * 拒绝原因。这条路径的答复**只带码、不带句子**：`src/edit-route.ts` 把这个 code 原样回给浏览器，
+ * 那一句写在 src/client.ts 的中英字典里（`editReason*` 那些键），按当前界面语言说 ——
+ * 语言运行时只在浏览器半区（packages/client/locale/src/client/index.ts），宿主半区读不到它。
  */
 export type EditRefusalCode =
   | 'invalid_json'
@@ -308,81 +307,13 @@ export async function runEdit(
   }
 }
 
-/** 一条拒绝的两份说法：中文与英文各一句，措辞必须与 `src/client.ts` 字典里那两条逐字相同。 */
-export interface RefusalCopy {
-  readonly zh: string
-  readonly en: string
-}
-
-/** 中英两句之间用的分隔；界面整句反查时要拼出同一串（`src/client.ts` 的 `REFUSAL_JOIN`）。 */
-export const REFUSAL_JOIN = ' / '
-
 /**
- * 每条拒绝的中英两份说法，顺序固定为先中文后英文。
+ * 这里从前放着十条拒绝的**中英两句并列**文案（`REFUSAL_COPY` / `REFUSAL_JOIN` / `refusalText`）
+ * 与一条成功文案（`successText`）—— 那是因为编辑走宿主目录里那条命令：`CommandResult` 只有
+ * `kind`/`text`、没有 code（packages/interaction/commands/src/types.ts:34-41），宿主半区又读不到
+ * 界面语言（语言运行时活在浏览器半区），只能把两种语言拼成一句送回去，再由界面整句认回来。
  *
- * 为什么宿主半区要并列两种语言，而不是只回一种：`/edit-message` 是**公开命令**，用户可以在
- * 发送框里手敲它，那条路上没有插件的界面参与（结果由宿主直接落成 `command/done` 记录），
- * 只回中文那句就等于英文界面下的人拿到一句读不懂的话。而宿主半区手上没有语言读数——
- * 语言运行时活在浏览器半区（`packages/client/locale/src/client/index.ts`），
- * 宿主半区那份只有一个可跟随浏览器的 config 段（`packages/client/locale/src/index.ts:17-25`），
- * 命令 handler 并不在它里面。并列这一句是眼下不改宿主、也不借内部状态就能做到的最直白做法。
- *
- * 界面那一幕不会因此变成双语：`localizeRefusal` 会认回字典键再按当前语言说一遍。
+ * 编辑改走 `POST /session-expand/edit` 之后回话的人只剩插件界面：**这边只回码**，
+ * 那一句话写在 src/client.ts 的中英字典里（`editReason*` 那十四键），按当前界面语言说。
+ * 别再为这条路径加整句文案，也别再把它拼成中英并列 —— 依据见 src/edit-route.ts 头注。
  */
-export const REFUSAL_COPY: Record<EditRefusalCode, RefusalCopy> = {
-  invalid_json: {
-    zh: 'edit-message 需要一个 JSON 参数：{"messageId":"...","text":"..."}',
-    en: 'edit-message needs one JSON argument: {"messageId":"...","text":"..."}',
-  },
-  missing_text: {
-    zh: '缺少改后的正文',
-    en: 'The new message text is missing.',
-  },
-  empty_text: {
-    zh: '正文不能为空：第一期只改文字，请写上新的提问内容',
-    en: 'The text cannot be empty: this release edits text only, so write a new prompt.',
-  },
-  busy: {
-    zh: '会话正在生成回复，先停止本轮再编辑',
-    en: 'The session is still generating a reply - stop this turn before editing.',
-  },
-  queued: {
-    zh: '还有排队待发的消息，先处理完队列再编辑',
-    en: 'Messages are still queued for sending - clear the queue before editing.',
-  },
-  not_found: {
-    zh: '没找到这条消息，或它已经不在当前会话记录里',
-    en: 'That message was not found, or it no longer belongs to this conversation.',
-  },
-  rolled_back: {
-    zh: '这条消息已经退出当前有效会话，不能再就地编辑',
-    en: 'That message already left the live conversation, so it cannot be edited in place.',
-  },
-  not_editable: {
-    zh: '这条消息不是你自己发送的提问，第一期不支持编辑',
-    en: 'That message is not a prompt you sent; this release edits your own prompts only.',
-  },
-  empty_surface: {
-    zh: '这个会话还没有可用于替换的有效消息',
-    en: 'This session has no live message to replace yet.',
-  },
-  // 这一条原先写成「需要一串非空的附件 id」，容易读成"清单不能为空"：空清单 [] 恰恰合法，
-  // 意思就是这次一个原附件都不带。三份口径（不写 / [] / 点名列出）都在这里说全。
-  invalid_keep: {
-    zh: '"keepAttachments" 要写成附件 id 的数组：不写这个字段就原附件全部保留，写 [] 就一个都不带',
-    en: '"keepAttachments" must be an array of attachment ids: leave it out to keep every original attachment, or pass [] to keep none.',
-  },
-}
-
-/** 拒绝原因对应的兜底文案：中英两句并列（宿主命令行走这条；界面上会换成当前语言那一句）。 */
-export function refusalText(code: EditRefusalCode): string {
-  const copy = REFUSAL_COPY[code]
-  return `${copy.zh}${REFUSAL_JOIN}${copy.en}`
-}
-
-/** 落账成功的命令文案。 */
-export function successText(rolledBack: number): string {
-  return rolledBack > 0
-    ? `已替换这条提问，并让它后面 ${String(rolledBack)} 条记录退出当前会话；模型正在从新内容重新回答。`
-    : '已替换这条提问；模型正在从新内容重新回答。'
-}

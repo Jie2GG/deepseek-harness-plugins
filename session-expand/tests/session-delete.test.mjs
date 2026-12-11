@@ -16,8 +16,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DELETE_ROUTE_PATH, artifactDirOf, buildDeleteTree, deleteHandler, deleteSession,
-  encodeSegment, parseDeleteRequest, sameOrigin,
+  encodeSegment, parseDeleteRequest,
 } from '../lib/session-delete.js'
+// 同源判定住在两条写路由共用的外壳里（src/route-http.ts），这里照真实出处取。
+import { sameOrigin } from '../lib/route-http.js'
 
 const ID = 'session-11111111-1111-1111-1111-111111111111'
 const CHILD = 'session-22222222-2222-2222-2222-222222222222'

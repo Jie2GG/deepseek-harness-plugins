@@ -54,6 +54,8 @@ import type {
   PeerScopeLike,
   SessionSnapshotLike,
 } from './types.ts'
+// 守门的外壳与改提问那条写路由共用一份，依据见 src/route-http.ts 头注。
+import { readBody, sameOrigin, sendJson } from './route-http.ts'
 
 /**
  * 路由路径。登记在宿主 HTTP 载体上的绝对路径；浏览器那一侧仍用**文档相对**写法取它
@@ -496,50 +498,6 @@ export async function deleteSession(deps: DeleteEngineDeps, sessionId: string): 
   }
 }
 
-/** 一段 JSON 响应；与 src/attachment-route.ts 同一个写法，不依赖宿主的内部助手。 */
-function sendJson(res: HttpResponseLike, status: number, body: unknown): void {
-  res.statusCode = status
-  res.setHeader('content-type', 'application/json; charset=utf-8')
-  res.setHeader('cache-control', 'no-store')
-  res.end(JSON.stringify(body))
-}
-
-/** 请求头里的单个值；Node 会给数组，这里只认单个。 */
-function headerValue(req: HttpRequestLike, name: string): string {
-  const raw = req.headers?.[name]
-  return typeof raw === 'string' ? raw : ''
-}
-
-/**
- * 同源判定。这条路由会毁数据，所以别的站点的页面没资格发这个 POST。
- * 同源 `fetch` 在某些请求上不带 `Origin`，缺席就当同源放过（与参考实现同一口径）；
- * `Origin: null` 是沙箱 iframe / 跨源重定向的写法，一并拒绝得干脆些：只允许缺席。
- */
-export function sameOrigin(req: HttpRequestLike): boolean {
-  const origin = headerValue(req, 'origin')
-  if (origin === '') return true
-  const host = headerValue(req, 'host')
-  if (host === '') return false
-  try {
-    return new URL(origin).host === host
-  } catch {
-    return false
-  }
-}
-
-/** 把请求体收成文本；上限之外直接抛，由调用方回 400。 */
-async function readBody(req: HttpRequestLike): Promise<string> {
-  const chunks: string[] = []
-  let size = 0
-  for await (const piece of req as unknown as AsyncIterable<Uint8Array | string>) {
-    const text = typeof piece === 'string' ? piece : Buffer.from(piece).toString('utf8')
-    size += text.length
-    if (size > MAX_BODY_LENGTH) throw new Error(`请求体超过 ${String(MAX_BODY_LENGTH)} 字节`)
-    chunks.push(text)
-  }
-  return chunks.join('')
-}
-
 /**
  * 造这条路由的处理器。
  * @param deps - 把活儿全包起来的 `remove`；本模块不碰宿主 ctx。
@@ -569,7 +527,7 @@ export function deleteHandler(
     }
     let body: string
     try {
-      body = await readBody(req)
+      body = await readBody(req, MAX_BODY_LENGTH)
     } catch (error: unknown) {
       sendJson(res, 400, { ok: false, code: 'body-invalid', message: detail(error) })
       return

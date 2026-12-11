@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EMPTY_STATE, foldEvent } from '../lib/state.js'
 import {
-  mergedContent, parseRequest, planEdit, REFUSAL_COPY, REFUSAL_JOIN, refusalText, runEdit, successText,
+  mergedContent, parseRequest, planEdit, runEdit,
 } from '../lib/edit.js'
 
 const IMAGE = { attachmentId: 'att-1', mediaType: 'image/png', bytes: 8, width: 4, height: 4 }
@@ -268,46 +268,49 @@ test('落账：入参解析失败直接返回拒绝，不碰会话', async () =>
   assert.deepEqual(harness.calls, [])
 })
 
-test('拒绝码与文案一一对应：十条都齐，命令出口中英并列回显', async () => {
-  // 码表直接从文案表取键：早先这里手写一份清单，漏了 invalid_keep 也照样绿，等于没守。
-  const codes = Object.keys(REFUSAL_COPY)
-  assert.equal(codes.length, 10, '十条拒绝码都要有文案（少一条就是新增拒绝忘了写话术）')
-  for (const code of codes) {
-    const copy = REFUSAL_COPY[code]
-    assert.ok(copy.zh.length > 0 && copy.en.length > 0, code)
-    const halves = refusalText(code).split(REFUSAL_JOIN)
-    assert.equal(halves.length, 2, `${code}：命令出口必须正好并列两句`)
-    assert.match(halves[0], /[\u4e00-\u9fff]/u, `${code}：前半是中文`)
-    assert.ok(!/[\u4e00-\u9fff]/u.test(halves[1] ?? ''), `${code}：后半不能有汉字，否则英文用户读不到`)
-    assert.equal(halves[1], copy.en, `${code}：并列的就是字典里那份英文`)
-  }
-  // 计划层与落账层出现的拒绝码都必须有文案。
-  const harness = fakeHarness({ nodes: [] })
-  const result = await runEdit(
-    { agent: harness.agent, state: baseState(), turnOpen: false, flush: harness.flush },
-    parseRequest('{"messageId":"m3","text":"x"}'),
-  )
-  assert.equal(result.ok, false)
-  assert.ok(codes.includes(result.code))
-  assert.ok(refusalText(result.code).length > 0)
-})
-
 /**
- * 这一条钉的是措辞事故本身：原先写成「需要一串非空的附件 id」，把合法的空清单 [] 说得像非法
- * （[] 的意思恰恰是"这次一个原附件都不带"）。字段名要留着——真机接口层就靠它在报错里认出是哪条。
+ * 这一层只回**码**，回的是哪个码必须数得出来。
+ *
+ * 从前这里验的是"十条拒绝各有中英两份文案、出口并列回显"——那是因为编辑走宿主目录里那条命令，
+ * 回执只有 `kind`/`text` 可回、宿主半区又读不到界面语言。现在编辑走 `POST /session-expand/edit`，
+ * 那边只回码，句子在 src/client.ts 的中英字典里按当前语言取（对案在 tests/client-copy.test.mjs 与
+ * tests/edit-route.test.mjs，退役的来由写在 src/edit-route.ts 与 src/edit.ts 尾注）。
+ * 所以这里要钉的是：**冒出来的码都在清单里** —— 多一个码，界面上就说不出那句话。
  */
-test('invalid_keep 的说法要准：不提"非空清单"，把不写与写 [] 的两种意思说全', () => {
-  const copy = REFUSAL_COPY.invalid_keep
-  assert.ok(!/非空/u.test(copy.zh), '中文不能再写成"一串非空的附件 id"')
-  assert.ok(!/non-empty/iu.test(copy.en), '英文同理')
-  assert.ok(copy.zh.includes('keepAttachments') && copy.en.includes('keepAttachments'), '点名是哪个字段写错了')
-  assert.ok(copy.zh.includes('[]') && copy.en.includes('[]'), '要说清空清单合法、意思是全部不带')
-  assert.match(copy.zh, /不写/u)
-  assert.match(copy.en, /leave it out/iu)
-  assert.equal(refusalText('invalid_keep'), `${copy.zh}${REFUSAL_JOIN}${copy.en}`)
-})
-
-test('命令文案：有回退与没有回退两种说法', () => {
-  assert.match(successText(3), /3 条记录退出当前会话/u)
-  assert.match(successText(0), /已替换这条提问/u)
+test('计划层与落账层的拒绝都只回清单里的码', async () => {
+  const codes = [
+    'invalid_json', 'missing_text', 'empty_text', 'busy', 'queued', 'not_found', 'rolled_back',
+    'not_editable', 'empty_surface', 'invalid_keep',
+  ]
+  const seen = []
+  /** 收下一个结果里的码（或成功），顺手核对它在清单里。 */
+  const note = (result) => {
+    assert.equal(result.ok, false, '这一例本该被拒')
+    if (result.ok) return
+    assert.ok(codes.includes(result.code), `码不在清单里：${result.code}（界面上说不出一句话）`)
+    seen.push(result.code)
+  }
+  const empty = fakeHarness({ nodes: [] })
+  note(await runEdit(
+    { agent: empty.agent, state: baseState(), turnOpen: false, flush: empty.flush },
+    parseRequest('{"messageId":"m3","text":"x"}'),
+  ))
+  const busy = fakeHarness()
+  note(await runEdit(
+    { agent: busy.agent, state: baseState(), turnOpen: true, flush: busy.flush },
+    parseRequest('{"messageId":"m3","text":"x"}'),
+  ))
+  for (const raw of ['', '{not json', '{"seq":3}', '{"seq":3,"text":"x","keepAttachments":"all"}', '[]']) {
+    const parsed = parseRequest(raw)
+    assert.ok('code' in parsed, `${raw}：这一例本该在解析层就拒`)
+    if (!('code' in parsed)) continue
+    assert.ok(codes.includes(parsed.code), `${raw}：解析层的码不在清单里：${parsed.code}`)
+    seen.push(parsed.code)
+  }
+  // 覆盖到的码要看得见：一个都没冒出来就说明上面那些例子根本没走到拒绝分支。
+  const distinct = [...new Set(seen)]
+  assert.ok(distinct.length >= 4, `这批例子只覆盖到 ${String(distinct.length)} 个码：${distinct.join(', ')}`)
+  for (const code of ['busy', 'empty_surface', 'invalid_json', 'missing_text']) {
+    assert.ok(distinct.includes(code), `这个码该被这批例子覆盖到：${code}`)
+  }
 })

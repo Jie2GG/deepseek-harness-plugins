@@ -13,6 +13,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type {
   BlockLike, EditRecord, EditState, EventLike, HumanPrompt, MessageStatus, QuietRows, Seq, SessionEditView,
 } from './types.ts'
+import type { LastPrompt } from './types.ts'
 import { EDIT_COMMAND_NAME, OPEN_WINDOW } from './types.ts'
 import type { MessageVersion, MessageVersions } from './types.ts'
 
@@ -107,6 +108,12 @@ export const viewSchema = z.object({
   effectiveTurns: z.number(),
   rolledBackCount: z.number(),
   edited: z.boolean(),
+  // 菜单里那条「编辑」的默认目标；形状与 `types.ts` 的 `LastPrompt` 一致，没有可编辑提问时为 null。
+  lastPrompt: z.object({
+    seq: z.number(),
+    blocks: z.array(blockSchema),
+    time: z.number(),
+  }).nullable(),
   quiet: z.object({
     commandIds: z.array(z.string()),
     wakeIds: z.array(z.string()),
@@ -296,6 +303,11 @@ export function foldEvent(state: EditState, event: EventLike): EditState {
   // 命令生命周期：宿主每执行一条命令都无条件写一对记录（packages/interaction/commands/src/index.ts:360-431，
   // 只有 `recordInput` 能省掉入参，没有「别记这条命令」的开关），界面上就多出一行「edit-message …」留痕。
   // 这里只认本插件那条命令的 id，让界面点名收起自己产生的那一行；别人的 /goal、/compact 留痕一概不动。
+  //
+  // **这段现在是历史包袱的收纳处**：编辑改走 `POST /session-expand/edit`（src/edit-route.ts 头注写了为什么），
+  // 新日志里不会再出现我们这对命令记录，于是 `openCommands`/`commandIds` 与界面上那套点名只剩一件事——
+  // 把**旧会话日志里**已经躺着的那行继续收起。别把它当编辑语义的一部分删掉：版本链、撤销、载入上一版
+  // 全折自那条 `user/message` 替换事件（下面 318 行起），跟这对记录无关。
   if (event.type === 'command/run') {
     const id = commandIdOf(event)
     if (id === undefined || asCommandRecord(event.data)?.name !== EDIT_COMMAND_NAME) return state
@@ -437,6 +449,34 @@ export function viewOf(state: EditState): SessionEditView {
   for (const status of Object.values(statuses)) {
     if (status.state === 'rolled-back') rolledBackCount += 1
   }
+  // 最后一条**还在有效会话里**的真人提问：成员表从后往前找，第一个成提问位的就是它。
+  // 但报出去的 `seq` 要用**这条提问的位置号**（原消息那条），不是站在会话里的那条替换记录的号：
+  // 界面上每一行用户提问的身份就是它的位置号（`positions` 按它键、行上的 `data-dshsession-seq` 也是它，
+  // 那颗「编辑」按钮送出去的 token `/编辑#8` 同样是它）。两处用同一个号，用户看到的才是同一枚数字。
+  // 提问位有两种出身，正文各在一张表里，别去 `statuses` 找 —— 那张表的键是**被顶掉的原消息**序号，
+  // 不是此刻站在会话里的那一条：
+  // - 真人追加出身（`human` 表里有）：正文就是那份，编辑过的原消息早已退出成员表，不会再走到这里。
+  // - 某次编辑的替换版出身（`copyOf` 表里有）：正文在那条替换记录里，它就是界面上当前显示的最新一版
+  //   （连续编辑时旧替换版也被顶掉，成员表里只剩最新那条）。
+  let lastPrompt: LastPrompt | null = null
+  for (let i = state.nodes.length - 1; i >= 0; i -= 1) {
+    const seq = state.nodes[i] as Seq
+    if (!isPromptPosition(state, seq)) continue
+    const prompt = state.human[String(seq)] as HumanPrompt | undefined
+    if (prompt !== undefined) {
+      lastPrompt = { seq, blocks: prompt.blocks, time: prompt.time }
+      break
+    }
+    for (let j = state.edits.length - 1; j >= 0; j -= 1) {
+      const record = state.edits[j] as EditRecord
+      if (record.seq !== seq) continue
+      // 替换版出身：位置号记在 `copyOf` 里（就是那条被改写的原消息），正文用这条替换记录的（最新一版）。
+      const at = state.copyOf[String(seq)] as Seq | undefined
+      lastPrompt = { seq: at === undefined ? seq : at, blocks: record.blocks, time: record.time }
+      break
+    }
+    break
+  }
   // 要点名的两行：数组直接沿用状态里的引用（状态全程不可变，所以引用稳定）。
   const quiet: QuietRows = { commandIds: state.commandIds, wakeIds: state.wakeIds }
   const view: SessionEditView = {
@@ -446,6 +486,7 @@ export function viewOf(state: EditState): SessionEditView {
     effectiveTurns,
     rolledBackCount,
     edited: state.edits.length > 0,
+    lastPrompt,
     quiet,
   }
   viewCache.set(state, view)

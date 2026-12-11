@@ -4,7 +4,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "Edits a message you already sent, and cleans up the sessions you no longer want: the edited text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. A Sessions page in Settings lists them all — search, filter by archive state, archive or open one, and delete one or many at once.",
+  "description": "Edits a message you already sent, and cleans up the sessions you no longer want: the edited text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. Typing / in the send box shows an Edit row with DSH's own edit glyph and a localized title; accepting it edits the last message you sent. A Sessions page in Settings lists them all — search, filter by archive state, archive or open one, and delete one or many at once. Manual compaction survives closing the browser too: /compact answers right away and the run finishes on the server.",
   "keywords": [
     "dsh",
     "dsh-bundle",
@@ -14,6 +14,7 @@
     "edit",
     "rewind",
     "delete",
+    "compact",
     "settings"
   ],
   "license": "Apache-2.0",

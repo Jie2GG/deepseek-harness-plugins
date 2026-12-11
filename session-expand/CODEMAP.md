@@ -8,10 +8,20 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
 - Host 半区：`src/index.ts` — `apply()` [async] ← cordis 插件行（`cordis.patch.yml`：`id: session-expand`）
   - 行 id 不能取 `session`：宿主基础包已有 `id: session` → `@deepseek-ai/dsh-session`（会话存储本体），同名会把那一行顶掉，profile 起不来
   - `await ctx.sessionProjections.register({key: PROJECTION_KEY, …})` → `src/state.ts`（`stateSchema` / `foldEvent` / `viewOf`）
-  - `ctx.effect(() => ctx.commands.register({name: COMMAND_NAME, input:{hint, attachments:true}, …}))`
-    → `src/edit.ts`（`parseRequest` → `runEdit(…, invocation.attachments)`）
-    - `input.attachments: true` 是**必须**的：不声明，宿主对带附件的命令提交直接 settle 成错误
-      （`packages/interaction/commands/src/index.ts:391-393`）；宿主把附件落成 `ImageBlock | FileBlock`
+  - `ctx.effect(() => ctx.webServer.register({path: EDIT_ROUTE_PATH, handler: editHandler({live, apply, warn})}))`
+    → `src/edit-route.ts`（守门 + 解析 + 附件形状 + 只回码）→ `src/index.ts` 里 `applyEdit`：按 `session.id`
+    在 `ctx.agents.list()` 里找活 Agent、`admitAttachments` 把请求里的附件落成 durable 块，再交
+    `src/edit.ts`（`runEdit(…, blocks)`）；`parseRequest` 在路由层就被 `parseEditRequest` 调过一次
+    - 从前这一行是 `ctx.commands.register({name: COMMAND_NAME, input:{hint, attachments:true}})`。
+      换成写路由只为一件事：让 `/` 菜单里只剩一行带图标与本地化标题的「编辑 edit」——
+      宿主目录行给不了这两样（只认 6 个一方 `definitionId` 或客户端贡献，
+      `ui-commands/src/client/presentation.ts:33-64`、README.md:42），而贡献不许与目录行同名
+      （同包 `service.ts:238-248`：撞名是抛错，整个菜单开不出来）。全部依据与代价写在 `src/edit-route.ts` 头注
+    - 收附件不再靠命令声明：`claim.attachments === true` 就够（宿主提交机只看**认领方**，
+      `facade.ts:919`）；落成 `ImageBlock | FileBlock` 由插件自己做
+      （`ctx.attachments.saveImages` 图片入库、`ctx.fileUploads.resolve(agent, receiptId)` 按凭据取引用，
+      两个方法都在插件 API 目录里：api-catalog.ts:447 与 :1441）。命令通道那份私有实现
+      `admitCommandAttachments`（`commands/src/index.ts:493-531`）没导出，只能照它自己那两步重来一遍
       再交给处理器（同文件 `admitCommandAttachments` 493-531）
   - 守卫读数：`ctx.agents.turnBoundaryOf(session).openTurnStartSeq`；落盘：`ctx.sessions.flush(session)`
   - `ctx.effect(() => ctx.webServer.register({kind:'exact', auth:'required', path: ATTACHMENT_ROUTE_PATH,
@@ -26,7 +36,11 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
       开流之后再失败只能 `res.destroy()`）
     - 三个查询参数就是 durable 引用的原样字段 `id` / `name` / `bytes`：**名字必须照原样**，
       宿主按 `<digest>/<name>` 那条只读硬链接定位（`attachment-local/src/file-store.ts:60-66、142-183`）
-    - `inject` 因此多了 `'attachments'` 与 `'webServer'` 两项：改了宿主半区要**重启实例**才生效
+    - `inject` 因此多了 `'attachments'` 与 `'webServer'` 两项：改了宿主半区要**重启实例**才生效。
+      改提问那条写路由还用到上传凭据的取回面 `ctx.fileUploads.resolve(agent, receiptId)`
+      （api-catalog.ts:1441）：它**刻意不写进 `inject`**，按次 `ctx.get('fileUploads')` 取——
+      没装文件上传的装配里带图片的编辑照样能成，带文件的如实回 `attachment_invalid`
+      （可选依赖的同一口径见 `src/index.ts:77-81` 那段理由）。
   - `ctx.effect(() => ctx.webServer.register({kind:'exact', auth:'required', path: DELETE_ROUTE_PATH,
     handler: deleteHandler({remove: (id) => deleteSession(engine(), id)})}))` → `src/session-delete.ts`
     （`DELETE_ROUTE_PATH = '/session-expand/delete'`、`deleteHandler(deps)`、`deleteSession(deps, id)`，
@@ -52,6 +66,39 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
       写成硬依赖会让没装它们的装配连编辑功能都不激活；取不到就回 `store-unavailable` / 记一条 warning
     - 盘上动作（`node:fs/promises` 的 `rm` / `lstat`）只在 `src/index.ts` 里包成 `DeleteFsLike` 注入，
       `src/session-delete.ts` 自己不 import node，便于离线整测
+- **借宿主的 `/compact` 换取消源**（`src/compact.ts`）：把「手动压缩」从"挂在浏览器那条请求上"
+  改成"在宿主手里跑完"。**压的一段都不重写**，只换递给宿主处理器的取消信号 + 当场收口这条命令。
+  - 为什么不能插件自己压：压缩引擎被 DSH 关在 `isolate: { compaction: true }` 的组里
+    （装配写法 `packages/bundle/web-app/presets/standard.patch.yml:69-81`，组里才是
+    `compaction-basic` 与 `command-compact`），组外读不到那个服务名 —— 真机实测
+    `ctx.get('compaction')` 恒回 `undefined`、`ctx.inject(['compaction'], 回调)` 的回调根本不跑。
+    同一组把 `/compact` 登记进了**没被隔离的** `ctx.commands`，所以这条路是：
+    登记遮蔽**之前**先 `ctx.commands.find(agent, 'compact')` 抓住那份定义，
+    再拿 `Promise.resolve(host.handler({ ...invocation, signal: NO_REQUEST_CANCELLATION }))` 交回去跑。
+  - 顶名字走分层登记：往全局再登记一次同名会直接抛（`packages/interaction/commands/src/index.ts:102-104`），
+    只能往这个 Agent 那一层登记，合并时"最近的 scope 占住这个名字"（`packages/core/scope/src/store.ts:201-217`）。
+  - 而从 `agent.ctx` 那层登记**还得先开一层注入**：直接读 `agent.ctx.commands` 会被 cordis 的注入闸门
+    挡掉，真机实测回的是 `cannot get property "commands" without inject`（现象最坏：这一层**静默不生效**，
+    既不抛到外面也不报 warn）。写法照宿主的每-Agent 挂载
+    （`packages/subagent/subagent-dsh-sdk/tests/fixtures/loader/scoped-tool-subagent.ts:18-27`）：
+    `agent.ctx.inject(['commands'], (scoped) => scoped.commands.register(compactCommand))`；
+    子上下文沿原型链继承作用域键，所以登记的还是这个 Agent 那一层，且随它一起收。
+  - 挂哪条会话：`ctx.on('agent/created', …, { global: true })` + 对**已经活着的**补一次 `ctx.agents.list()`
+    （宿主自己那份写法见同一条 fixture 的 :29-30）；`ctx.on('agent/disposed', …, { global: true })` 清账，
+    同一条会话以后再打开还能重新顶一次。带 `{ global: true }` 是照宿主的样子写
+    （`packages/api/session-controller/src/state/listener.ts:46`）：这两条事件都在 agent 自己的 carrier 上
+    派发，cordis 每次派发都过 context filter（`lib/types/events.d.ts:100-106`）。**不带的那一面没验过**，
+    所以别当装饰删。`agent/created` 是串行派发、监听者抛错会连这条会话的创建一起判失败
+    （`packages/core/agent/src/index.ts:570-583`）—— 本层的监听器一次都不许抛。
+  - 登记之后**当场自查一次**：读 `ctx.commands.list(agent)` 里 `compact` 那份说明，不是我们写的就 warn
+    （"登记落进去了但没盖住"这种无声失败真机踩过，只能这样逮）。
+  - 三份现场账都在 `src/index.ts`：`compactHost`（抓到的宿主定义，按会话 id）、`compactArmed`
+    （开过注入没有，**同步**记，防同一条会话开出两层）、`compactRunning`（这一趟在跑，
+    第二下点击当场拒）；`turnOpen` 用宿主给编辑功能那把同一尺子 `ctx.agents.turnBoundaryOf(...)`。
+    这台装配连 `/compact` 都没有时（没装压缩那一组）**一条都不顶**。
+  - 退场两条：`compactShadowed` 里那份 disposer 逐条收回（插件先退 → 这些会话又走宿主的）；
+    最后一条 effect 等 `compactPending` 结算完（`compaction/start` 是宿主的压缩锁，
+    没配对的 start 会让下次压缩直接被拒，`packages/compaction/compaction-basic/src/region.ts:309-319`）。
 - 浏览器半区：`src/client.ts` — `window.__ModuleLoader__.load({id, factory})`，factory 返回 `{inject, apply}`
   - 运行期 require：`react` 与宿主通用组件包 `@deepseek-ai/dsh-client-ui-primitives/client`
     （官方 `Button` / `Modal` / `Tooltip` / `useClipboardCopy` / 图标含 chevron 与 close）。它是模块表基座成员
@@ -123,10 +170,11 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
          （`InputBar.tsx:543-548`）—— 环境里占用 `activity` 座位的是实验包
          `packages/experimental/client-ui-voice-input` 那类控件，它展开时这颗也跟着收起；
          收起的那会儿退出编辑仍可直接删行首那枚芯片（宿主退回 plain，编辑态跟着清）
-    3. `conversation.input.overlay` + `id: 'session-expand.overwrite-dialog'` → `OverwriteDialog`
-       - 这个座位是宿主的**零高自定位弹层锚**（`InputBar.module.css:134-140`）：块级常驻面板放进去会被
-         输入卡片图层盖住（实测踩过）。现在只在要问一句时才渲一个**官方 `Modal`**（它自己 portal 到
-         document.body），平时渲 null —— 这才是这个座位的正当用法（宿主的斜杠菜单也挂这儿）
+    3. （已撤销，别再挂回去）`conversation.input.overlay`：覆盖确认那一步去掉之后，这一格本插件**什么都不挂**
+        - 记着为什么这个座位危险：它是宿主的**零高自定位弹层锚**（`InputBar.module.css:134-140`），
+          块级常驻面板放进去会被输入卡片图层盖住（实测踩过）。真要挂，只能挂**会自己 portal 到
+          document.body 的宿主组件**（官方 `Modal`；宿主的斜杠菜单也挂这儿）。删除确认框不在这儿，
+          它挂整帧的 `shell.overlay`（见下面第 5 项）
     4. `conversation.input.dock` + `id: 'session-expand.attachments'` + `order: 5` → `AttachmentDock`
        - 渲染在**发送框正上方**（声明 `contract/slots.ts:305`，渲染点
          `src/client/skeleton/ConversationContent.tsx:182`）；宿主的 TodoDock 坐在 order 0，
@@ -197,8 +245,9 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
     2. 冻结相位（`adjudicating` / `submitting` / `sending`，`facade.ts:106-108`）就只 `notify('error', sendBusy)` 返回
     3. `requestDraftInitialization(binding, {prompt, whenDraftExists:'keep'})` 一次调用当**判据 + 写入**
        （`contract/input.ts:241-269`、实现 `facade.ts:357-376`）：`applied` = 空框且宿主已写好正文 →
-       直接 `chip()`；`preserved` = 框里已有内容 → 若那条 claim 不是我们的就挂覆盖确认（**一个字都不动**），
-       是我们的（换编辑目标）就走 `replaceAndChip()`；`blocked` = 正在提交 → `notify` 返回
+       直接 `chip()`；`preserved` = 框里已有正文 → **直接 `replaceAndChip()` 覆盖**（不问：先 `backupOf`
+       存好用户那份正文与附件，取消就还回；换编辑目标也是同一支，不再分是不是我们的 claim）；
+       `blocked` = 正在提交 → `notify` 返回
     4. `chip()`：读 `state.getSnapshot().draftRev`（`setDraft` 是 Lexical 离散更新，正文与 rev **同步**发布：
        `facade.ts:272` → `input/editor/runtime.ts:218-226` `{discrete:true}` → `facade.ts:246-262` `rev += 1` →
        `770-773` `run()` 末尾 `publish()` → `958-979` 写读数），再 `beginCommand(claim, {start:0, end:token.length, draftRev})`
@@ -219,7 +268,8 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
        用户自己改的正文不抢。几轮过完仍没贴成也不报错：正文前留着字面 token，发送时宿主的
        `matchEnter` 仍会把这行交给我们（`ui-input-trigger/src/client/controller.ts:386-393`），
        语义一致，只少个芯片外观。
-  - **那枚芯片就是"编辑模式"本身**：`EDIT_CLAIM_NAME = 'edit-message'`（与宿主命令同名，同一件事），
+  - **那枚芯片就是"编辑模式"本身**：`EDIT_CLAIM_NAME = 'edit'`（就是菜单里那一行的名字，同一件事两面共用；
+    宿主只把 `claim.name` 当认领方身份用，不去目录里查有没有这条命令，所以目录行撤走不影响），
     token `'<主干><记录序号> '`（尾随一个参数分隔空格，宿主的 `insertCommand` 见拼法后面已是空格就不再补，
     `runtime.ts:336-346`；`argsAfter` 据此切出正文，`machine.ts:23-32`）。主干**按界面语言取**
     （`tokenBase()` → 语言字典的 `tokenBase`：中文 `/编辑#`、英文 `/edit#`，取不到退回 ASCII 兜底），
@@ -234,18 +284,21 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
     `matchClaim` 是刷新复原的路：宿主持久化草稿后 `restoreClaim` → `resolveClaim(spelling)` 问到我们（`facade.ts:311-327`）
   - **发送 = `claim.submit(args, actx, attachments)`**（宿主提交机在 claimed 相位调它，
     附件只有在 `claim.attachments === true` 时才序列化交过来，`facade.ts:918-924`；
-    声明了却没框可收的情况看 `facade.ts:484-487`）→ 插件
-    `ctx.remote.commands.execute(sessionId, '/edit-message ' + JSON.stringify({seq, text: args}), attachments)`
+    声明了却没框可收的情况看 `facade.ts:484-487`；这条声明是**认领方**的，与宿主目录无关）→ 插件
+    `fetch('session-expand/edit', {method:'POST', body:{sessionId, args:JSON.stringify({seq, text, keepAttachments}), attachments}})`
+    （`args` 就是当年送进命令行的那一段 JSON，解析口径与十个拒绝码都还是 `parseRequest` 一处说了算；
+    手敲那条路传 `buildArgs` 原样转发，不二次包装）
     → `{kind:'success'}` 时宿主自己 `commit-draft` 清空发送框（`machine.ts:193` / 211），
-    `{kind:'error', text}` 时草稿与附件都留着（失败原因是命令出口那句中英并列的兜底文案
-    `refusalText`，界面把它整句认回来、只贴当前界面语言那一份，见 `localizeRefusal`）
+    `{kind:'error', text}` 时草稿与附件都留着（失败原因是界面按**回执里的码**从字典取当前语言那一句，
+    见 `refusalTextForCode` + `REFUSAL_KEYS_BY_CODE`；认不出的码落到那句中性的 `commandUnresolved`）
   - **取消**：`cancelSessionEdit()` = 取 `draftBackups` 里那份备份 → `mode.set(null)` →
     `restoreBackup()`：先逐枚 `removeAttachment` 摘掉当前附件、再 `setDraft(备份正文)`、最后 `addAttachments(备份附件)`。
     还完附件要按备份里的 `occurrences` 走 `reinsertChips()`，把用户自己贴的引用芯片按原位贴回去
     （宿主的 `setDraft` 只写纯文本，不会自己带芯片）。
     必须先摘：宿主的"替换正文"只管正文与行内引用，**不清附件**（`contract/input.ts:255-265`），
     否则取消一次就多一份。没备份（刷新后取消）就清空发送框
-  - 注入面口径：`faceFor(sessionId)` 交回 `{hooks: {editMode, pendingOverwrite, editView}, armSessionEdit, cancelSessionEdit, resolveOverwrite, showSessionVersion}`；
+  - 注入面口径：`faceFor(sessionId)` 交回 `{hooks: {editMode, editView}, armSessionEdit, cancelSessionEdit, showSessionVersion, toggleSessionAttachment, attachmentImageUrl, …}`
+    （覆盖确认去掉后 `pendingOverwrite` 这份源与 `resolveOverwrite` 这个动词都没了，`hooks` 只剩两份）；
     宿主把 `hooks` 里每个**固定名**源绑定成 `useEditMode(selector)` 这种形式（`selector` 必填：
     `packages/client/ui-renderer/src/client/bind.ts:20-25` 直接把它交给
     `useSyncExternalStoreWithSelector` 调用）、其余成员**平铺**为组件属性
@@ -262,19 +315,22 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
 
 | 文件 | 符号 | 职责 |
 | --- | --- | --- |
-| `src/types.ts` | `Seq` `SurfaceOpLike` `EventLike` `EditState` `SessionEditView` `MessageStatus` `QuietRows` `EDIT_COMMAND_NAME` | 状态与读数的数据形状；宿主接缝结构声明。`EDIT_COMMAND_NAME` 是折叠认命令留痕、界面认 claim 的同一名字（`src/index.ts:COMMAND_NAME` 由它导出） |
-| `src/types.ts` | `CommandInvocation.attachments` `CommandDefinition.input.attachments` | 命令收附件的两处结构声明（宿主出处 `packages/interaction/commands/src/index.ts:50-78` 与 `src/types.ts:20`） |
+| `src/types.ts` | `Seq` `SurfaceOpLike` `EventLike` `EditState` `SessionEditView` `LastPrompt` `MessageStatus` `QuietRows` `EDIT_COMMAND_NAME` | 状态与读数的数据形状；宿主接缝结构声明。`EDIT_COMMAND_NAME` 只剩一件事：让折叠认出**旧日志里**那对命令留痕（新日志不再产生，见 `src/edit-route.ts`）；`LastPrompt` 是读数里那条「最后一条真人提问」，`/edit` 那行的默认目标与可用性都看它 |
+| `src/types.ts` | `CommandInvocation.attachments` `CommandDefinition.input.attachments` `AttachmentsLike.saveImages` `FileUploadsLike.resolve` | 两处旧结构声明（命令通道还在为 `/compact` 服务）+ 写路由收附件用的两面：图片落库与按上传凭据取回引用（宿主插件 API 目录 api-catalog.ts:447 与 :1441） |
 | `src/types.ts` | `declare module '@deepseek-ai/dsh-session-projection/types'` → `sessionEdit` | 投影键入表（标 `SessionProjectionSummaryExcluded`，与 `wire.summary:false` 成对） |
 | `src/types.ts` | `declare module '@deepseek-ai/dsh-llm'` → `session-edit-wake` | 唤醒消息的来源形状（`kind:'retry'`，不带 rpcId 宿主版本） |
 | `src/state.ts` | `EMPTY_STATE` `foldEvent()` `viewOf()` `stateSchema` `viewSchema` | 纯折叠：surface 成员表 + `turnStarts`（宿主 `turn/start` 换算）+ 真人提问登记 + 编辑记录 + **两行操作提示的身份**（`openCommands` 待配对的命令 id → `command/done` 成功才转进 `commandIds`；`wakeArmed` 时间窗内的第一条空正文 retry 转进 `wakeIds`，`turn/end` 关掉这个窗）；读数 `statuses`、`positions`（版本清单）与 `quiet`（要点名的 id）；memo 在 `viewCache`（WeakMap） |
 | `src/state.ts` | `blocksOf` `messageIdOf` `sourceKindOf` `textOf` `nonTextBlocksOf` | 事件载荷读数（只有 `user/message` 的 data 就是消息本体）；命令载荷另走 `asCommandRecord` / `commandIdOf` |
-| `src/edit.ts` | `parseRequest()` `mergedContent()` `planEdit(…, attachments)` `runEdit(…, attachments)` `REFUSAL_COPY` `REFUSAL_JOIN` `refusalText()` `successText()` | 纯计划（区间/守卫/**附件合并**）+ 落账（append → flush → followup）。`mergedContent` 定块序：原附件 → 新附件 → 正文（照宿主发送框 `ui-conversation/src/client/service.ts:307`）；正文为空不写空 text 块。`REFUSAL_COPY` 是十条拒绝的中英两份说法，`refusalText` 用 `REFUSAL_JOIN` 把它俩拼成一句并列 —— 宿主的 `CommandResult` 只有 `kind`/`text`、没有 code（`packages/interaction/commands/src/types.ts:34-41`），宿主半区也没有语言读数，只能这样回 |
+| `src/edit.ts` | `parseRequest()` `mergedContent()` `planEdit(…, attachments)` `runEdit(…, attachments)` `EditRefusalCode` | 纯计划（区间/守卫/**附件合并**）+ 落账（append → flush → followup）。`mergedContent` 定块序：原附件 → 新附件 → 正文（照宿主发送框 `ui-conversation/src/client/service.ts:307`）；正文为空不写空 text 块。**只回码不回文案**：从前那十条的中英并列文案表（`REFUSAL_COPY`/`REFUSAL_JOIN`/`refusalText`/`successText`）已随宿主命令通道退役，别再往这个模块加整句文案（来由写在文件尾注） |
+| `src/route-http.ts` | `headerValue()` `sameOrigin()` `sendJson()` `readBody(req, maxChars)` | 两条写路由（删会话、改提问）共用的 HTTP 外壳：守门要的几件事集中一份，免得一处收紧另一处忘了跟。不碰宿主 ctx，也不认得"会话"与"编辑" |
+| `src/edit-route.ts` | `EDIT_ROUTE_PATH` `EditRouteCode` `EDIT_ROUTE_CODES` `WireAttachment` `EditRouteResponse` `EditRouteDeps` `parseEditRequest()` `editHandler(deps)` | 改提问那条写路由的门面：只接 POST → 同源 → 本人 → 有界请求体 → 解析（`args` 沿用命令行那段 JSON，十个拒绝码走同一个 `parseRequest`）→ 附件形状校验 → **只回码**。为什么它不再是宿主目录里的一条命令、换通道少掉什么，全部依据写在本模块头注；`EDIT_ROUTE_CODES`（十五项）是浏览器字典的对照底本 |
 | `src/attachment-route.ts` | `ATTACHMENT_ROUTE_PATH` `attachmentHandler(deps)`（内部 `parseFileRef` / `requestParams` / `sendJson` / `sendMethodNotAllowed` / `hasControlChar`） | 已入库**文件**字节交回浏览器的那条只读 GET 路由：方法限定、本人限定、三个参数逐项守卫、分块流式、第一块之前才允许改口成状态码 |
 | `src/session-delete.ts` | `DELETE_ROUTE_PATH` `deleteHandler(deps)` `deleteSession(deps, id)` `parseDeleteRequest()` `buildDeleteTree()` `artifactDirOf()` `encodeSegment()` `sameOrigin()` `sleep()`（内部 `refuse` / `detail` / `busyReason` / `inspectDir` / `isAbsoluteSafe` / `lastSegment` / `parentPath`，常量 `SETTLE_DELAYS_MS` / `LOG_FILE_PATTERN` / `MAX_SESSION_ID_LENGTH` / `MAX_BODY_LENGTH`） | 删除一条会话的全部决定：只认 id 不认路径、位置形状逐条验、活会话整单拒（`session-live`）、有界窗口复查停活、先叶子后根删、收尾降级、删完复查复活。盘上两个动作由 `src/index.ts` 注入成 `DeleteFsLike`，本模块不 import node，纯离线可测 |
+| `src/compact.ts` | `COMPACT_COMMAND_NAME` `COMPACT_HOST_DEFINITION_ID` `HOST_USAGE_TEXT` `HOST_NOT_NOW_TEXT` `COMPACT_RUNNING_TEXT` `COMPACT_GRACE_MS` `compactErrorText()` `CompactOutcome` `CompactRefusal` `CompactRunDeps` `compactOutcome()` `compactFailure()` `startCompact()` `compactDefinition()`（内部 `sleep()` 与常量 `NO_REQUEST_CANCELLATION`） | **借宿主的处理器、只换取消源**：`startCompact` 先用四道当场判据守着（带参数拒 / 没抓住宿主那份定义就说没装 / 这条会话已经有一趟在跑 / 这一轮还没收口），过得了才 `host.handler({ ...invocation, signal: NO_REQUEST_CANCELLATION })` 交回宿主去跑，然后**只等 `COMPACT_GRACE_MS`（0.5 秒）**：半秒内定论的把宿主那份 `CommandResult` **整份原样转交**（"没得压"、引擎深处的忙线、真压完了都算，连它的 `text` 与 `sourceEventSeq` 都不动），到点就回一个带状态话 `COMPACT_RUNNING_TEXT`（「正在压缩上下文」）的 `success`、那一趟留在宿主手里。`compactOutcome` / `compactFailure` 把宿主处理器的返回与意外收成看得见的结论（成功那份整个留着，不拆）；`compactErrorText` 只在一行：error 回执不许空 text（宿主 `normalizeResult` 会抛），原因空白就退回第二句。**拒答三句全是宿主的原话**：`HOST_USAGE_TEXT` 逐字抄 `command-compact` 的 `:15`、`HOST_NOT_NOW_TEXT` 逐字抄 `:30`（三种拦法共用它 —— 原版就把"已经有一趟在压"与"agent 不空闲"揉进这一句，谁拦的只在日志里点名），第三句是宿主抛出来的原因原样贴。**插件自己的话只有一句**：`COMPACT_RUNNING_TEXT`「正在压缩上下文」，用在交回后台、命令当场收口那一刻 —— 不带它，宿主卡片会退回兜底词「已完成」（`GenericCommandCard.tsx:18-27` 取 `t('command.done')`），读起来像已经压完了；用词跟着宿主自己的表（`message.compaction.running`：中文「正在压缩…」、英文「Compacting context…」，`locale.ts:166` 与 `:395`）。为什么只写这一句：宿主服务端读不到界面语言、`CommandResult` 只有一句成品话、界面又不翻译日志文本，写在头注「文案口径」一节。`COMPACT_HOST_DEFINITION_ID` 照抄宿主那份第一方身份 —— 补全菜单里那张本地化 face 与 `/压缩` 这个中文别名都按它认。自写文案那套（`COMPACT_COPY`、`compactText()`、`COMPACT_ECHO_ZH`、`compactEchoText()` 和这条命令上的中英并列）已全部删除，状态话也只写中文一种，别按编辑那一路的口径加回来。本模块不碰 ctx：那份定义、忙线尺子、在跑名单、拦下原因与记账都由 `src/index.ts` 注入 |
 | `src/types.ts` | `SessionSnapshotLike` `SessionPersistenceLike` `WorkspaceLike` `WorkspaceRegistryLike` `DeleteFsLike` `DeleteEngineDeps` `DeleteOutcome` `DeleteRouteDeps` `DeleteCode` | 删除这条路的宿主接缝与回执形状。`DeleteCode` 是宿主半区与界面之间的**唯一暗号表**：界面按它查文案（`src/client.ts:DELETE_REASONS` 必须逐条覆盖，`client-props` 层跨文件核对） |
-| `src/client.ts` | `UserRow` `CancelButton` `OverwriteDialog` `AttachmentDock` `DeleteDialog` `contentParts` `readView` `pickVersion` `collectHides` `applyHideStyles` `writeSessionStyle` `chatNodeKey` `quietRowKeys` `stringsOf` `createStore` `faceFor` `faceOf`-族动词 `makeClaim` `editToken` `editLine` `parseEditToken` `mentionRefs` `composerFor` `chip` `applyMentionChips` `mentionPresent` `reinsertChips` `replaceAndChip` `backupOf` `restoreBackup` `linkClaims` `linkBlocks` `formatClock` `pad2` `previewText` `deleteReasonOf` `askHostDelete` `afterHostDelete` `deleteFace` | 六处登记的渲染（四处会话级座位 + 整帧的删除确认框 + keyed 图标槽）+ 发送框流程（含正文里 `@` 引用复原成芯片）+ 会话菜单里那一行删除。会话级 store 三份（`editMode` / `pendingOverwrite` / `editView`），整页一份的 `deleteRequest`；`faces: Map<sessionId, EditFace>`、`draftBackups`（含 `occurrences`）、`presence`（路径存在性缓存）、`disposed` 收尾标志；样式只剩一类（点名隐藏 `data-dshsession-style`）加删除框那两行宿主口径。旧的气泡编辑器、补全事件转发、菜单锚定三套都已删除 |
+| `src/client.ts` | `UserRow` `CancelButton` `AttachmentDock` `DeleteDialog` `contentParts` `readView` `normalizeView` `viewForSession` `lastPromptOf` `armLastPrompt` `pickVersion` `collectHides` `applyHideStyles` `writeSessionStyle` `chatNodeKey` `quietRowKeys` `stringsOf` `createStore` `faceFor` `faceOf`-族动词 `makeClaim` `editToken` `editLine` `parseEditToken` `mentionRefs` `composerFor` `chip` `applyMentionChips` `mentionPresent` `reinsertChips` `replaceAndChip` `backupOf` `restoreBackup` `linkClaims` `linkBlocks` `formatClock` `pad2` `deleteReasonOf` `askHostDelete` `afterHostDelete` `deleteFace` `askHostEdit` `refusalTextForCode` | 五处登记的渲染（四处会话级座位 + 整帧的删除确认框 + keyed 图标槽）+ 往宿主 `/` 指令面注册那行「编辑 edit」+ 发送框流程（含正文里 `@` 引用复原成芯片）+ 会话菜单里那一行删除。会话级 store 两份（`editMode` / `editView`；覆盖确认那第三份 `pendingOverwrite` 已随弹窗删掉），整页一份的 `deleteRequest`；`faces: Map<sessionId, EditFace>`、`draftBackups`（含 `occurrences`）、`presence`（路径存在性缓存）、`disposed` 收尾标志；样式里 `.dshsession-dialog` 只剩删除框在用（预览那三条 `-row/-label/-text` 随弹窗一起删了）。旧的气泡编辑器、补全事件转发、菜单锚定、覆盖确认四套都已删除 |
 | `src/client.ts` | `DELETE_REASONS` `DeleteReply` `DeleteRequest` `DeleteFace` `Say` | 删除这件事在界面上的三份表：待确认的形状、注入面、**拒绝码 → 那一句人话**的映射（每个码都写成一次字面量 `t('deleteReason…')`，漏一个码 `client-props` 就红） |
-| `src/client.ts` | `REFUSAL_JOIN` `REFUSAL_KEYS` `REFUSAL_KEYS_BY_TEXT` `localizeRefusal()` + 两份字典里的 `editReason*` 十键 | 编辑被命令侧拒掉时界面上那句话：反查表把命令出口回的整句（单句中文、单句英文、并列那一串都认）认回字典键，再按当前界面语言说一遍；认不回来原样贴，字典缺这一项时（`t` 把键名当文案回传）也退回原文。**这两处话必须逐字一致**，对案由 `tests/client-copy.test.mjs` 钉住，那份码表从 `EditRefusalCode` 的 union 现取，不再手写清单 |
+| `src/client.ts` | `EDIT_ROUTE_CODE_LIST` `REFUSAL_KEYS` `REFUSAL_KEYS_BY_CODE` `refusalTextForCode()` + 两份字典里的 `editReason*` 十五键 | 编辑被宿主半区拒掉时界面上那句话：那边**只回码**，这里按码查键、说当前界面语言那一份；认不出的码退 `commandUnresolved`，键在而字典缺那句退 `editFailed`。码表与键表按位对齐由 `tests/client-copy.test.mjs` 对案钉住（那份码从 `src/edit-route.ts` 的 `EDIT_ROUTE_CODES` 现取，不手写）。从前的 `REFUSAL_JOIN` / `REFUSAL_KEYS_BY_TEXT` / `localizeRefusal` 整句反查已退役 |
 | `src/client.ts` | `SETTINGS_SECTION_ID` `SETTINGS_SECTION_ORDER` `MgmtFilter` `MgmtRow` `MgmtOption` `MgmtSnapshot` `EMPTY_MGMT` `MgmtFace` `FilterMenu` `SettingsNavIcon` `mgmtDay()` `mgmtFullTime()` `SessionsSection`，以及 apply 里的 `mgmt` store / `readMgmt()` / `syncMgmt()` / `mgmtWorkspaceState()` / `mgmtNotify()` / `mgmtSayProblem()` / `mgmtActivityLines()` / `mgmtActiveRefusal()` / `mgmtFace` | 设置页里那一节「会话管理」（台账形态）：坐在宿主的 `settings.section` 上（`id` + `order: 12` + `label` 是 thunk）；导航那一行的字形坐在宿主的 `settings.section.icon` 上（登记的 id 必须等于节的 id，只用宿主官方归档图标，不自己画 svg）。读数由宿主两份 store 拼出来——`ctx.sessions.list` 的 `ids`/`byId`/`phase` 与 workspace 那份的 `items` + `archivedSessionIds`（软取 `ctx.get('workspaces')`），两份都订变化。界面：搜索框 + 两颗 `Menu` 下拉（工作区 / 状态）、四列网格表格（表头全选格带 `indeterminate`、两行行信息、状态一格三档色、操作两枚文字按钮）、计数行只在有勾选时画批量按钮、问题条带 ×、读不出时那一格给重试。查询词、两颗下拉的档位与开合、勾选、问题条、确认框开合都是这一节的现场状态；改一档就清一次勾选。搜索只匹配看得见的名字，`origin === 'subagent'` 与 `blank === true` 的行都不进表（后者是还没发言的新会话草稿位，只会显成一行工作目录名）；批量删除 = 逐条 `await askHostDelete(id)` 并**当场**隐藏删成的行，批量归档 = 逐条 `archiveSession(id)` 且**不带** stopActivity（正在跑的只跳过并计数），单条归档被宿主拒成 `workspace/session-active` 时立「要停止并归档这条会话吗？」那个确认、把 `details.activity` 逐行列出来，点头才带 `stopActivity` 再问一次；单条删除立的是 `shell.overlay` 那**同一个**待确认 |
 
 ## 关键流程
@@ -293,32 +349,36 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
   把那些位置原地贴回宿主的**引用芯片**（发送框里显示文件名，不再是一长条 `@绝对路径`）
 → 用户在发送框里改正文 / 加图片文件 / 打 `@` 采纳引用（全是宿主自己的本事）
 → 点宿主发送键 → 提交机调 `claim.submit(args, actx, attachments)`
-→ `ctx.remote.commands.execute(sessionId, '/edit-message {"seq":8,"text":"…"}', attachments)`
-→ 宿主 `src/index.ts` handler → `projection.stateOf(session)`（`src/state.ts:foldEvent` 的读数）
+→ `fetch POST /session-expand/edit` →（`src/edit-route.ts` 守门与解析）→ 宿主半区 `src/index.ts`：
+  `ctx.agents.list()` 里按 `session.id` 找到那条活 Agent → `admitAttachments`（图片 `ctx.attachments.saveImages`、
+  文件 `ctx.fileUploads.resolve(agent, receiptId)`）→ `projection.stateOf(session)`（`src/state.ts:foldEvent` 的读数）
 → `src/edit.ts:planEdit`（守卫 `busy`/`queued`/`empty_text`/`not_editable`/`rolled_back`；
-内容块 = 原附件 + 命令带来的附件 + 新正文）
+ 内容块 = 原附件 + 这次带来的附件 + 新正文）
 → `session.append('user/message', 替换版, {surfaceOp:{op:'replace',startSeq,endSeq}, sourceEventSeqs:shadowed})` [external: dsh-session]
 → `ctx.sessions.flush` → `agent.followup(空正文 retry)` [external: dsh-agent] → 宿主开新轮 → 模型重新回答
 → `success` 回给宿主 → 宿主 `commit-draft` 清空发送框（芯片与 ✕ 一起没了，`linkClaims` 把 `editMode` 清掉）
 → 事件回灌 `foldEvent` → `viewOf` 变化 → 宿主下发 `sessionEdit` 读数（含 `positions` 版本清单）
 → `UserRow` 原位显示选中版本的正文 + `< i/n >` 切换器，并按各版占用的轮次收起其它分支的行
 
-同一趟里宿主还写了 `command/run` / `command/done`（命令留痕）与那条空正文 retry（续跑回执）：
-`foldEvent` 认出它们的业务 id，读数 `quiet` 下发 → 界面 `quietRowKeys` + `chatNodeKey` 写成点名规则，
-于是界面上既不剩「edit-message …」也不剩「已请求继续生成」，**日志一条没少**。
- 编辑失败那次（`command/done` 是 `error`）不留名 —— 那行留着当反馈；claim 的 `{kind:'error'}` 文案
- 由宿主显示在发送框上方的 notice 里，草稿留着可改可重试。
- 那一句先过 `localizeRefusal`：命令出口回的是中英并列，界面上只贴当前语言那一份。
- 手敲 `/edit-message` 那条路上没有插件界面参与，落进日志的仍是并列那一句 —— 两种表现都是设计好的。
+同一趟里宿主**只写**那条空正文 retry（续跑回执）：编辑不再是宿主命令之后，那对
+`command/run`/`command/done` 留痕根本不产生。`foldEvent` 里认 `name === 'edit-message'` 那一段
+**只为旧会话保留**（读数 `quiet.commandIds` → 界面 `quietRowKeys` + `chatNodeKey` 写成点名规则，
+于是旧日志里那一行仍不显示，而别人的 `/goal`、`/compact` 留痕一概不动）；续写那一行照旧点名收起。
+ 编辑没改成时：那边只回一个码，claim 的 `{kind:'error', text}` 里的 text 由界面
+  `refusalTextForCode` 按当前语言翻出来，宿主把它显示在发送框上方的 notice 里，草稿留着可改可重试；
+  **日志里不再多一行失败留痕**（这是换通道的直接后果，不是漏做）。
+  手敲那条路（`/edit {json}` 与旧拼法 `/edit-message {json}`）也不再经宿主目录裁决：
+  由 `session-expand.edit` 那份补全源的 `matchEnter` 认领，走的还是同一个 submit 与同一条路由。
 
-### 发送框里已有内容 → 覆盖确认
+### 发送框里已有正文 → 直接覆盖（不再弹确认）
 
-`armSessionEdit` 拿到 `preserved` 且那条 claim 不是我们的 → `pendingOverwrite.set({input, replaced: 当前正文})`
-→ `OverwriteDialog` 渲官方 `Modal`（`tone:'warning'`，两段预览：要编辑的提问 / 将被替换的内容）
-→ 「取消」或 Esc / 点遮罩（都走 `onClose`）= `resolveOverwrite('keep')`：弹窗收起，发送框**一个字没动**
-→ 「覆盖」= `resolveOverwrite('replace')` → `replaceAndChip()`：备份当前正文与附件 →
-`requestDraftInitialization({prompt, clearPreviousDraft:true})` → `chip()`
-→ 之后点红色 ✕ = `cancelSessionEdit()` → 还回那份备份（附件先摘再挂）
+`armSessionEdit` 拿到 `preserved` → `replaceAndChip(input)`：先 `backupOf(当前快照, seq)` 把用户那份
+正文、附件与行内引用芯片存进 `draftBackups`（只在第一次接管时存，连续编辑几条不同消息还的是最初那份），
+再 `requestDraftInitialization({prompt, clearPreviousDraft:true})` 换成「token + 那条提问」→ `chip()`。
+之后点红色 ✕ = `cancelSessionEdit()` → `restoreBackup()` 还回那份正文与附件（先摘再挂）；
+一路发出去才算真的替换掉（`draftBackups.delete` 在 submit 成功那步）。
+这一路**没有任何对话框**，`conversation.input.overlay` 那格也不再被本插件占用 ——
+真浏览器层就此钉一条「点编辑之后界面上对话框数为 0」，别哪天把确认加回来却没人发现。
 
 ### 编辑阶段怎么管这条自带的附件（图片与文件都进宿主栏，搬不进的才归那一排）
 
@@ -382,7 +442,7 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
 第二次替换的区间起点不是原消息序号，而是上一次的替换版序号：`EditState.copyOf`（替换版 → 原消息）
 与 `latestCopy`（原消息 → 最新替换版）互查；`planEdit` 走 `latestCopy`，`foldEvent` 走
 `resolveOriginal`，所以同一条消息改 N 次仍只占一个位置、只留一条「已替换」状态（`viewOf` 按
-`edits` 顺序覆盖）。界面上连续编辑同一条也不弹第二次确认：此刻占着发送框的就是我们自己的 claim。
+`edits` 顺序覆盖）。界面上连续编辑也不同消息都一样：一律直接覆盖，不再有"第二次确认"这种分支。
 
 ### 编辑态里打 `/` 与 `@`
 
@@ -462,10 +522,18 @@ removed 的锁定样子（`ui-conversation/src/client/skeleton/InputBar.tsx:159-
 
 - `sessionEdit` 单元归属插件 fiber：卸载即回收（`sessionProjections.register` 自带 fiber 效果）。
 - 命令注册走 `ctx.effect(() => ctx.commands.register(...))`；卸载即 unregister。
+- `/compact` 那一层的账（这一轮新增）：`compactHost`（遮蔽登记**之前**从合并视图里抓到的宿主定义，
+  按会话 id）、`compactArmed`（开过注入没有；**同步**记，注入的回调可能晚一拍，只靠 disposer 表去重
+  会给同一条会话开出两层）、`compactShadowed`（收回用的 disposer）、`compactRunning`（这一趟在跑，
+  第二下点击当场拒）、`compactPending`（卸载与退出要等的结算）。
+  遮蔽登记挂在 `agent.ctx` 注入出来的子 fiber 上，**随这条会话退场一起被宿主收回**；
+  本插件另听 `agent/disposed` 清掉自己的账，所以同一条会话之后再打开还能重新顶一次
+  （宿主的分层与 effect 归属见 `packages/core/scope/src/store.ts:226-239`）。
+  插件先退场则逐条 `dispose()` 收回遮蔽，这些会话随后又走宿主的 `/compact`。
 - `/` 补全源走 `ctx.effect(() => ctx.inputTriggers.registerSource(...))`：宿主给的 disposer 在回收时调用
   （`registerSource` 的返回值），不注册第二次。
-- 浏览器半区：样式 `<style>` 在 effect 回收时 `remove()`；三类会话级 store 只活在浏览器里
-  （版本视图、编辑态、覆盖确认都是**纯视图状态**，不写日志）；复制的成功回显与清理由宿主官方
+- 浏览器半区：样式 `<style>` 在 effect 回收时 `remove()`；两类会话级 store 只活在浏览器里
+  （版本视图与编辑态都是**纯视图状态**，不写日志；覆盖确认那第三份随弹窗一起没了）；复制的成功回显与清理由宿主官方
   `useClipboardCopy` 负责。
 - `claimLinks: Map<sessionId, {source, dispose}>`：每会话一条对 `SessionInput.state` 的订阅，
   认 claim 的有无来同步 `editMode`；`source` 记下订阅时那份读数源，会话重新绑定（换了新 composer）
@@ -547,19 +615,115 @@ owner props 只给 `close` → `SessionsSection`：
    翻成一行行看得见的字，**认不出的种类也照数报**，然后 `mgmtStop` 立起「要停止并归档这条会话吗？」
    那个框（宿主 `Modal`，正文点名是哪条会话）。`confirmStop()` 才带 `stopActivity: true` 再问一次，
    `dismissStop()` 一次都不再调。批量归档里这些一律只**跳过**（`skipped` 计数），
-   界面上报「已归档 N 条，M 条正在运行的已跳过。」——批量里不停任何人的活。
+    界面上报「已归档 N 条，M 条正在运行的已跳过。」——批量里不停任何人的活。
+
+### 手动压缩这一趟为什么不再怕关浏览器（这一轮新增）
+
+1. 用户在界面上打 `/compact` → 宿主 `commands/execute` 收到的还是**同一句命令**：顶名不改入口。
+   命门是这一刻合并视图里生效的定义已经是插件那份（`agent.ctx` 那一层，
+   `packages/core/scope/src/store.ts:201-217`）。
+   这份定义连说明带第一方身份都跟宿主那份一字不差（见下面第 8 步），所以"顶没顶掉"当场只能比
+   **处理器函数身份**自查：`ctx.commands.find(agent, 'compact')` 回的那一份，`handler` 是不是
+   `compactCommand.handler` 这个函数本身（宿主把 handler 原样存进 normalized，
+   `packages/interaction/commands/src/index.ts:210-224`）。不是就 warn 一句带出来"此刻显的是谁的说明"，
+   绝不许静默 —— 真机踩过"登记成功了但没盖住"那种无声失败。
+2. 插件的处理器先四道当场判据：带参数拒（与宿主同判据）、没抓住宿主那份定义就说没装、
+   这条会话上已经有一趟在跑就拒、这一轮还没收口就拒（`ctx.agents.turnBoundaryOf`）。
+   四条都不许晚一步：界面拿的是命令回执，事后才知道就等于没说。
+3. 过得了就把这一趟**交回宿主的处理器**：`host.handler({ ...invocation, signal: NO_REQUEST_CANCELLATION })`
+   —— 只有 `signal` 换了，其余字段原样。宿主的 `compactNow` 里那句
+   `AbortSignal.any([维护 signal, 传进来的 signal])`（
+   `packages/compaction/compaction-basic/src/index.ts:444-447`）从此不含浏览器那份，
+   于是断连砍不到它；而"不想要这次压缩"仍然按得到：点「停止生成」走 `agent.cancel`
+   → 维护 signal abort（`packages/core/agent/src/runtime-types.ts:228`）。
+4. 插件**只等一眼**（`COMPACT_GRACE_MS` = 0.5 秒）：内定论的照宿主原话当场回（宿主的"没得压"与
+   引擎深处的忙线都在模型调用**之前**，几十毫秒就给结论；那种情况硬说"已交给后台"就是拿一句
+   没法验证的话糊弄人 —— 那时界面拿得到宿主自己的那句原话）；宿主那份 `CommandResult` **整份原样转交**，
+   连它的 `text` 与 `sourceEventSeq` 都不动（见第 8 步）。
+    到点还没结算就 `return { kind: 'success', text: COMPACT_RUNNING_TEXT }`：宿主没有"交给后台"这个态，
+    我们只补一句状态话「正在压缩上下文」—— 回执不带 text 时卡片会退回兜底词「已完成」
+    （`t('command.done')`），那句读起来像"已经压完了"。压完这一行自动换成宿主那句本地化的「已压缩 N 条…」。
+    **不许死等**：等就会被
+   `CommandRuntime` 那场 `withAbort` 赛跑在断连时把 `command/done` 写成假 error
+   （`packages/interaction/commands/src/index.ts:425-427`）。
+   还剩一个**已经量到边的窄缝**要认：关掉页面正好落在这 0.5 秒里时，那场赛跑仍会把这条留痕
+   写成 error —— 但那一趟照样压完（真浏览器层就撞上过一次：`command/done kind="error"`、
+   `compaction/end` 不带 error）。界面上那张卡按压缩事件画，显示的是真实结果，没有半态。
+   所以这一层的判据是"**这一趟有没有压完**"，不是"留痕好不好看"；别为了留痕好看把这一眼取消。
+5. 压缩本体在宿主手里跑：`compaction/start` → `compaction/summary` → 替换记录 → `compaction/end`，
+   每个都带 `sourceCommandId` = 这次的命令 id。界面那张卡按同一个 id 折叠它们
+   （`packages/client/ui-chat/src/client/conversation-nodes/command.ts:166-208`），
+   所以**关掉页面再回来，看到的是这次真压掉了多少条、省了多少 token**，插件一行界面都没加。
+6. 事后那一趟的结论只进日志（`compactRunning` 里摘掉这条会话 + 一句 info / warn）：
+   命令早已收口，插件不再补第二套说法；跑砸的原因在 `compaction/end` 自带的 error 链里，
+   界面上那张卡已经说得清。
+7. 卸载或退实例：`compactPending` 里那一趟要等它结算完（`compaction/start` 是宿主的压缩锁，
+    没配对的 start 会让下次压缩直接被拒，`packages/compaction/compaction-basic/src/region.ts:309-319`）；
+    插件先退场则逐条 `dispose()` 收回遮蔽，这些会话随后又走宿主的 `/compact`。
+8. 说出口的话**只有三句，三句都是宿主的原话**（口径与全部出处写在 `src/compact.ts` 头注「文案口径」一节）：
+   ① 参数写错 → `HOST_USAGE_TEXT`（逐字抄 `command-compact/src/index.ts:15`）；② 现在压不成 →
+   `HOST_NOT_NOW_TEXT`（逐字抄 `:30`；"已经有一趟在压"、"这一轮还没收口"、"这台没装压缩"三种拦法共用它
+   —— 原版就把它们揉进同一句里的 "or the agent is not idle"，谁拦的只写进日志 `refuse(agent, why)`）；
+   ③ 宿主处理器抛意外 → 原因原样贴，只有原因空白时才退回②（error 回执不许空 text，宿主
+   `normalizeResult` 会抛，`packages/interaction/commands/src/index.ts:249-253`）。
+   **半秒内定论就整份转交宿主的 `CommandResult`**（连 `sourceEventSeq` 都不丢），插件一个字不加；
+  要等模型就回一个带状态话 `COMPACT_RUNNING_TEXT`（「正在压缩上下文」）的 `success` —— 这是这条命令上
+  **唯一一句插件自己的话**：不带它，那一行就退回宿主的兜底词「已完成」（中文界面如此），
+  而那句说的是命令收口、不是历史压完。用词跟着宿主自己的 `message.compaction.running`
+  （`locale.ts:166` 与 `:395`：「正在压缩…」/「Compacting context…」）。
+   为什么不自己写句子：宿主服务端读不到界面语言（整套 DSH 里 `accept-language` 零命中；语言偏好只有用户
+   显式选过才写进 host user-settings，否则每个浏览器自己按 `navigator.languages` 现算，
+   `packages/client/locale/README.md:90`）、`CommandResult` 只有一句成品话
+   （`packages/interaction/commands/src/types.ts:34-41`）、界面也不翻译日志里的文本
+   （`conversation-nodes/command.ts:50-69` 的 :67 原样贴）—— **不自写就不必在语言之间做选择**。
+   曾经加过的 `COMPACT_COPY`、`compactText()`、`COMPACT_ECHO_ZH`、`compactEchoText()` 与这条命令上的
+   中英并列都已删掉，别按编辑那一路的口径把它们加回来。命令**说明**与 `definitionId` 仍然逐字照抄宿主
+   那份（`:103-105`）：说明那行是客户端按 `definitionId` 认出来的第一方 face，宿主早按界面语言画好了
+   （实测中文界面显的是「压缩 · 压缩以上对话内容」）；漏了 `definitionId`，那张 face 与 `/压缩`
+   这个中文别名会**一起**丢掉（`packages/interaction/commands/src/builtin.ts:4-30` 与 `:43-48`、
+   `packages/client/ui-commands/src/client/presentation.ts:57-64` 与 `resolution.ts:13`）。
+   说明与身份既然与原版一模一样，"在岗"的证据就落在别处：当场自查比处理器函数身份；接口层钉"交给后台
+   那一步回执是那句状态话、宿主自己给的定论就是它的原文"；浏览器层钉"`/压缩` 仍解析成 compact 这条第一方
+   命令、拒词与原版同一句"，最后再加一条"那一行写的是「正在压缩上下文」，既不是「已完成」也还不是结果卡"。
 
 ## 修改影响范围
 
 - 改 `foldEvent` 的字段或语义 → 必须递增 `src/index.ts:stateVersion` 并改 `stateSchema`（持久缓存按版本作废）；
   测试：`tests/state.test.mjs`。**只改 `view` 不用升**（现仍为 3）。
+- 想改**手动压缩那一层** → 四条命门别动：①只换 `signal`、其余字段原样交回宿主的处理器
+  （改成插件自己压 = 白做，引擎在 `isolate` 组里读不到）；②处理器只等 `COMPACT_GRACE_MS`，
+  不许超过那 0.5 秒（死等会被宿主那场赛跑写成假 error，完全不等又会把"没得压"糊弄成"已交后台"）；
+  ③遮蔽登记**之前**先 `ctx.commands.find` 抓宿主那份定义；④命令说明与 `definitionId` 逐字照搬宿主那份，
+  于是"顶没顶掉"只能比处理器函数身份（比文案的判据已经失效，别再改回去）。
+  四条都由 `tests/compact.test.mjs` 钉着（含两条直接对源码形状的）。另外这几处得同时改：
+  `src/compact.ts` 的 `HOST_USAGE_TEXT`、`HOST_NOT_NOW_TEXT` 与 `COMPACT_HOST_DEFINITION_ID`、
+  `src/index.ts` 的三份账
+  （`compactHost` / `compactArmed` / `compactRunning`）与那本拦下原因的账（`refuse` 收哪三种）、
+  接口层钉的"那行与宿主原文一致 + 宿主给的定论**整份原样**转交 + 交给后台那一步回执**恰好是**
+  「正在压缩上下文」（这才是岗上的行为证据：宿主自己的成功回执只会是它两句原文之一）+ 忙线那句逐字等于宿主 :30"，
+  以及浏览器层钉的"`/压缩` 别名仍解析成 compact、拒词与原版同一句、那一行写的是状态话而不是「已完成」"；
+  改一句文案就得回去改那些判据，漏改就是一句假绿。把 `{ global: true }` 或
+  `agent.ctx.inject(['commands'], …)` 拿掉都会变成**静默不生效**（不抛、不报、命令表里仍是宿主那份），
+  所以别按"看起来能跑"就简化 —— 这两条都是真机一轮一轮量出来的。
 - 改 `SessionEditView` 形状 → 同步 `viewSchema`、`src/types.ts` 的 `sessionEdit` 表项、`src/client.ts` 的
-  `readView`/`rolledBackAhead`；动到 `quiet` 还要同步 `quietRowKeys` 与两个真机脚本
-  （`api-e2e.mjs` 对账 id 与日志、`browser-e2e.mjs` 断言那两行 `display: none`）。
-- 改 `planEdit` 的守卫、区间或 `mergedContent` 的块序 → 同步 `refusalText` 码表、
-  `tests/edit.test.mjs`（块序与附件合并的断言都在那）、`tests/command.test.mjs`（处理器透传），
-  以及 `api-e2e.mjs` 里"附件在前、正文在后"与"原图不重传"两项。
-- 改**任何一条拒绝的说法** → 两处一字不差一起改：`src/edit.ts` 的 `REFUSAL_COPY`（中英两份）与
+  `normalizeView`/`readView`/`viewForSession`/`lastPromptOf`/`rolledBackAhead`；动到 `quiet` 还要同步
+  `quietRowKeys` 与两个真机脚本（`api-e2e.mjs` 对账 id 与日志、`browser-e2e.mjs` 断言那一行 `display: none`）。
+  只动**读数**也要把 `stateVersion` 抬一级：缓存里的旧读数缺新字段，界面上那一行会认不出来。
+- `lastPrompt.seq` 用的是这条提问的**位置号**（它最初那条记录的序号），不是站在有效会话里的替换记录号：
+  对话里每一行用户提问的身份就是位置号（`positions` 按它键、行容器带着 `data-dshsession-seq`、
+  那颗「编辑」按钮送出的 token 也是它），两处同号用户才不会看到两个数字。正文与"会退回几条"仍按
+  **最新一版**算（`positions[...].versions` 末项）。`planEdit` 两种号都认（沿 `latestCopy` 接上最新一版），
+  所以这条只是显示口径，不是语义分支；改它要同步 `src/state.ts` 的 `viewOf`、`src/client.ts` 的
+  `lastPromptOf`（换 anchor）、`tests/state.test.mjs` 那两条、`api-e2e.mjs` 那两条与浏览器层的序号对照。
+- 改 `planEdit` 的守卫、区间或 `mergedContent` 的块序 → 同步 `src/edit-route.ts` 的码表 `EDIT_ROUTE_CODES`、
+  `src/client.ts` 的 `EDIT_ROUTE_CODE_LIST`/`REFUSAL_KEYS` 与两份字典的 `editReason*`、
+  `tests/edit.test.mjs`（块序与附件合并）、`tests/edit-route.test.mjs`（守门与码）、
+  `tests/command.test.mjs`（路由接线与附件落库），以及 `api-e2e.mjs` 里"附件在前、正文在后"与"原图不重传"两项。
+- 改**任何一条拒绝的说法** → 只改一处：`src/client.ts` 两份字典里的 `editReason*`（中英各一份）。
+  宿主半区不回句子，别再往 `src/edit.ts` 加文案表（`REFUSAL_COPY` 那套已退役，来由写在文件尾注）。
+- **别再登记回宿主目录**：`src/index.ts` 里出现 `ctx.commands.register` 带 `edit` 字样，就等于菜单里
+  多一行裸的。`tests/command.test.mjs`（"全局那层为空"）与 `api-e2e.mjs`（"目录里没有编辑行"）各钉了一条，
+  改回去当场红。同理那行贡献的名字也不能与宿主目录里任何一行同名。
   `src/client.ts` 两份字典里对应的 `editReason*` 键。只改一处不会崩，但界面认不回那句、只能贴双语；
   这条对案由 `tests/client-copy.test.mjs` 逐字钉住。新增拒绝码要动三处：`EditRefusalCode` 的 union、
   `REFUSAL_COPY`、`REFUSAL_KEYS` 加两份字典的键 —— 漏哪一处都有测试当场红，不再像早先那样
@@ -585,9 +749,13 @@ owner props 只给 `close` → `SessionsSection`：
 - 面板要加"新建会话 / 打开会话"那颗 → 用 `ctx.uiWorkspace.startSession()` / `openSession(id)`
   （与删掉正看着那条时跳过去用的是同一批宿主动词），不要自己调 `ctx.sessions.create()` 再去拼导航。
   但先定清楚形态：这一节现在是一张台账，行上只有状态与归档 / 删除，打开归侧栏。
-- 改命令名 → 五处一起动：`src/types.ts:EDIT_COMMAND_NAME`（折叠认留痕 + 界面认 claim 都用它）、
-  `src/index.ts:COMMAND_NAME`、`src/client.ts:COMMAND_LINE` 与 `EDIT_CLAIM_NAME`、
-  `tests/state.test.mjs` 的命令名、`docs/DETAIL{,.zh}.md` 与根 README 索引行。
+- 改那行的名字（`src/client.ts:EDIT_CLAIM_NAME = 'edit'`）→ 一起动：菜单贡献的 `name` 与芯片的认领名
+  （同一个常量，两件事共用）、`EDIT_SPELLINGS` 里手敲那两种拼法（`/edit` 与旧的 `/edit-message`）、
+  `src/types.ts:EDIT_COMMAND_NAME`（那是**旧**命令名，只用来认旧日志里那对留痕；改它等于放弃老会话里
+  那一行的收起）、`src/index.ts:COMMAND_NAME` 那行导出、`tests/state.test.mjs` 认留痕用的命令名、
+  `tests/command.test.mjs` 与 `api-e2e.mjs` 里「目录里没有编辑行」那两条、
+  `tests/client-render.test.mjs`（按 `'edit'` 取贡献、认 claim 名那几条）、`docs/DETAIL{,.zh}.md` 两份详情页。
+  宿主目录里那条命令已经撤了：**别把它登记回去**（见上面「别再登记回宿主目录」那条命门）。
 - 改芯片 token 形状（`EDIT_TOKEN_BASE` / `EDIT_TOKEN_BASES` / `parseEditToken` / 字典里的 `tokenBase`）
   → 一起动：`src/client.ts` 的 `editToken` / `editLine` / `tokenBase()` / `restoreBackup` 判据、
   `DICT.zh` 与 `DICT.en` 两份 `tokenBase`（少一份就是某种语言下显示成键名，`client-copy.test.mjs`
@@ -733,14 +901,57 @@ owner props 只给 `close` → `SessionsSection`：
   七种畸形写法逐条点名拒（`"all"`、`null`、`[""]`、`[123]`、数组套数组、对象、布尔），
   三种合法写法各按其意思收（不写＝一律保留、`[]`＝一个都不带、点名＝只留点过的），
   并在 `planEdit` 里现场比一遍"空清单只剩正文、不写时那张原图仍在"。
-  拒绝文案那条也改了：码表从 `EditRefusalCode` 的 union 里现取（早先手写那份漏了 `invalid_keep`
-  也照样绿），另钉十条都齐、每条都是"中文 + 分隔 + 英文"正好两段、后半段不能有汉字。
-- `tests/command.test.mjs` — 宿主半区那条命令：登记形状（`input.attachments:true`、`recordInput:false`、
-  hint 提 `seq`、描述提"送进 DSH 发送框"）、处理器把宿主落库的附件与原附件一起写进替换记录、
-  不带附件的旧调用形状照旧可用、忙时与取消信号拒绝且一条记录都不落、投影单元键与 `stateVersion` 没被顺手改。
-  假 `ctx` 现在有六个面（多了 `attachments` 与 `webServer`），其中一条专门钉：宿主半区登记了
+  拒绝文案那条改了口径：这一层**只回码**，判据变成"冒出来的码都在清单里"
+  （`busy`/`empty_surface`/`invalid_json`/`missing_text` 这批都要被这批例子覆盖到），
+  不再验"中英并列那两句"——那套文案表已退役。
+- `tests/edit-route.test.mjs` — 改提问那条写路由的门面（假 deps，不碰宿主）：只接 POST 吃 405 带 Allow、
+  跨源与非本人都是 403 + `forbidden` 且日志把两种原因分开点名、超限 400、`parseEditRequest` 的
+  外壳与附件形状逐项（少了 `args`、`sessionId` 过长、清单不是数组、项不是对象、类型不认识、
+  图片少了 data、空串、凭据空串、一次带 17 件）、十个编辑码原样上抛、成功回执只有三个序号、
+  意外收成 `internal_failed` 且把原因留给日志、`EDIT_ROUTE_CODES` 十五项无重复且十条编辑码在前。
+- `tests/command.test.mjs` — 宿主半区的接线：全局那层**一条命令都不登记**（从前是 `/edit-message`，
+  登记形状那批判据已换成"目录里不该有编辑行"）、登记的是三条路由且都 `kind:'exact'` + `auth:'required'`、
+  编辑那条的守门梯子、图片 base64 原样进 `saveImages`（字节不重新编码）、文件按凭据取回引用、
+  块序仍是"原附件 → 新附件 → 正文"、忙时回 `busy` 且一条记录都不落、会话不在回 `session_gone`
+  且**不先把图片落库**（不留孤儿字节）、四种附件收不下的情形都回 `attachment_invalid` 并留日志、
+  没装 `fileUploads` 时带文件拒、带图片仍能成、`peer.signal` 已 abort 也照样落账
+  （关掉浏览器不等于取消编辑）、投影单元键与 `stateVersion` 没被顺手改。
+  假 `ctx` 现在这些面：`sessionProjections` / `commands`（`register` 之外还按宿主的分层口径补了
+  `find` 与 `list`，全局那层预先装着宿主自己那条 /compact）/ `agents`（`turnBoundaryOf` 与 `list`）/
+  `sessions` / `attachments` / `webServer` / `get` / `logger` / `on` / `inject`，假 agent 带
+  `ctx.inject(['commands'], cb)`；其中一条专门钉：宿主半区登记了
   `/session-expand/attachment` 这条只读路由（`kind:'exact'` + `auth:'required'`、只此一条、
   参数不全时 400 且**不惊动存储**），以及 `inject` 里那两项都在。
+- `tests/compact.test.mjs` — 手动压缩那一层（28 项，全靠假宿主，不起 DSH）。
+  替身造的是**分层命令表**：全局那层装着宿主那条 `/compact`（英文说明与 `definitionId` 都照原文），
+  `find` / `list` 按"最近的 scope 占住名字"合并 —— 这样"顶没顶掉"与"抓到的是谁的"都是看得见的，
+  而不是只看登记有没有抛错（真机那两轮无声失败就是只能这样才逮得住）。
+  钉住：带参数当场拒且不叫宿主的处理器；**只等一眼**——宿主的处理器迟迟不结算时命令在
+  `COMPACT_GRACE_MS + 700ms` 内就收口（现场计时断言，不是只断文字）、那一趟仍记在 track 账上；
+  宿主瞬间给结论的**照它原话**回（"No compactable history yet." 与引擎深处的忙线各一条），
+  不许换成我们那句后台承诺；晚到的失败只进日志、命令早已收口；
+  **递给宿主处理器的只有 `signal` 被换掉**，agent / commandId / rawInput / attachments 全原样，
+  且把请求 abort 掉之后那份 signal 仍不 abort；这条会话上已有一趟就当场拒；这一轮没收口也当场拒；
+  没抓住宿主定义就如实说没装；同步意外照原文报且不 track；几种收尾都收成结论；
+  **文案口径钉死**：`HOST_USAGE_TEXT` 与 `HOST_NOT_NOW_TEXT` 逐字等于宿主的 `:15` 与 `:30`；
+  交给后台那一路断言 `kind === 'success'` **且 `text` 恰好是 `COMPACT_RUNNING_TEXT`（「正在压缩上下文」）**
+  —— 钉住"插件只有这一句自己的话"这件事本身；
+  半秒内定论的两条断言 `deepEqual` 到宿主那份结果对象**一字未改**，其中一条专门钉
+  `sourceEventSeq` 也照样转交；三种拦法断言共用同一句、且日志各自点名是哪一种
+  （`refuse` 收到 `'no-host-compact' | 'already-running' | 'turn-open'`）；意外那条断言贴的是原因原文，
+  原因空白才退回②；那份定义的 `description` 与 `definitionId` 逐字等于宿主那条 —— 补全菜单那张本地化
+  face 与 `/压缩` 别名都按身份认，抄漏了这两样会一起丢（face 那行的中文是宿主按界面语言画的）。
+  源码形状那一条还钉着：超时出口写死 `return { kind: 'success', text: COMPACT_RUNNING_TEXT }`
+  （不带 text 就退回宿主的「已完成」，多带一句就是在自写结论）、定论出口写死 `return early.result`，
+  并且 `COMPACT_COPY` / `compactText(` / `COMPACT_ECHO_ZH` / `compactEchoText` / `REFUSAL_JOIN`
+  这几个名字在 `src/compact.ts` 里**一概不许出现**（自写文案那套别想悄悄回来）。
+  接线侧钉住顶名落在 agent 那一层、**先开 `ctx.inject(['commands'])` 再登记**（被闸门挡掉那种读法
+  不许回来）、同一个 id 不登记两次、退场收回遮蔽、`agent/disposed` 清账后能重新顶、
+  两条事件都带 `{ global: true }`、这台装配没有 /compact 就不顶也不假装、
+  "登记进去了但眼里那份的处理器不是我们的那一个"必须 warn（判据是函数身份，不比文案）、卸载要等那一趟结算、跑砸只 warn、
+  连按两下只真跑一趟（用 gate 让第一趟真的悬着，才验得出记账拦得住）；
+  最后两条直接对源码形状：换取消源那一行、`Promise.race([settled, sleep(COMPACT_GRACE_MS)` 那眼
+  有界、不许出现 `await task` / `await host.handler`、抓定义排在登记之前、两条事件都带 global。
 - `tests/attachment-route.test.mjs` — 那条只读路由本身（假响应记下状态码 / 头 / 写出的字节，
   假存储记下它收到什么引用）：只认 GET（其余 405 + `Allow`）、非本人一律 403、
   参数缺一与 id 形状不对 / 名字带分隔符或控制字符或超长 / 字节数不是安全整数一律 400 且
@@ -814,19 +1025,23 @@ owner props 只给 `close` → `SessionsSection`：
   **不带 MIME** 那一行；反向钉住不去调宿主的内部方法（`createDrafts(`、`.files =` 之外的
   `seedImageUrl`、`ctx.uiConversation.binding(`、`conversation.input.attachments` 座位都不许出现），
   不许把宿主还没提供的动词当存在（`adoptAttachments`、`input.addAttachments([item`、`seedFileUrl`），
-  宿主半区也不许绕过附件服务去摸它的存储目录（`attachments/v1`、`readFile(`、`createReadStream`、
-  `node:fs`、`DSH_HOME`），以及 `keepAttachments` 不许和 `session.append`
-  混在同一行（保留名单只随命令送出去，不进日志）。
+   宿主半区也不许绕过附件服务去摸它的存储目录（`attachments/v1`、`readFile(`、`createReadStream`、
+   `node:fs`、`DSH_HOME`）——写路由收附件走的也是 `ctx.attachments` / `ctx.fileUploads` 这两个公开面，
+   不是存储目录；以及 `keepAttachments` 不许和 `session.append`
+   混在同一行（保留名单只随那次提交送出去，不进日志）。
   修"重复点编辑吃正文"这一轮又加一批：芯片主干两种都在字典里（`tokenBase: '/编辑#'` 与
   `'/edit#'`）、`editToken(seq, tokenBase())` 用当前语言取干、`EDIT_TOKEN_BASES.includes(value)`
   的兜底（不许把键名写进草稿）、**`composer.beginCommand(` 全仓只许一处出手**、
   「行首已是我们的活芯片就 return」与「行首不是字面 token 就 return」两条观测判据、
   `CHIP_SETTLE_DELAYS_MS` 与那段"正文是想要正文的后缀"的事后核对。
-  本轮（编辑拒绝话术本地化）再加一批：`refusalText` 必须回**中英并列那一句**（钉住
-  `` `${copy.zh}${REFUSAL_JOIN}${copy.en}` `` 那一行）、`REFUSAL_COPY` 的条数必须等于
-  `EditRefusalCode` union 里的码数、界面回执必须过 `localizeRefusal(`（不许再直接把
-  `execution.result.text` 贴出去）、反查表要认得并列那一整串、字典缺项时退回原文那条判断都在，
-  以及反查表只能建在 `DICT` 之后（`const REFUSAL_KEYS:` 的位置得排在字典后面）。
+  本轮（编辑改走自有写路由、菜单那行改由浏览器注册）再加一批：`src/client.ts` 必须有
+  `ctx.commandUi as CommandUiLike).register({` 紧跟 `name: EDIT_CLAIM_NAME`、`icon: IconEditOutlineRegular`、
+  `label: () => t('editMenuLabel')`、`available: (session) => lastPromptOf(session.sessionId) !== undefined`、
+  `kind: 'action'`；提交口径正向钉 `await fetch(EDIT_ROUTE, {` + `method: 'POST'`，反向钉住浏览器半区
+  不再出现 `ctx.remote.commands.execute`；按码说话钉 `REFUSAL_KEYS_BY_CODE[code]`、认不出码退
+  `commandUnresolved`、字典缺句退 `editFailed` 那三条判断都在；码表对案钉
+  `EDIT_ROUTE_CODE_LIST` / `REFUSAL_KEYS` 与 `EDIT_ROUTE_CODES` 按位对齐（`tests/client-copy.test.mjs`），
+  反向钉住 `localizeRefusal`、`REFUSAL_KEYS_BY_TEXT`、`REFUSAL_JOIN`、`REFUSAL_COPY` 都不许回来。
   取消那颗换到「模型框右侧、发送键左侧」这一轮再加两条：反向钉住不去 `inject` 宿主的
   `conversation.input.model` / `conversation.input.activity`（两份 single 座位，抢了就挤掉宿主自己的控件），
   正向钉住那颗按钮的 Tooltip 带 `portal: true`。改照加号那一轮又把"官方件必须被用上"的匹配放宽到
@@ -922,8 +1137,8 @@ owner props 只给 `close` → `SessionsSection`：
   断言替换记录被宿主接受、`deriveMessages()` 只剩「A → 模型 A → 改后的 B」、原记录仍在流水账里、
   `foldEvent` 的成员表与 `session.surface.nodes` / `foldSurface` 逐次对齐；读数里的块序按
   「附件在前、正文在后」断言。
-- `tests/live/api-e2e.mjs` — 真机接口层（现 89 项）：新建会话 → 发问 → 用界面同一份形状
-  （`{"seq":…,"text":"…"}` + `submittedAttachments` 一张 1×1 PNG）跑 `/edit-message` →
+- `tests/live/api-e2e.mjs` — 真机接口层（现 114 项）：新建会话 → 发问 → 用界面同一份形状
+  （`POST /session-expand/edit`，`args` 是 `{"seq":…,"text":"…"}` 那段 JSON，附一张内联 base64 的 1×1 PNG）→
   核对宿主收下带附件的命令、图片被落成 durable 附件、替换记录块序、区间与 `sourceEventSeqs`、
   模型重新回答、追问只记得新内容、读数 `statuses`/`quiet`/`positions` 与日志逐条对账；
   再编辑一次不带附件 → 原图不重传仍在、日志里两条替换记录、版本清单三版、两次命令留痕都被点名；
@@ -943,12 +1158,28 @@ owner props 只给 `close` → `SessionsSection`：
   更早那一版的块里图还在（去掉的是引用不是对象）、`keepAttachments: "all"` 被命令拒绝且一条记录都不落、
   不写这个字段时不会把已去掉的图又塞回来。等空闲的超时给到 900 秒：这一轮之后每次编辑都要等模型
   收完才能做下一次，而这里的模型偶尔会跑去用工具、十几分钟才回（撞到超时先重跑，别当成插件坏了）。
+  最后十一条盯**手动压缩那一层**（都是宿主半区的东西，实例没重启过就当场红）：命令表里 `/compact`
+  那行的说明与 `definitionId` **跟原版一字不差**（也正因如此这条证明不了在岗，只证明没把菜单 face 与
+  `/压缩` 别名弄丢）、**宿主在半秒内给的定论整份原样转交**（拿一条还没发言的新会话演"没得压"：回执必须
+  恰好是它那一句 `No compactable history yet.`，一个字都没被改写，且一次模型调用都不烧）、
+  `/compact` 当场回 success 且**远快于一整趟压缩**（实测 512ms 对 6 秒以上）、
+  交给后台那一步的回执**恰好是「正在压缩上下文」**（这才是"走的确实是本插件的处理器"的行为证据 ——
+  宿主自己的成功回执只会是它两句原文之一，而这句话只存在于宿主的界面词条里、不会作为回执落进日志）、
+  响应回来那一刻这次还没有 `compaction/end`
+  （活儿已经不在那条请求手里）、还在跑时再按一次**当场**如实拒（不假装又排了一趟，那句是宿主原文）、
+  命令留痕收的是真 success（不是 `withAbort` 那场赛跑写出来的假 error）、`compaction/start`
+  在响应之后才开张且带着这次的命令 id、`compaction/end` 不带 error、让位条数与省下 token 都 > 0、
+  压完这条会话还能接着对话。这一层不在这里验"插件自己会压"：引擎被隔离在它自己的组里，
+  接口能看到的只有宿主自己写的那份账。
   接口形状：`POST /api/<ns>/<method>` + `{type:'client-request',rpcId,method,payload:{args}}`；
   查找参数在 wire 上写 `agentId`；事件页要 `request.address = {kind:'session',sessionId}`；
-  命令附件的 wire 形状是 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`。
+  编辑提交的 wire 形状是 `POST /session-expand/edit` + `{sessionId,args,attachments}`，
+  `attachments` 里两件仍是宿主的线格式 `{type:'image',mediaType,data,name?}` / `{type:'file',receiptId}`
+  （落成 durable 块现在是**插件**做的事，见 `src/index.ts:admitAttachments`）；回执只有码没有 text。
   启动页里的模块表 JSON 只认 `window["__DSH_BOOT__"] = {…}` 这一处，名字后要跨过 `"`、`]`、空白与
   `=`，再按括号配对切（`extractBootJson`）——"第一个 `{` 到最后一个 `}`"的切法换一次实例启动就切到 CSS 上。
-- `tests/live/browser-e2e.mjs` — 真浏览器层（现 162 项：侧栏里挑得到旧会话时 165 项；`--pw-root` 指能 require 到 playwright 的检出、
+- `tests/live/browser-e2e.mjs` — 真浏览器层（现 174 项：清单里有没有旧会话可删会让那几条冷删除核对换分支，
+  总数会在 174~178 之间动；`--pw-root` 指能 require 到 playwright 的检出、
   `--workspace` 指那条 DSH 的会话工作区，脚本会放一个 `dshsession-mention-target.txt` 当 `@` 的靶文件、跑完删掉）：
   走「发问 → 在发送框里先打一句草稿 → 点编辑 → 弹确认（取消不动草稿）→ 再点编辑 → 覆盖 →
   芯片进发送框 → 点 ✕ → 草稿被还回来 → 清空 → 再点编辑 → 打 `@` 采纳引用 → 追加新问法 →
@@ -987,7 +1218,7 @@ owner props 只给 `close` → `SessionsSection`：
   探针图、探针 txt 与 `@` 靶文件都在 `finally` 里删掉。
   编辑结束后 `style[data-dshsession-menu]` 残留 0、底部菜单下沿 = 卡片上沿 - 4；
   那两行操作提示在 DOM 里但 `display: none` 且点名规则只作用本会话；控制台零未捕获异常。
-  截图：`browser-overwrite-dialog.png`、`browser-editing-composer.png`、`browser-at-menu-in-composer.png`、
+  截图：`browser-overwrite-direct.png`（框里有正文时点编辑：不弹框、直接换）、`browser-editing-composer.png`、`browser-at-menu-in-composer.png`、
   `browser-editing-typed.png`、`browser-user-row.png`、`browser-viewing-old.png`、
   `browser-composer-menu.png`、`browser-hand-typed-refusal.png`（本轮新增：手敲命令被拒那一行）、
   `browser-after-send.png`。`shoot(tag)` 会自动加 `browser-` 前缀，所以下文提到截图都按落盘名写。
@@ -997,6 +1228,31 @@ owner props 只给 `close` → `SessionsSection`：
   只跑接口验收会把"进程里还是旧的"误判成读数缺失、模块表少行，或那条路由压根 404。
   本轮实测：忘了重启时 `keepAttachments` 被旧进程里的旧命令**静默忽略** —— 命令照样 success、
   界面一切正常、只有筛选不生效，很容易被误判成插件的 bug。改完宿主半区先重启实例再跑真机层。
+  这一段现在 10 条，专演**"页面真死过一次"这一种**（其中两条盯中文别名 `/压缩`：那是照搬宿主第一方身份
+  才保住的能力，见上面「文案口径」）。四个坑都是真机踩出来的，别再踩：
+  ① 先垫两轮问答，而且**"这一轮收完了"要看宿主权威的 `session/state.running`** ——
+  按界面上"有没有非空的助手行"猜会把上一轮的回答算成本轮的，于是在真没收口时按下 /compact，
+  被本层的忙线守卫当场拒掉（现象像"压缩没跑"，其实守卫是对的）；
+  ② 命令**从页面里 `fetch('/api/commands/execute')` 发**，不靠键盘敲：敲 `/` 会拉起宿主的补全菜单，
+  这时候按 Enter 多半只是"采纳菜单那一条"，命令根本没交出去（日志里连 `command/run` 都没有），
+  而且从页面里发才有那条真会被 reload 掐死的连接；
+  ③ 读事件要用 `value.records` —— 宿主 `session/events` 的页回的是 `{ cursor, records, hasMore }`，
+  只认 `events` 会一直读到空表，看着像插件没干活。
+  ④ 要核对**这一次**那张卡，就得按命令 id 点名：宿主把节点身份写在 `data-chat-node-key` 上
+  （`packages/client/ui-chat/src/client/chat/ChatNodeSeat.tsx:167`，键的算法是 `${kind 长度}${kind}${id}`）。
+  这一段还会用 `/压缩` 再画一张卡，抓"最后一张 `manual-compaction`"抓到的是别名那张的忙线话 ——
+  真机就这么红过一次，看着像"插件说话没生效"，其实挑错了卡。
+  流程：等这次的 `compaction/start` 落账 → 趁这一趟还在后台跑，在发送框里**手敲** `/压缩` 交出去，
+  核对日志里多出一条 `name=compact` 的 `command/run`、且它的回执**恰好等于**宿主 `:30` 那句原文
+  （别名仍被认成第一方命令，走的也是同一条规则，一次摘要调用都没多烧）→
+  按这次的命令 id 找到那一张卡，核对那一行写的是状态话「正在压缩上下文」—— 既不是宿主的兜底词「已完成」，
+  也还不是结果卡「已压缩 N 条…」 →
+  `page.reload()`（页面与那条在飞的连接一起死）→
+  重开后按同一个命令 id 核对 `compaction/end` 出现且不带 error、让位条数与省下 token 都 > 0、
+  界面上 `[data-chat-flow-kind="manual-compaction"]` 那张卡多了一张。
+  **留痕那条核对故意写成两分支**：命令通常在半秒内就回了 → 留痕是 success；但关掉页面正好落在
+  这半秒里时，宿主那场 `withAbort` 赛跑仍会把留痕写成 error，而那一趟照样压完（真机量到过一次）。
+  判据因此是"这一趟压没压完"，不是"留痕好不好看"。截图多一张 `browser-compact-after-reload.png`。
 - 删除这件事在各层的落点：`tests/session-delete.test.mjs`（引擎与路由，见上）；
   `client-props` 六条（菜单只用宿主登记面 / 只交 id 且路径不从界面来 / `DeleteCode` 每个码都有一句话 / 退场那一步只许借一处 / 归档那颗按钮不常驻 / 不许绕开 `uiWorkspace` 自己搭归档调用）；
   `client-render` 十四条（菜单注册形状、没待确认不画、宿主 `Modal` 与初始焦点、POST 体只有 `sessionId`、
@@ -1006,20 +1262,38 @@ owner props 只给 `close` → `SessionsSection`：
   `client-copy` 里钉住删除框那两行样式用宿主错误色 token、CSS 模板串里不许出现反引号，
   还把**确认框的标题与正文按用户口径逐字钉住**（改一个字就红）、界面文案不许退回「子代理」、
   也不许混进 Markdown 星号（宿主弹窗按纯文本渲染，星号会原样显示出来）；
-  接口层现 89 项，其中删除这 26 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
+接口层现 114 项：上一轮新增 12 条 = 写路由守门梯子 5（405+Allow / 没登录 / 跨源 / 请求体不是 JSON / 少了 args）、
+  回执只回码不回文案 1、宿主目录里没有编辑行 1、读数给出「最后一条真人提问」2（编辑后换成替换版、
+  连续编辑后取最新一版）、编辑不再产生命令留痕 1、点名续写那行仍对账 1、码不是 not_found 就是 not_editable 且不多记录 1、
+  压缩前先养厚历史 1、第二次编辑不带附件仍收下 1。本轮再把**产物依赖名单**换一遍血：覆盖确认去掉后不再要求
+  `'conversation.input.overlay'` 出现在浏览器脚本里，换成 `commandUi`、`session-expand/edit` 与
+  `IconEditOutlineRegular` 三条（净 +2）。其中压缩那 11 条见上面 api-e2e 那条；删除这 26 条：守门 6（鉴权 / 405+Allow / 空体 / 带分隔符的 id / 跨源 / 认不出）、
   现场一**活会话删得成** 6（回执点名 `deleted` 与 `retired`、产物目录当场没了、清单不再认得、
   过 3 秒不复活、宿主 `session/events` 回 `session/not-found`、重复删回 `unknown-session`）、
   **分叉不被连带删 6**（先给母会话分叉出普通分叉与 side 分叉各一条：回执里 `deleted` 只有一条且
   `subagents` 为空、两条分叉都还在清单与盘上、状态照常读得出、最后各自单独删得掉）、
   现场二冷删除 7（有靶子、删成、目录当场没了、过 3 秒不复活、重复删回找不到、恰好删成一条、
   主会话还在）——**其中有六条是 `fs.existsSync` 直接看盘**，不信界面说法。
-  界面层现 162 项（侧栏里挑得到旧会话时 165 项），删除这一段占 44 条（分叉边界新增 15 条、
+  界面层现 174 项（清单里有没有旧会话可删会让总数在 174~178 之间动）。上一轮围绕菜单那一行共 7 条判据：
+  候选里只有一行与编辑有关、那行带官方图标（同一次探针里宿主自己那行「压缩 compact」也有图标当基线）、
+  标题是本地化「编辑」且 `edit` 并排当别名、右侧说明是新那句、真实点击采纳后进编辑态（宿主的采纳挂在
+  mousedown，DOM 的 `el.click()` 与没高亮时的 Enter 都不中）、默认目标就是屏里序号最大的那条提问
+  （行上带着 `data-dshsession-seq`；对照不能按 DOM 顺序捞，宿主会卸载视口外的行），
+  再加手敲那两条（界面上是当前语言那一句、日志里不多出一行留痕），两条分支各净增 6 条（168~173 → 174~178）。
+  本轮把覆盖确认那一段（原先 10 条：宿主 Modal、两段预览、两个按钮、取消不动草稿、再点覆盖、
+  清单不先长出来等）并成 7 条：点完「编辑」**对话框数为 0**、框里正文被直接换成那条提问、芯片是宿主
+  认领机制贴的、中文显示 `/编辑#序号`、点亮那一行、取消原样还回草稿与附件、空框进编辑也不问 ——
+  一减一增总数仍是 174；另给删除计数那一条加了"先等那一行真从侧栏消失再数"（清单是宿主 `refresh()`
+  之后异步刷新的，抢在刷新前数会把"还没刷"当成"没删掉"，实测红过一次）。
+  末尾压缩那 10 条见上面 browser-e2e 那条；删除这一段占 44 条（分叉边界新增 15 条、
   删完跳新会话与删别家不跳新增 8 条）。
   删除段之后的「设置页」一段占 33 条：先给当前会话发一句话当素材（清单常被前几轮验收删空，
   而空白会话按口径不进表），再核宿主导航里有这一节且点得开、表格列的是宿主清单里的会话、
   每行是"名字 + `工作区名 · 日期`"两行文字且日期写成 `2026-12-09`、状态一格只写一个词并按
   `dshsession-mgmt-status-*` 三档上色、操作只有归档与删除两枚（没有多余的打开）、正看着那条也在列表里、
-  行上是看得见的名字（没起过名字的才退成 id）、搜索与清空、两颗下拉点开后是宿主自己的菜单
+  行上是看得见的名字（没起过名字的才退成 id）、搜索与清空（**取词要挑一个恰好只剩一行的前缀**：这台机器上
+  前几轮验收留下的会话名常常同头，随手切三个字符会让"筛完必须变少"根本不可能成立 —— 真机红过一次；
+  同名到挑不出唯一前缀时只断"筛出来的就是该匹配的那些"，不硬要求变少）、两颗下拉点开后是宿主自己的菜单
   （`role=menu` + `role=menuitem`）且选项与 trigger 上的字都跟着选中项走、表头那一格整批勾选与放开
   会带着计数行和批量按钮出现/消失、一条没勾时那两颗按钮根本不画、「归档已选」当场把状态变成已归档
   再取消归档回来、勾几条就点几条既有删除路由（HTTP 层记的 `asked` 逐条对账）、删掉的行不等刷新就走、
@@ -1041,8 +1315,11 @@ owner props 只给 `close` → `SessionsSection`：
   本轮另加两条**手敲命令**的现场证据（在编辑那一段末尾，截图 `browser-hand-typed-refusal.png`）：
   在发送框里直接敲一条 `keepAttachments` 形状不对的 `/edit-message`、点宿主发送键，
   界面上留下的那一行必须**中英两句都在**（这条路没有插件界面翻译）且不再出现"非空"那种说法。
-  两条都读那一行的**整行文本**，不读视觉宽度：宿主把这条命令行按自身宽度截断（本轮截图实测只显示到
-  前半句中文，后半句英文在文本里被省略号切掉），所以"看得全"不是这里的判据，截图只当目视材料。
+  两条都读**那张命令卡元素**的 `textContent`（`[data-chat-flow-kind="command"]` 里最后一条可见的），
+  不读视觉宽度：宿主把**参数原文**与**回执那句话**拆成好几个元素、谁排最后按渲染顺序会变（真机红过两次，
+  那时抓的是"最后一片含 `keepAttachments` 的叶子"，捞回来的往往是参数那片 —— 是判据不稳，不是文案坏了）；
+  宿主又按自身宽度省略号截断（截图里只显到前半句中文，后半句在文本里），所以"看得全"不是这里的判据，
+  截图只当目视材料。
   从界面上点「编辑」那一路的**单语**显示不在这里验 —— 那要靠替身真的说出另一种语言，归渲染层。
   差的那三条就是冷删除分支里的「点了那条旧会话的「删除」／那一行从侧栏走了／只少了这一条」——
   没有冷靶子时它们不跑，脚本会当场说明；本轮两次运行正好各撞到一种，现场对得上。

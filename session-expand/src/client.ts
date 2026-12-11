@@ -39,8 +39,9 @@
  * 7. 编辑模式的一切状态都跟着宿主的事实走，插件不私藏判断：
  *    - 载入：`ctx.conversation.input.for(会话作用域 ctx)` 取 `SessionInput`（公开门面），
  *      先问 `requestDraftInitialization(binding, { prompt, whenDraftExists: 'keep' })`
- *      ——'applied' 就是空框、宿主已把正文写进去；'preserved' 就是框里已有内容（先弹窗问）；
- *      'blocked' 就是上一条正在发送（提示一下，不进编辑态）。见 facade.ts:357-376。
+ *      ——'applied' 就是空框、宿主已把正文写进去；'preserved' 就是框里已有正文，**直接覆盖、不再弹窗**
+ *      （那份正文先进 `draftBackups`，点红色 ✕ 退出编辑会原样还回去）；'blocked' 就是上一条正在发送
+ *      （提示一下，不进编辑态）。见 facade.ts:357-376。
  *    - 成芯片：`setDraft` 走的是宿主的离散更新，正文和修订号是**同步**发布的
  *      （facade.ts:272 → runtime.ts:222-226 discrete → facade.ts:252-255 rev+1 → 770-773 publish），
  *      所以紧接着读 `state.getSnapshot().draftRev` 就是宿主此刻认的号，
@@ -145,8 +146,15 @@ window.__ModuleLoader__.load({
     const NS = 'session'
     /** 宿主投影读数键；与 src/index.ts 的 PROJECTION_KEY 一致。 */
     const PROJECTION_KEY = 'sessionEdit'
-    /** 提交时送给人机命令的前缀。 */
-    const COMMAND_LINE = '/edit-message '
+    /**
+     * 编辑落盘那条写路由的**文档相对**路径（不带前导斜杠，与 DELETE_ROUTE、ATTACHMENT_ROUTE 同一口径）。
+     * 请求体是 `{sessionId, args, attachments}`：`args` 就是从前送进命令行的那一段 JSON 文本
+     * （`{"seq":…,"text":"…","keepAttachments":[…]}`），一个字没改 —— 定位与正文的解析口径、
+     * 那十个拒绝码，都还是宿主半区 `parseRequest` 一处说了算。
+     * 为什么不再是 `/edit-message` 这条宿主命令：依据写在 src/edit-route.ts 头注
+     * （图标与本地化标题只有浏览器这侧画得出来，而浏览器的贡献不许与宿主目录行同名）。
+     */
+    const EDIT_ROUTE = 'session-expand/edit'
     /**
      * 设置页那一节的身份与排布。宿主把 `settings.section` 的条目投影成设置面板的导航行，
      * 条目的 `id` 同时是 `settings.section.view` 的过滤键与可选图标槽的键
@@ -161,10 +169,14 @@ window.__ModuleLoader__.load({
     /** 最后一版的窗口上界：与 src/types.ts 的 OPEN_WINDOW 一致（读数走 JSON，这里本地复制）。 */
     const OPEN_WINDOW = Number.MAX_SAFE_INTEGER
     /**
-     * 「编辑」芯片的身份。`name` 沿用本插件那条宿主命令的名字（同一件事，两个面共用）：
-     * 界面据此认出"现在这枚芯片是我们的编辑模式"，芯片被删、被别的命令顶掉都算退出编辑。
+     * 「编辑」芯片的身份：就是菜单里那一行的名字（`ctx.commandUi.register` 用的也是它，同一件事两面共用）。
+     * 宿主只把 `claim.name` 当认领方的身份用 —— 画在芯片的 DOM 上
+     * （packages/client/ui-conversation/src/client/input/editor/command-chip-node.tsx:75）
+     * 与输入栏那侧读一下（skeleton/InputBar.tsx:423），**不去宿主目录里查有没有这条命令**，
+     * 所以目录行撤走之后这一句照样成立。界面也据此认出"现在这枚芯片是我们的编辑模式"，
+     * 芯片被删、被别的命令顶掉都算退出编辑。从前它写的是宿主命令名 `edit-message`。
      */
-    const EDIT_CLAIM_NAME = 'edit-message'
+    const EDIT_CLAIM_NAME = 'edit'
     /**
      * 芯片 token 的字面主干**兜底值**：行首 `<主干><提问序号>`，序号就是那条提问的记录序号。
      * 中文界面用的是语言字典里的 `tokenBase`（显示成 `/编辑#8`）；这一份是字典取不到时的兜底，
@@ -197,9 +209,8 @@ window.__ModuleLoader__.load({
     const EDIT_SOURCE_NAME = 'session-expand.edit'
     /** 发送框里这几个相位表示草稿正被提交事务占着，别去动它。口径同宿主 facade.ts:106-108。 */
     const FROZEN_PHASES: readonly string[] = ['adjudicating', 'submitting', 'sending']
-    /** 取消按钮与弹窗在各自座位里的格子键（宿主：list 座位按 id 定位条目）。 */
+    /** 取消按钮在它那格座位里的格子键（宿主：list 座位按 id 定位条目）。 */
     const CANCEL_CELL_ID = 'session-expand.cancel'
-    const DIALOG_CELL_ID = 'session-expand.overwrite-dialog'
     /** 发送框上方那条附件联动清单在 `conversation.input.dock` 里的格子键（宿主的 TodoDock 坐在 order 0）。 */
     const ATTACHMENT_CELL_ID = 'session-expand.attachments'
     /**
@@ -266,12 +277,6 @@ window.__ModuleLoader__.load({
         tokenLabel: '编辑这条提问 {seq}',
         tokenDescription: '这条提问正在发送框里编辑；选它重新贴上编辑标记。',
         menuSection: '会话增强',
-        overwriteTitle: '发送框里已经有内容',
-        overwriteBody: '编辑会把这条提问放进发送框，下面那份内容会被替换掉。要编辑就覆盖，想留着原文就取消。',
-        overwriteReplace: '覆盖',
-        overwriteKeep: '取消',
-        overwriteEditingLabel: '要编辑的提问',
-        overwriteDraftLabel: '将被替换的内容',
         dockTitle: '搬不进发送框的附件',
         dockHint: '这条提问自带的附件本来都该待在发送框里（跟初次发送同一个位置、同一副卡片）；只有下面这些没能搬进去，只能列在这里——这次编辑仍会按原样带上它们，关掉的那件就不带。',
         dockDrop: '这次不带它',
@@ -279,10 +284,16 @@ window.__ModuleLoader__.load({
         stageSkipped: '这个附件（{name}）没能放进发送框，这次编辑仍会按原样带上它。',
         sendBusy: '上一条正在发送，等它发完再编辑。',
         editFailed: '这次编辑没有生效。',
-        commandUnresolved: '编辑命令没有执行（可能被别的操作抢先，或这条提问已经不在了）。',
-        // —— 编辑被命令侧拒掉时的那十句话：命令出口回的是一句中英并列的兜底文案，
-        //    界面上按当前语言说这里的那一句（`localizeRefusal` 整句认回来）。——
-        editReasonInvalidJson: 'edit-message 需要一个 JSON 参数：{"messageId":"...","text":"..."}',
+        commandUnresolved: '这次编辑没送出去（这条路由没有回应，或这条会话已经不在）。',
+        // —— `/` 菜单里那一行的三句话：本地化标题、右侧说明，以及没有可编辑提问时的那句提示。
+        //    这一行是浏览器提供的（宿主给第三方目录行画不出图标与本地化标题），
+        //    标题与名字不同字时宿主会并排显示名字当别名（见 ui-input-trigger/src/client/MenuView.tsx:186-189），
+        //    中文界面读起来就是「编辑 edit」那样。——
+        editMenuLabel: '编辑',
+        editMenuDescription: '修改本会话中用户发送的消息',
+        editMenuNothing: '这条会话还没有你自己发送的提问，暂时没有可编辑的消息。',
+        // —— 编辑被宿主半区拒掉时的那十四句话：那边**只回码不回文案**，话在这里按当前界面语言说。——
+        editReasonInvalidJson: '这条编辑需要一个 JSON 参数：{"seq":12,"text":"新的提问内容"}',
         editReasonMissingText: '缺少改后的正文',
         editReasonEmptyText: '正文不能为空：第一期只改文字，请写上新的提问内容',
         editReasonBusy: '会话正在生成回复，先停止本轮再编辑',
@@ -292,6 +303,11 @@ window.__ModuleLoader__.load({
         editReasonNotEditable: '这条消息不是你自己发送的提问，第一期不支持编辑',
         editReasonEmptySurface: '这个会话还没有可用于替换的有效消息',
         editReasonInvalidKeep: '"keepAttachments" 要写成附件 id 的数组：不写这个字段就原附件全部保留，写 [] 就一个都不带',
+        editReasonForbidden: '这条请求没被接受：只有本人的、同一站点发出来的页面能改这个插件管的会话',
+        editReasonBodyInvalid: '这次编辑的请求体不成形：要的是一个 JSON 对象，带 sessionId 与 args 两项',
+        editReasonAttachmentInvalid: '这次编辑带的附件不成形：图片要给出类型与内容，文件要给上传凭据',
+        editReasonSessionGone: '这条会话现在不在运行中的进程里，改不动了',
+        editReasonInternalFailed: '这次编辑在插件内部出了意外，日志里有细节',
         // —— 删除会话：菜单那一行 + 确认框 + 每种拒绝的一句话（宿主半区只回 code，话在这里说）。——
         menuDelete: '删除会话',
         deleteTitle: '要删除会话吗？',
@@ -386,12 +402,6 @@ window.__ModuleLoader__.load({
         tokenLabel: 'Edit this prompt {seq}',
         tokenDescription: 'This prompt is being edited in the composer; pick it to attach the edit marker again.',
         menuSection: 'Session expand',
-        overwriteTitle: 'The composer already has a draft',
-        overwriteBody: 'Editing puts this prompt into the composer and replaces the draft below. Choose Replace to edit, or Cancel to keep your draft.',
-        overwriteReplace: 'Replace',
-        overwriteKeep: 'Cancel',
-        overwriteEditingLabel: 'Prompt to edit',
-        overwriteDraftLabel: 'Draft it replaces',
         dockTitle: 'Attachments that could not move into the send box',
         dockHint: 'Every attachment this prompt carried belongs in the send box (same place, same cards as the first send); only the ones below failed to get there, so they are listed here — this edit still keeps them as they were, and a dropped one leaves.',
         dockDrop: 'Leave this out',
@@ -399,10 +409,17 @@ window.__ModuleLoader__.load({
         stageSkipped: 'That attachment ({name}) could not be placed into the send box; this edit still keeps it as it was.',
         sendBusy: 'A message is still being sent — wait for it before editing.',
         editFailed: 'The edit did not land.',
-        commandUnresolved: 'The edit command did not run (it may have been superseded, or the prompt is gone).',
-        // —— Edit refused by the command layer: the Host half answers with one bilingual
-        //    sentence; the UI says this one instead, in the current interface language. ——
-        editReasonInvalidJson: 'edit-message needs one JSON argument: {"messageId":"...","text":"..."}',
+        commandUnresolved: 'The edit never reached the Host half (no reply from this route, or the session is gone).',
+        // —— The `/` menu row's three strings: localized title, right-aligned description, and the
+        //    notice for "nothing to edit yet". The row is client-supplied because a third-party Host
+        //    catalog row can never carry a glyph or a localized title; when the title differs from the
+        //    name, the Host renders the name beside it as an alias (ui-input-trigger/src/client/MenuView.tsx:186-189). ——
+        editMenuLabel: 'Edit',
+        editMenuDescription: 'Edit the last message you sent in this session',
+        editMenuNothing: 'This session has no prompt of yours to edit yet.',
+        // —— Edit refused by the Host half: it returns a code only, never a sentence; the wording lives
+        //    here, in the current interface language. ——
+        editReasonInvalidJson: 'This edit needs one JSON argument: {"seq":12,"text":"the new prompt"}',
         editReasonMissingText: 'The new message text is missing.',
         editReasonEmptyText: 'The text cannot be empty: this release edits text only, so write a new prompt.',
         editReasonBusy: 'The session is still generating a reply - stop this turn before editing.',
@@ -412,6 +429,11 @@ window.__ModuleLoader__.load({
         editReasonNotEditable: 'That message is not a prompt you sent; this release edits your own prompts only.',
         editReasonEmptySurface: 'This session has no live message to replace yet.',
         editReasonInvalidKeep: '"keepAttachments" must be an array of attachment ids: leave it out to keep every original attachment, or pass [] to keep none.',
+        editReasonForbidden: 'This request was not accepted: only your own page on the same origin may edit sessions this plugin owns',
+        editReasonBodyInvalid: 'The edit request body is malformed: send a JSON object with sessionId and args',
+        editReasonAttachmentInvalid: 'An attachment in this edit is malformed: an image needs its type and data, a file needs its upload receipt',
+        editReasonSessionGone: 'This session is no longer live in the running process, so nothing can be edited',
+        editReasonInternalFailed: 'The plugin hit an internal error while editing; the log has the detail',
         // —— Delete session: the menu row, the confirmation, and one sentence per refusal
         //    (the Host half answers with a code only; the wording lives here). ——
         menuDelete: 'Delete session',
@@ -505,37 +527,41 @@ window.__ModuleLoader__.load({
       ]),
     ]
 
-    /** 与 `src/edit.ts` 的 `REFUSAL_JOIN` 同一个分隔：命令出口那一句就是用它在两种语言之间拼的。 */
-    const REFUSAL_JOIN = ' / '
+    /**
+     * 手敲一段完整 JSON 入参时认的拼法。宿主目录里那条 `edit-message` 撤走之后（为什么撤见
+     * src/edit-route.ts 头注），这条路归我们自己的补全源兜：新拼法 `/edit {"seq":8,"text":"…"}` 与
+     * 旧拼法 `/edit-message {…}` 走同一条路，不把已经写进文档、也写进用户手里的拼法一脚踢掉。
+     * 别与上面那些主干混用：主干后面跟的是 `#序号`，这两种后面跟的是**整段 JSON**。
+     */
+    const EDIT_SPELLINGS: readonly string[] = ['/edit', '/edit-message']
 
     /**
-     * 命令侧那十条拒绝在字典里的键，顺序与 `src/edit.ts` 的 `EditRefusalCode` 一一对应。
-     * 两份语言的句子分别写在 `DICT.zh` 与 `DICT.en` 里，对案测试（client-copy 那一条）钉住
-     * 它们与 `REFUSAL_COPY` 逐字一致 —— 一处改了另一处没跟，界面就认不回那句话。
+     * `src/edit-route.ts` 的 `EDIT_ROUTE_CODES` 在这一侧的同一份抄写（走 JSON 的浏览器半区不 import 宿主半区）。
+     * 顺序就是那份名单的顺序，对案测试（client-copy 那一条）钉住两边不差一个、不变一个。
+     */
+    const EDIT_ROUTE_CODE_LIST: readonly string[] = [
+      'invalid_json', 'missing_text', 'empty_text', 'busy', 'queued', 'not_found', 'rolled_back',
+      'not_editable', 'empty_surface', 'invalid_keep',
+      'forbidden', 'body_invalid', 'attachment_invalid', 'session_gone', 'internal_failed',
+    ]
+
+    /**
+     * 这十四个码在字典里的键，按下标与上面那份名单对齐（同一个理由：两份语言的句子分别写在
+     * `DICT.zh` 与 `DICT.en` 里，对案测试钉住每一个键两份都有）。配漏一项就落到 `editFailed`
+     * 那句中性话，绝不自己编一句没有的。
      */
     const REFUSAL_KEYS: readonly string[] = [
       'editReasonInvalidJson', 'editReasonMissingText', 'editReasonEmptyText', 'editReasonBusy',
       'editReasonQueued', 'editReasonNotFound', 'editReasonRolledBack', 'editReasonNotEditable',
       'editReasonEmptySurface', 'editReasonInvalidKeep',
+      'editReasonForbidden', 'editReasonBodyInvalid', 'editReasonAttachmentInvalid',
+      'editReasonSessionGone', 'editReasonInternalFailed',
     ]
 
-    /**
-     * 把命令出口回的那句兜底文案认回字典键：单句中文、单句英文、两种语言并列那一整串都认。
-     *
-     * 为什么会有整串：`/edit-message` 是公开命令，用户手敲它时没有插件界面参与，
-     * 宿主落进日志的就是那句中英并列；界面只在这一次提交的回执上把它换成单语。
-     */
-    const REFUSAL_KEYS_BY_TEXT: Record<string, string> = (() => {
-      const map: Record<string, string> = {}
-      for (const key of REFUSAL_KEYS) {
-        const sentences = Object.keys(DICT)
-          .map((language) => String(DICT[language]?.[key] ?? ''))
-          .filter((sentence) => sentence !== '')
-        for (const sentence of sentences) map[sentence] = key
-        if (sentences.length > 1) map[sentences.join(REFUSAL_JOIN)] = key
-      }
-      return map
-    })()
+    /** 路由回的码 → 字典键。 */
+    const REFUSAL_KEYS_BY_CODE: Record<string, string> = Object.fromEntries(
+      EDIT_ROUTE_CODE_LIST.map((code, index) => [code, REFUSAL_KEYS[index] as string]),
+    )
 
     /** 两位补零，与宿主官方时钟同口径。 */
     function pad2(value: number): string {
@@ -631,9 +657,6 @@ button.dshsession-cancel:disabled { opacity: 0.5; cursor: default; }
 /* 官方加号转 45° 就是 ✕：笔画仍是宿主那 1.3px（non-scaling-stroke，转与不转一样粗），颜色跟按钮走。 */
 button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
 .dshsession-dialog { display: flex; flex-direction: column; gap: 10px; }
-.dshsession-dialog-row { display: flex; flex-direction: column; gap: 2px; margin: 0; }
-.dshsession-dialog-label { color: var(--dsw-alias-label-tertiary); font-size: var(--dsh-content-font-size-secondary, 13px); }
-.dshsession-dialog-text { color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); overflow-wrap: anywhere; white-space: pre-wrap; }
 /* 删除那颗确认按钮与框里那行失败原因：口径照宿主自己那台「删除工作目录」弹窗
    （ui-workspace/src/client/rows/WorkspaceBrowser.module.css:594-609）——确认那颗不改底色，
    只把文字染成主题错误色；失败那行 12px、行高 18px，同一种错误色。
@@ -836,28 +859,50 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
       return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
     }
 
-    /** 界面读数：宿主投影 `sessionEdit` 的 view。缺失（冷会话或旧版本）按没有编辑处理。 */
-    function readView(useProjection: unknown): {
+    /**
+     * 界面读数的形状：宿主投影 `sessionEdit` 的 view 归一化之后那几样。
+     * `lastPrompt` 是菜单里那行 `/edit` 的默认目标；旧版缓存里的读数没这个字段，按"没得编辑"处理，
+     * 那一行不出现 —— 比猜一个目标稳妥。
+     */
+    type SessionView = {
       positions: Record<string, PositionInfo>
       nodes: number[]
       effectiveTurns: number
       quiet: QuietInfo
-    } | undefined {
-      if (typeof useProjection !== 'function') return undefined
-      const value = (useProjection as (key: string) => unknown)(PROJECTION_KEY)
+      lastPrompt: { seq: number; blocks: unknown[]; time: number } | null
+    } | undefined
+
+    /** 把一份读数归成界面用得上的形状；拿法不论（React 钩子还是裸可观察对象）都走这一处。 */
+    function normalizeView(value: unknown): SessionView {
       if (typeof value !== 'object' || value === null) return undefined
-      const view = value as { positions?: unknown; nodes?: unknown; effectiveTurns?: unknown; quiet?: unknown }
+      const view = value as {
+        positions?: unknown; nodes?: unknown; effectiveTurns?: unknown; quiet?: unknown; lastPrompt?: unknown
+      }
       if (typeof view.positions !== 'object' || view.positions === null) return undefined
       const quiet = (typeof view.quiet === 'object' && view.quiet !== null)
         ? view.quiet as { commandIds?: unknown; wakeIds?: unknown }
+        : undefined
+      const prompt = (typeof view.lastPrompt === 'object' && view.lastPrompt !== null)
+        ? view.lastPrompt as { seq?: unknown; blocks?: unknown; time?: unknown }
         : undefined
       return {
         positions: view.positions as Record<string, PositionInfo>,
         nodes: Array.isArray(view.nodes) ? view.nodes as number[] : [],
         effectiveTurns: typeof view.effectiveTurns === 'number' ? view.effectiveTurns : 0,
         quiet: { commandIds: stringsOf(quiet?.commandIds), wakeIds: stringsOf(quiet?.wakeIds) },
+        lastPrompt: prompt !== undefined && typeof prompt.seq === 'number' && Array.isArray(prompt.blocks)
+          ? { seq: prompt.seq, blocks: prompt.blocks, time: typeof prompt.time === 'number' ? prompt.time : 0 }
+          : null,
       }
     }
+
+    /** 行渲染器里那份：走宿主标准件送进来的 `useProjection` 钩子。 */
+    function readView(useProjection: unknown): SessionView {
+      if (typeof useProjection !== 'function') return undefined
+      return normalizeView((useProjection as (key: string) => unknown)(PROJECTION_KEY))
+    }
+
+    // 「不在 React 里现取一份读数」写在 apply 里面：它要用 ctx，而顶层这份工厂函数手上没有 ctx。
 
     /** 要点名的两行身份 → 宿主那一行的行键清单（与切换版本的按轮次规则合进同一份会话样式）。 */
     function quietRowKeys(quiet: QuietInfo): string[] {
@@ -1174,6 +1219,15 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
         readAttachment: (
           ref: unknown,
         ) => Promise<{ readonly ok: boolean; readonly value?: { readonly data?: Uint8Array } }>
+        /**
+         * 按键读那份读数的**裸**可观察对象：不在 React 里时（菜单那一行的开合与点击）现取一次用。
+         * 声明见 packages/api/session-controller/src/client/contract/session.ts:56-72
+         * （`ProjectionsFace.faceOf(key)`，「the identity-stable bare observable for one projection key」）；
+         * 宿主自己非 React 侧的现取写法就在同包 sessions/directories.ts:39。
+         */
+        readonly projections?: {
+          faceOf: (key: string) => { getSnapshot: () => unknown }
+        }
       }
     }
 
@@ -1185,6 +1239,30 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
 
     interface InputTriggerServiceLike {
       registerSource: (source: TriggerSourceLike) => () => void
+    }
+
+    /**
+     * 宿主浏览器侧那条 `/` 指令面 `ctx.commandUi`。菜单每一行的**图标与本地化标题**只有两种来路：
+     * 一方命令的 `definitionId`，或一份**客户端贡献**；第三方在宿主目录里登记的那条命令只能拿到
+     * `name` 与服务端那句成品说明（packages/client/ui-commands/src/client/presentation.ts:33-64、
+     * README.md:42），而贡献的名字不许与目录行同名（同包 src/client/service.ts:238-248：同名是抛错，
+     * 整个 `/` 菜单都开不出来）。一方自己就用这条面挂 `/model` 与 `/file`
+     * （packages/client/ui-model-selection/src/client/index.ts:133-136）。
+     * 声明见 packages/client/ui-commands/src/client/contract.ts:96-109 与 :130-145。
+     */
+    interface CommandUiLike {
+      register: (contribution: CommandContributionLike) => () => void
+    }
+
+    /** 本插件用 `action` 那一种：吃掉 `/edit` 那个 token，跑一个浏览器回调，什么都不提交。 */
+    interface CommandContributionLike {
+      readonly name: string
+      /** 每次开菜单都重新调用，所以标题与说明跟着界面语言走（宿主 contract 写明 read on every candidate pass）。 */
+      label?(): string
+      description?(): string
+      readonly icon?: unknown
+      available(session: { readonly sessionId: unknown }): boolean
+      readonly ui: { readonly kind: 'action'; run(session: { readonly sessionId: unknown }): void }
     }
 
     /** 这条提问自带的一件原附件（发送框上方那条联动清单上的一项）。 */
@@ -1221,12 +1299,6 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
       readonly unstaged: readonly string[]
       /** 那一排上被用户关掉的那些 id；不在里面的照旧带上（顺序仍照清单原序）。 */
       readonly dropped: readonly string[]
-    }
-
-    /** 覆盖确认弹窗：要编辑的目标，以及将被替换掉的那份草稿。 */
-    interface OverwritePrompt {
-      readonly input: ArmInput
-      readonly replaced: string
     }
 
     /** 被编辑覆盖掉的发送框草稿：取消编辑时原样还回去。 */
@@ -1334,15 +1406,12 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
     interface EditFace {
       readonly hooks: {
         readonly editMode: ReturnType<typeof createStore<EditMode | null>>
-        readonly pendingOverwrite: ReturnType<typeof createStore<OverwritePrompt | null>>
         readonly editView: ReturnType<typeof createStore<ViewSelection | null>>
       }
       /** 点「编辑」：把这条提问送进发送框并贴上芯片。 */
       readonly armSessionEdit: (input: ArmInput) => void
       /** 红色 ✕：退出编辑，并还回被覆盖掉的草稿。 */
       readonly cancelSessionEdit: () => void
-      /** 覆盖确认弹窗的回答：'replace' 才真的动发送框。 */
-      readonly resolveOverwrite: (choice: 'replace' | 'keep') => void
       /** 联动清单上开关一件原附件：这次编辑带不带它（只改内存里的保留清单，不写日志）。 */
       readonly toggleSessionAttachment: (id: string) => void
       /** 取一张原附件的浏览器可显示地址（宿主授权加载；取不到就退回文件卡）。 */
@@ -1509,7 +1578,12 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
         }, h(IconEditOutlineRegular, {})),
       ))
 
-      return h('div', { className: 'dshsession-row' },
+      return h('div', {
+        className: 'dshsession-row',
+        // 这一行改的是哪条提问，写在行上：真浏览器层要按序号点名"最后一条用户消息"，
+        // 而宿主会卸载视口外的行 —— 只有行自己知道自己是第几条，比按 DOM 顺序捞可靠。
+        'data-dshsession-seq': String(seq),
+      },
       props.renderSlotChain
         ? props.renderSlotChain('conversation.chat.user.before', { source: data.source, kind: node.kind }, { fallback: null })
         : null,
@@ -1640,53 +1714,6 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
         },
         'data-dshsession-action': 'cancel-edit',
       }))
-    }
-
-    /** 弹窗里预览一段文本：太长就截断，别让对话框撑爆。 */
-    function previewText(value: string): string {
-      const oneLine = value.replace(/\s+/gu, ' ').trim()
-      if (oneLine.length <= 160) return oneLine
-      return `${oneLine.slice(0, 160)}…`
-    }
-
-    /**
-     * 覆盖确认弹窗：坐在 `conversation.input.overlay`（"Floating entries rendered inside the
-     * resident composer card"），宿主组件 `Modal` 自己 portal 到 document.body，
-     * 不会被输入卡片的图层盖住（这正是上一轮那条常驻面板踩过的坑，见本文件头注第 5 条）。
-     */
-    function OverwriteDialog(props: any) {
-      const t = props.t as (key: string, params?: Record<string, unknown>) => string
-      const usePendingOverwrite: (selector: (prompt: OverwritePrompt | null) => unknown) => unknown = props.usePendingOverwrite
-      const resolveOverwrite: (choice: 'replace' | 'keep') => void = props.resolveOverwrite
-      const prompt = usePendingOverwrite((current: OverwritePrompt | null) => current) as OverwritePrompt | null
-      if (prompt === null || prompt === undefined) return null
-      const answer = (choice: 'replace' | 'keep') => (): void => {
-        resolveOverwrite(choice)
-      }
-      return h(Modal, {
-        open: true,
-        title: t('overwriteTitle'),
-        description: t('overwriteBody'),
-        tone: 'warning',
-        closeLabel: t('overwriteKeep'),
-        onClose: answer('keep'),
-        footer: h(React.Fragment, null,
-          h(Button, { variant: 'ghost', onClick: answer('keep') }, t('overwriteKeep')),
-          h(Button, {
-            variant: 'primary',
-            onClick: answer('replace'),
-            'data-modal-autofocus': true,
-            'data-dshsession-action': 'overwrite-replace',
-          }, t('overwriteReplace')),
-        ),
-      },
-      h('div', { className: 'dshsession-dialog' },
-      h('p', { className: 'dshsession-dialog-row' },
-      h('span', { className: 'dshsession-dialog-label' }, t('overwriteEditingLabel')),
-      h('span', { className: 'dshsession-dialog-text', 'data-dshsession-preview': 'edit' }, previewText(prompt.input.text))),
-      h('p', { className: 'dshsession-dialog-row' },
-      h('span', { className: 'dshsession-dialog-label' }, t('overwriteDraftLabel')),
-      h('span', { className: 'dshsession-dialog-text', 'data-dshsession-preview': 'draft' }, previewText(prompt.replaced)))))
     }
 
     /** 界面文案的取法，与本文件里其它地方一致（宿主 `locale.bind` 出来的那个函数）。 */
@@ -2417,8 +2444,10 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
        * 删除那一行与它的通知都走这；`sessions` 已经在列，删完成功时靠它 `refresh()`；
        * `uiWorkspace` 是「先归档，再试一次删」那一步出路用的宿主公开动词（`archiveSession`，
        * 它自己会把主视图从这条会话上收走，见 ui-workspace/src/client/navigation.ts:411-414）。
+       * `commandUi` 是这一轮新加的主角：`/` 菜单里那行「编辑 edit」的图标、本地化标题与说明只有
+       * 这条面上的**客户端贡献**画得出来（依据写在 `CommandUiLike` 那份声明上）。
        */
-      inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.workspaceFiles', 'conversation', 'sessions', 'inputTriggers', 'uiConversation', 'contextMenus', 'uiWorkspace'],
+      inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.workspaceFiles', 'conversation', 'sessions', 'inputTriggers', 'uiConversation', 'contextMenus', 'uiWorkspace', 'commandUi'],
       /**
        * 登记文案、样式、用户行渲染器、发送框里的取消按钮与覆盖确认弹窗。
        * @param ctx - 浏览器侧插件上下文。
@@ -2437,16 +2466,58 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
         }
 
         /**
-         * 命令出口回的是一句中英并列的兜底文案（见 `src/edit.ts` 的 `REFUSAL_COPY`），
-         * 界面上这一轮把它认回来，只说当前界面语言那一句。认不回来就原样贴：
-         * 宿主自己的别的文案、以后新加的拒绝、以及字典缺这一项时 `t` 把键名当文案回传的那一种，
-         * 都宁可贴一句外语，也不自己编一句没有的话。
+         * 宿主半区回的码 → 当前界面语言里的那一句。
+         *
+         * 为什么改到按码认：那条写路由的答复里**从来不带句子**（`src/edit-route.ts` 只回码），
+         * 语言在浏览器这一侧，同一次拒绝在中文界面与英文界面各说一句 —— 从前宿主命令那条路上
+         * 只能回一句中英并列的兜底文案再整句认回来，那套（`REFUSAL_COPY` / `localizeRefusal`）就此退役。
+         * 认不出来的码（传输层断了、路由不在、以后新加的码）落到 `commandUnresolved` 那句中性话；
+         * 字典里恰好缺这个键时退回 `editFailed`。宁可说一句泛的，也不自己编一句没有的话。
          */
-        const localizeRefusal = (raw: string): string => {
-          const key = REFUSAL_KEYS_BY_TEXT[raw.trim()]
-          if (key === undefined) return raw
+        const refusalTextForCode = (code: string): string => {
+          const key = REFUSAL_KEYS_BY_CODE[code]
+          if (key === undefined) return t('commandUnresolved')
           const value = String(t(key) ?? '')
-          return value === '' || value === key ? raw : value
+          return value === '' || value === key ? t('editFailed') : value
+        }
+
+        /**
+         * 把一次编辑交给宿主半区那条写路由。哪一层不通都收成同一个形状：路由不在（宿主半区还没重启到
+         * 新版本）、不是本人连接（403）、断网、回来的不是 JSON —— 全都落到 `ok:false` 加一个码，
+         * 界面上只用一种失败看法。写法与 `askHostDelete` 那一处同一套。
+         */
+        const askHostEdit = async (
+          sessionId: string,
+          args: string,
+          attachments: readonly unknown[],
+        ): Promise<
+          | { readonly ok: true; readonly seq: number; readonly replacedSeq: number; readonly rolledBack: number }
+          | { readonly ok: false; readonly code: string }
+        > => {
+          try {
+            const response = await fetch(EDIT_ROUTE, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ sessionId, args, attachments }),
+            })
+            const payload = (await response.json().catch(() => null)) as {
+              ok?: unknown; seq?: unknown; replacedSeq?: unknown; rolledBack?: unknown; code?: unknown
+            } | null
+            if (payload === null || typeof payload !== 'object') return { ok: false, code: 'transport' }
+            if (payload.ok === true && typeof payload.seq === 'number') {
+              return {
+                ok: true,
+                seq: payload.seq,
+                replacedSeq: typeof payload.replacedSeq === 'number' ? payload.replacedSeq : 0,
+                rolledBack: typeof payload.rolledBack === 'number' ? payload.rolledBack : 0,
+              }
+            }
+            if (payload.ok === false && typeof payload.code === 'string') return { ok: false, code: payload.code }
+            return { ok: false, code: 'transport' }
+          } catch {
+            // 断网、路由还没登记（宿主半区没重启到新版本）、JSON 不成形：都说同一句。
+            return { ok: false, code: 'transport' }
+          }
         }
 
         for (const language of Object.keys(DICT)) {
@@ -2780,40 +2851,37 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
          * @param rolledBack 只有点「编辑」那一刻知道，用来把提示写具体；
          *   别的入口（菜单选中、刷新恢复、手打 token）传 -1，用不带条数的那句提示。
          */
-        const makeClaim = (sessionId: unknown, seq: number, rolledBack: number): ClaimLike => ({
+        const makeClaim = (
+          sessionId: unknown,
+          seq: number,
+          rolledBack: number,
+          /**
+           * 送出去之前怎么攒那一段 JSON 入参。界面上点「编辑」是**现装**：定位只用序号
+           * （`parseRequest` 认 `seq`，刷新后也认得，messageId 这时已经拿不到），正文取框里的字，
+           * 再按联动清单算出 `keepAttachments` —— 已经搬进宿主附件栏的那些不再从记录里带（它们随这次
+           * 提交作为新附件交回来），那一排上被关掉的、以及已经在宿主栏里被点掉的也不带。
+           * 手敲整段 JSON 那条路（`makeRawClaim`）传一份原样转发，不再二次包装。
+           */
+          buildArgs: (args: string) => string = (args) => JSON.stringify(editPayload(
+            seq,
+            args,
+            faces.get(sessionId)?.hooks.editMode.getSnapshot() ?? null,
+            [...(stagedAttachments.get(sessionId)?.keys() ?? [])],
+          )),
+        ): ClaimLike => ({
           name: EDIT_CLAIM_NAME,
           // 宿主要求 token 是"命令 spelling + 一个参数分隔"，芯片画 spelling、分隔留给正文（draft-editor 口径）。
           // spelling 就是按界面语言拼的那一小段（中文 `/编辑#8`，英文 `/edit#8`）。
           token: `${editToken(seq, tokenBase())}${ARG_SEPARATOR}`,
           hint: rolledBack > 0 ? t('claimHint', { count: rolledBack }) : t('claimHintPlain'),
-          // 声明收附件：宿主只有在认领方声明 attachments 时才把发送框里的图片/文件交过来，
-          // 否则会整条拒绝并提示（facade.ts:484-487），命令侧也要同一条声明
-          // （packages/interaction/commands/src/index.ts:389-393）。
+          // 声明收附件：宿主只有在**认领方**声明 attachments 时才把发送框里的图片/文件交过来，
+          // 否则会整条拒绝并提示（facade.ts:484-487 与 :919）。从前命令那侧还得同一条声明
+          // （packages/interaction/commands/src/index.ts:389-393），现在目录行撤了，附件由这条路由收，
+          // 落成 durable 块的口径见 src/index.ts 的 admitAttachments。
           attachments: true,
           submit: async (args, _actx, attachments) => {
-            // 定位只用序号：命令侧 `parseRequest` 认 `seq`，刷新后也认得（messageId 这时已经拿不到）。
-            // 已经搬进宿主附件栏的那些不再从记录里带（它们随提交作为新附件交回来）；
-            // 那一排上被关掉的、以及已经在宿主栏里被点掉的也不带。
-            const moved = [...(stagedAttachments.get(sessionId)?.keys() ?? [])]
-            const line = `${COMMAND_LINE}${JSON.stringify(editPayload(
-              seq,
-              args,
-              faces.get(sessionId)?.hooks.editMode.getSnapshot() ?? null,
-              moved,
-            ))}`
-            const result = await ctx.remote.commands.execute(sessionId, line, attachments ?? []) as {
-              ok: boolean
-              value?: { result?: { kind?: string; text?: string } }
-              error?: { message?: string; code?: string }
-            }
-            if (!result.ok) {
-              return { kind: 'error', text: result.error?.message ?? result.error?.code ?? t('commandUnresolved') }
-            }
-            const execution = result.value
-            if (execution === undefined) return { kind: 'error', text: t('commandUnresolved') }
-            if (execution.result !== undefined && execution.result.kind === 'error') {
-              return { kind: 'error', text: localizeRefusal(execution.result.text ?? t('editFailed')) }
-            }
+            const reply = await askHostEdit(String(sessionId), buildArgs(args), attachments ?? [])
+            if (!reply.ok) return { kind: 'error', text: refusalTextForCode(reply.code) }
             // 编辑落定：备份的草稿已经没必要还了（发送框由宿主自己清空），搬进栏的记录也一起作废。
             draftBackups.delete(sessionId)
             stagedAttachments.delete(sessionId)
@@ -2830,8 +2898,97 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
         /** 行首那一段是不是我们的 token：是就认领这一行。 */
         const claimForLine = (sessionId: unknown, line: string): ClaimLike | undefined => {
           const first = line.trimStart().split(/\s/u)[0] ?? ''
-          return claimForToken(sessionId, first)
+          const byToken = claimForToken(sessionId, first)
+          if (byToken !== undefined) return byToken
+          // 手敲整段 JSON 那条路：`/edit {"seq":…,"text":…}` 与旧拼法 `/edit-message {…}`。
+          // 裸一个 `/edit`（后面没东西）不在这儿兜 —— 那一下归菜单那一行的 action，
+          // 我们若先认领它就会把 action 挤掉（两条路都得留：一个进编辑态，一个直接提交）。
+          const args = line.trimStart().slice(first.length).trim()
+          if (args.length === 0 || !EDIT_SPELLINGS.includes(first.toLowerCase())) return undefined
+          const claim = makeClaim(sessionId, -1, -1, (raw) => raw)
+          // token 就是用户敲的那一小段拼法：宿主把 spelling 画成芯片、把后面的正文当参数交回 submit。
+          return { ...claim, token: `${first}${ARG_SEPARATOR}` }
         }
+
+        /** 不在 React 里的那一次现取：按会话 id 把宿主投影读数取出来（拿法见 `SessionBindingLike.projections`）。 */
+        const viewForSession = (sessionId: unknown): SessionView => {
+          const binding = ctx.sessions.binding(sessionId) as SessionBindingLike | undefined
+          const face = binding?.session?.projections?.faceOf(PROJECTION_KEY)
+          return face === undefined ? undefined : normalizeView(face.getSnapshot())
+        }
+
+        /**
+         * 菜单那一行要挑的目标：**最后一条还在有效会话里的真人提问**，由宿主半区算好随读数下发。
+         * 拿不到读数（冷会话、旧版缓存里没有这一项）就当没得编辑 —— 那一行不出现，比猜一个目标稳妥。
+         */
+        const lastPromptOf = (
+          sessionId: unknown,
+        ): { seq: number; blocks: unknown[]; rolledBack: number } | undefined => {
+          const view = viewForSession(sessionId)
+          if (view === undefined) return undefined
+          const prompt = view.lastPrompt
+          if (prompt === null) return undefined
+          // 读数给的是**位置号**（与行上那颗「编辑」按钮同一个号），而成员表里站着的是它的最新一版：
+          // 算"这次会退回几条"要先顺着版本清单换成最新那一版的序号，跟行渲染器里 rolledBackAhead 同一条式子。
+          const position = view.positions[String(prompt.seq)]
+          const liveAnchor = position === undefined
+            ? prompt.seq
+            : (position.versions[position.versions.length - 1]?.seq ?? prompt.seq)
+          const index = view.nodes.indexOf(liveAnchor)
+          return {
+            seq: prompt.seq,
+            blocks: prompt.blocks,
+            // 「这次会让几条退出有效会话」：与用户行上那颗「编辑」按钮同一个算法（行渲染器里的 rolledBackAhead）。
+            rolledBack: index < 0 ? 0 : Math.max(0, view.nodes.length - (index + 1)),
+          }
+        }
+
+        /**
+         * 选中那一行 = 编辑最后一条自己发的提问。走的是行上那颗「编辑」按钮**同一条** arm，
+         * 所以那几件事一件都不用重写：正在生成要挡、框里已有内容先问一句、正在回看旧版先关掉、
+         * 原附件联动、取消时把备份草稿还回去。
+         *
+         * 没有可编辑提问时不动草稿，只在发送框上说一句：`available` 通常已经把那一行藏起来了，
+         * 这一句是兜底 —— 菜单开着的时候可能刚好有人把最后一条提问编辑掉了。
+         */
+        const armLastPrompt = (sessionId: unknown): void => {
+          const target = lastPromptOf(sessionId)
+          const face = faces.get(sessionId)
+          if (target === undefined || face === undefined) {
+            composerFor(sessionId)?.notify('error', t('editMenuNothing'))
+            return
+          }
+          face.armSessionEdit({
+            seq: target.seq,
+            text: contentParts(target.blocks).text,
+            rolledBack: target.rolledBack,
+            attachments: armAttachments(target.blocks),
+          })
+        }
+
+        /**
+         * 把这一行挂上宿主的 `/` 指令面。为什么必须挂在这儿而不是让宿主目录里那条命令自己好看：
+         * 图标与本地化标题只有「一方命令的 definitionId」与「客户端贡献」两种来路
+         * （依据全部写在 `CommandUiLike` 那份声明上），而贡献不许与目录行同名 ——
+         * 于是 src/index.ts 里那条 `edit-message` 从宿主目录撤了，编辑改走 `POST /session-expand/edit`。
+         *
+         * `label` 与 `description` 每次开菜单都重新调用，所以中英界面各说各的，不必再并列两种语言。
+         * 名字与芯片的认领名是同一个（`EDIT_CLAIM_NAME`）：标题与名字不同字时宿主把名字并排显示当别名
+         * （ui-input-trigger/src/client/MenuView.tsx:186-189），中文界面读起来就是「编辑 edit」；
+         * 这一行落在宿主的「指令」段里（未列出的行按登记顺序收尾，见 presentation.ts:74-84），
+         * 与压缩、模型那些同一款式。
+         */
+        ctx.effect(() => (ctx.commandUi as CommandUiLike).register({
+          name: EDIT_CLAIM_NAME,
+          label: () => t('editMenuLabel'),
+          description: () => t('editMenuDescription'),
+          icon: IconEditOutlineRegular,
+          available: (session) => lastPromptOf(session.sessionId) !== undefined,
+          ui: {
+            kind: 'action',
+            run: (session) => { armLastPrompt(session.sessionId) },
+          },
+        }), 'session-expand: 菜单里的 /edit 那一行')
 
         /**
          * 挂上宿主的 `/` 补全通道：菜单里只在"这条会话正在编辑"时多一行，
@@ -2888,7 +3045,6 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           if (existing !== undefined) return existing
           const mode = createStore<EditMode | null>()
           const views = createStore<ViewSelection | null>()
-          const pending = createStore<OverwritePrompt | null>()
 
           /** 只在"第一次被我们接管"时备份：连续编辑几条不同消息也还的是用户最初那份草稿。 */
           const backupOf = (state: InputStateLike, seq: number): void => {
@@ -3073,10 +3229,8 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           }
 
           const face: EditFace = {
-            hooks: { editMode: mode, pendingOverwrite: pending, editView: views },
+            hooks: { editMode: mode, editView: views },
             armSessionEdit: (input) => {
-              // 编辑这条之前先把弹窗收掉，避免两个入口叠在一起。
-              pending.set(null)
               const composer = composerFor(sessionId)
               if (composer === undefined) return
               const state = composer.state.getSnapshot()
@@ -3084,7 +3238,6 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
                 composer.notify('error', t('sendBusy'))
                 return
               }
-              const ours = state.claim !== undefined && state.claim.name === EDIT_CLAIM_NAME
               const binding = ctx.sessions.binding(sessionId)
               let outcome: 'applied' | 'preserved' | 'blocked' = 'applied'
               try {
@@ -3100,12 +3253,10 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
                 return
               }
               if (outcome === 'preserved') {
-                if (!ours) {
-                  // 框里有内容：先问一句，不偷偷覆盖用户的草稿。这时发送框一个字都没被我们动过。
-                  pending.set({ input, replaced: state.draft })
-                  return
-                }
-                // 占着发送框的就是我们自己的编辑：换个目标不必再问，直接覆盖过去。
+                // 框里已经有一份正文：**直接覆盖，不再弹窗问**（用户定的口径）。
+                // 那份正文并没有丢：`replaceAndChip` 先把它备份进 `draftBackups`，点红色 ✕ 退出
+                // 编辑就原样还回去；只有"覆盖着发出去"才算真的换掉。
+                // 占着发送框的是我们自己的编辑还是用户的草稿，处理方式都一样，所以不必再判 `ours`。
                 replaceAndChip(input)
                 return
               }
@@ -3114,19 +3265,12 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
               chip(composer, input)
             },
             cancelSessionEdit: () => {
-              pending.set(null)
               const backup = draftBackups.get(sessionId)
               draftBackups.delete(sessionId)
               // 这次搬进宿主附件栏的附件也要作废：还草稿时会先把栏里现在的附件摘干净
               stagedAttachments.delete(sessionId)
               mode.set(null)
               restoreBackup(backup)
-            },
-            resolveOverwrite: (choice) => {
-              const prompt = pending.getSnapshot()
-              pending.set(null)
-              if (prompt === null || prompt === undefined || choice !== 'replace') return
-              replaceAndChip(prompt.input)
             },
             showSessionVersion: (at, version, reason) => {
               // 空原因 = 停在最新一版：不挡输入，也就不算"回看历史"。
@@ -3247,14 +3391,8 @@ button.dshsession-cancel svg { color: inherit; transform: rotate(45deg); }
           inject: faceFor,
         }, CancelButton)), 'session-expand: 发送框取消按钮')
 
-        // 覆盖确认弹窗：只有待发答案时才挂一份 body-portal 的 Modal，平时这一座位什么都不画。
-        ctx.effect(() => ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
-          name: 'conversation.input.overlay',
-          id: DIALOG_CELL_ID,
-          locale: NS,
-          inject: faceFor,
-        }, OverwriteDialog)), 'session-expand: 覆盖确认弹窗')
-        // 编辑态不再挂常驻面板：编辑器就是宿主的发送框，气泡那一行只留一个入口按钮。
+        // 编辑态不再挂任何面板或确认框：编辑器就是宿主的发送框，气泡那一行只留一个入口按钮；
+        // 框里已有正文时直接换成要编辑的那条提问（先备份，取消就还回去），不再打断一次询问。
 
         // —— 删除会话：菜单那一行长在宿主自己的会话「…」菜单里，确认框长在整帧浮层里。——
 

@@ -51,8 +51,9 @@ const hooksBlock = (() => {
 })()
 const hookNames = [...hooksBlock.matchAll(/([A-Za-z]\w*):\s*(?:mode|pending|views|store)\b/gu)]
   .map((match) => `use${(match[1] ?? '').charAt(0).toUpperCase()}${(match[1] ?? '').slice(1)}`)
-assert.ok(hookNames.includes('useEditMode') && hookNames.includes('usePendingOverwrite') && hookNames.includes('useEditView'),
-  `hooks 舱要给出编辑态、覆盖确认与版本视图三份可观察源，实为：${hookNames.join(', ')}`)
+// 覆盖确认弹窗已经去掉：那份"待确认"的可观察源不该再留着（三份变两份）。
+assert.ok(hookNames.includes('useEditMode') && hookNames.includes('useEditView') && hookNames.length === 2,
+  `hooks 舱只要编辑态与版本视图两份可观察源，实为：${hookNames.join(', ')}`)
 
 /**
  * 删除确认框那一处座位的注入面：**从声明读，不从字面量读**——那份成员少，写成对象简写时
@@ -156,11 +157,11 @@ test('固定名 hooks 舱的调用都带 selector（宿主绑定不接受空调�
   assert.match(source, /useProjection as \(key: string\)/u, '投影读数要走 keyed 家族的取键口径')
 })
 
-test('登记五处座位：用户行、取消按钮、覆盖确认、附件清单、删除确认', () => {
-  const registrations = [...source.matchAll(/ctx\.slots\.register\(\{([\s\S]*?)\}, (UserRow|CancelButton|OverwriteDialog|AttachmentDock|DeleteDialog)\)/gu)]
+test('登记四处座位：用户行、取消按钮、附件清单、删除确认', () => {
+  const registrations = [...source.matchAll(/ctx\.slots\.register\(\{([\s\S]*?)\}, (UserRow|CancelButton|AttachmentDock|DeleteDialog)\)/gu)]
   const names = registrations.map((match) => match[2]).sort()
-  assert.deepEqual(names, ['AttachmentDock', 'CancelButton', 'DeleteDialog', 'OverwriteDialog', 'UserRow'],
-    '这五处缺一不可：编辑入口、取消按钮、覆盖确认、发送框上方的附件清单、删除确认框')
+  assert.deepEqual(names, ['AttachmentDock', 'CancelButton', 'DeleteDialog', 'UserRow'],
+    '这四处缺一不可：编辑入口、取消按钮、发送框上方的附件清单、删除确认框')
   for (const match of registrations) {
     const options = match[1] ?? ''
     // 删除确认框不跟着会话走（它删的是"菜单里点中的那一条"），所以注入面是整页一份的 deleteFace。
@@ -197,10 +198,9 @@ test('登记五处座位：用户行、取消按钮、覆盖确认、附件清�
   assert.ok(!/inject\('conversation\.input\.(model|activity)'/u.test(source),
     '不许去抢宿主模型选择框 / activity 那两份 single 座位')
   assert.match(source, /portal: true/u, '常驻发送框里的提示要 portal 到 body（宿主对这一排的口径）')
-  // 弹窗：挂在 composer 卡片的浮层座位上，由宿主 Modal 自己 portal 到 body（常驻面板才会被卡片图层盖住）。
-  const dialog = registrations.find((match) => match[2] === 'OverwriteDialog')?.[1] ?? ''
-  assert.match(dialog, /name: 'conversation\.input\.overlay'/u, '覆盖确认要挂输入区浮层座位')
-  assert.match(dialog, /id: DIALOG_CELL_ID/u, 'list 座位按 id 定位格子，必须给出自己的 id')
+  // 覆盖确认去掉后，输入区浮层那一格不该还留着登记：框里有正文就直接覆盖，不再打断一次询问。
+  assert.ok(!/conversation\.input\.overlay/u.test(source),
+    '别再往宿主的输入区浮层座位挂编辑用的面板或确认框')
 })
 
 test('编辑就在宿主的发送框里：没有插件自己的 textarea，也不再有原地编辑气泡', () => {
@@ -220,7 +220,9 @@ test('编辑就在宿主的发送框里：没有插件自己的 textarea，也�
 
 test('编辑态只用宿主已有的 claim 事实与相位口径，不自造判据', () => {
   // 芯片的身份就是宿主 CommandClaim 的 name（contract/input.ts:40-55），token 里带记录序号。
-  assert.match(source, /const EDIT_CLAIM_NAME = 'edit-message'/u, '编辑态要靠宿主 claim 的 name 认')
+  // 认领名就是菜单里那一行的名字：宿主只把 claim.name 当认领方的身份用（画在芯片 DOM 上），
+  // 不去宿主目录里查有没有这条命令 —— 所以目录行撤走之后这一句照样成立。
+  assert.match(source, /const EDIT_CLAIM_NAME = 'edit'/u, '编辑态要靠宿主 claim 的 name 认')
   assert.match(source, /state\.claim[\s\S]{0,80}name === EDIT_CLAIM_NAME/u, '没有按宿主 claim 判编辑态')
   assert.match(source, /name !== EDIT_CLAIM_NAME && mode\.getSnapshot\(\) !== null/u,
     '芯片被删时要跟着宿主的相位退回清掉编辑态（见 machine.ts:99-104）')
@@ -548,36 +550,46 @@ test('删除的每一种拒绝码都有一句话：宿主半区只回码，话�
 })
 
 /**
- * 编辑这一路的本地化形状：命令出口只有一句 `text` 可回（宿主的 `CommandResult` 没有 code 这一项），
- * 所以它回一句**中英并列**；界面再把整句认回字典键、按当前界面语言说一遍。
- * 两边任何一边松掉，界面上要么贴双语、要么贴一句外语 —— 都要在这条里红。
+ * 编辑这一路的本地化形状：那条写路由的答复里**从来没有句子**，只有码
+ * （`src/edit-route.ts` 的回执里没有 text 这一栏）；界面按码取当前界面语言那一句，
+ * 取不到就说那句中性的话。从前"宿主半区拼一句中英并列、界面整句反查"那套已经退役
+ * （为什么退役写在 src/edit-route.ts 与 src/edit.ts 尾注），别再回去。
  */
-test('命令侧拒绝的话要过界面本地化：不许把中英并列那句原样贴给用户', async () => {
+test('拒绝的话由界面按码说：宿主半区不再攒句子，界面也不再整句反查', async () => {
   const editSource = await readFile(new URL('../src/edit.ts', import.meta.url), 'utf8')
-
-  // 宿主半区：十条拒绝集中成一份两份语言的表，回给宿主的是"中文 + 分隔 + 英文"那一串。
-  assert.match(editSource, /export const REFUSAL_COPY: Record<EditRefusalCode, RefusalCopy>/u,
-    '命令侧的拒绝文案要集中成一份中英两份的表，不许散回 switch 里')
-  assert.ok(editSource.includes('`${copy.zh}${REFUSAL_JOIN}${copy.en}`'),
-    '命令出口必须并列两种语言：手敲命令那条路上没有插件界面可翻译')
-  // 码表不许改回手写清单：文案的条数由 EditRefusalCode 这份 union 撑着（漏一条就是漏文案）。
-  const copyEntries = [...editSource.matchAll(/^ {2}([a-z_]+): \{\n {4}zh: '/gmu)].length
-  const declaredCodes = [...editSource
-    .slice(0, editSource.indexOf('/** 拒绝结果。'))
-    .matchAll(/^\s*\| '([a-z_]+)'$/gmu)].length
-  assert.equal(copyEntries, declaredCodes, 'REFUSAL_COPY 的条数与 EditRefusalCode 的码数不再相等')
-  assert.ok(copyEntries >= 10, `文案表缩水了：只有 ${String(copyEntries)} 条`)
-
-  // 界面：回执过 localizeRefusal，不再把命令出口那句直接贴出去。
-  assert.ok(source.includes("text: localizeRefusal(execution.result.text ?? t('editFailed'))"),
-    '编辑失败那句话要由界面按当前语言说，而不是原样贴命令出口那句')
-  assert.match(source, /const key = REFUSAL_KEYS_BY_TEXT\[raw\.trim\(\)\]/u, '整句要认回字典键')
-  assert.ok(source.includes("return value === '' || value === key ? raw : value"),
-    '字典给不出这句话时退回原文：宁可贴一句外语，也不把键名或自造的话贴上去')
-  assert.match(source, /if \(sentences\.length > 1\) map\[sentences\.join\(REFUSAL_JOIN\)\] = key/u,
-    '中英并列那一整串也要认得，否则界面上就还是双语')
+  assert.doesNotMatch(editSource, /^export (?:const|function) (?:REFUSAL_COPY|REFUSAL_JOIN|refusalText|successText)\b/gmu,
+    '宿主半区还留着一份文案：那边只该回码')
+  // 界面：回执按码查键，认不出来的码落到中性话，绝不把键名或自造的话贴上去。
+  assert.match(source, /const key = REFUSAL_KEYS_BY_CODE\[code\]/u, '码要认回字典键')
+  assert.ok(source.includes("if (key === undefined) return t('commandUnresolved')"),
+    '认不出的码说那句中性的「没送出去」')
+  assert.ok(source.includes("return value === '' || value === key ? t('editFailed') : value"),
+    '字典缺这一句时退回那句中性的失败，不要把键名贴到界面上')
   assert.ok(source.indexOf('const REFUSAL_KEYS:') > source.indexOf('const DICT'),
-    '反查表只能在字典建好之后拼，建早了读到的是空表')
+    '码表只能在字典建好之后拼，建早了读到的是空表')
+  // 提交那条路：走 fetch，不再走宿主的 commands.execute。
+  assert.match(source, /await fetch\(EDIT_ROUTE, \{\n\s*method: 'POST'/u, '编辑要 POST 给宿主半区那条写路由')
+  assert.doesNotMatch(source, /ctx\.remote\.commands\.execute/u, '浏览器半区不该再跑宿主命令')
+})
+
+/**
+ * 菜单里那一行「编辑 edit」的全部依据都在 `CommandUiLike` 那份声明上：图标与本地化标题
+ * 只有「一方 definitionId」或「客户端贡献」两种来路，第三方目录行拿不到。这一条钉住
+ * 注册形状 —— 少了图标就成不了"与别人一样"，名字撞了宿主的贡献整个 `/` 菜单开不出来。
+ */
+test('菜单那一行是注册进宿主指令面的贡献：名字、图标、两份文案、可用性都在形状上', () => {
+  assert.match(source, /ctx\.commandUi as CommandUiLike\)\.register\(\{\n {10}name: EDIT_CLAIM_NAME,/u,
+    '那一行要走 ctx.commandUi.register，名字与芯片的认领名同一个')
+  assert.match(source, /icon: IconEditOutlineRegular,/u, '图标要用宿主官方那枚编辑字形，不自造')
+  assert.match(source, /label: \(\) => t\('editMenuLabel'\)/u, '标题每次开菜单重读，才能跟着界面语言走')
+  assert.match(source, /description: \(\) => t\('editMenuDescription'\)/u, '右侧说明同理')
+  assert.match(source, /available: \(session\) => lastPromptOf\(session\.sessionId\) !== undefined/u,
+    '没有可编辑的提问时那一行就该整个不出现')
+  assert.match(source, /kind: 'action'/u, '选中就是进编辑态：不吃参数、不提交任何东西')
+  assert.match(source, /armSessionEdit: \(input\) =>/u, '点它走的是行上那颗「编辑」按钮同一条 arm')
+  // 手敲那条路的拼法清单：新拼法与旧拼法都要认，别把写进文档的拼法一脚踢掉。
+  assert.match(source, /const EDIT_SPELLINGS: readonly string\[\] = \['\/edit', '\/edit-message'\]/u,
+    '两种拼法都要认，且都归我们的补全源兜')
 })
 
 /**

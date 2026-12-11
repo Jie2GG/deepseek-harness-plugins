@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session Expand",
-    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. It also adds Delete session to the session menu: even the one this window has open goes, together with the subagent sessions it spawned, while sessions forked from it (side chats included) are untouched. A Sessions page in Settings lists them all — search by name, filter by archive state, archive or open one, and delete several at once through that same delete implementation.",
+    "description": "Edits a message you already sent: the new text takes the original message's place, everything after it leaves the live conversation, and the model answers again from that point. Typing `/` in the send box shows an Edit row carrying DSH's own edit glyph and a localized title; accepting it edits the last message you sent — exactly what that message's own Edit button does. It also adds Delete session to the session menu: even the one this window has open goes, together with the subagent sessions it spawned, while sessions forked from it (side chats included) are untouched. A Sessions page in Settings lists them all — search by name, filter by archive state, archive or open one, and delete several at once through that same delete implementation. Manual compaction survives closing the browser too: /compact answers right away and the run finishes on the server, with the history DSH itself wrote.",
     "detail": "docs/DETAIL.md"
   }
 }

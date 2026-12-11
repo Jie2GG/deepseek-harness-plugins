@@ -11,21 +11,23 @@ import { fileURLToPath } from 'node:url'
 const root = new URL('../', import.meta.url)
 const source = await readFile(new URL('src/client.ts', root), 'utf8')
 const editSource = await readFile(new URL('src/edit.ts', root), 'utf8')
+const routeSource = await readFile(new URL('src/edit-route.ts', root), 'utf8')
 const pkg = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
 
 /** 组件里用到的文案键。 */
 const used = new Set([...source.matchAll(/\bt\('([A-Za-z]\w*)'/gu)].map((match) => match[1] ?? ''))
 
 /**
- * 命令侧那十条拒绝的文案是**运行时按整句认回来再动态 `t(key)`** 的，源码里没有 `t('editReason…')`
- * 这一写死的样子，所以上面那条静态正则看不见它们。把清单里点过名的键一起算作"用到"。
+ * 那十五句拒绝说明是按码**在运行时**取的（`refusalTextForCode` 里 `t(key)` 是动态的），
+ * 源码里没有 `t('editReason…')` 这一写死的样子，所以上面那条静态正则看不见它们。
+ * 把两份清单里点过名的键一起算作"用到"。
  */
-const refusalKeysBlock = source.slice(
-  source.indexOf('const REFUSAL_KEYS:'),
-  source.indexOf('const REFUSAL_KEYS_BY_TEXT:'),
-)
-assert.ok(refusalKeysBlock.length > 0, '找不到拒绝文案的键清单 REFUSAL_KEYS')
-for (const match of refusalKeysBlock.matchAll(/'([A-Za-z]\w*)'/gu)) used.add(match[1] ?? '')
+ const refusalKeysBlock = source.slice(
+   source.indexOf('const REFUSAL_KEYS:'),
+   source.indexOf('const REFUSAL_KEYS_BY_CODE:'),
+ )
+ assert.ok(refusalKeysBlock.length > 0, '找不到拒绝文案的键清单 REFUSAL_KEYS')
+ for (const match of refusalKeysBlock.matchAll(/'([A-Za-z]\w*)'/gu)) used.add(match[1] ?? '')
 
 const dictStart = source.indexOf('const DICT')
 const dictEnd = source.indexOf('/** 插件自己的样式')
@@ -115,9 +117,12 @@ test('样式只用宿主主题变量，不写死颜色', () => {
     '那颗的 ✕ 要用官方加号转 45°，转动写在插件样式里')
   // 压过宿主官方 Button 的样式靠选择器多一个元素名，不靠 !important 硬压。
   assert.ok(!cssCode.includes('!important'), '插件样式不该用 !important 压宿主')
-  // 弹窗预览的字号要跟随设置里的字号偏好，别写死 14px。
-  assert.match(css, /\.dshsession-dialog-text \{[^}]*font-size: var\(--dsh-content-font-size/u,
-    '弹窗正文字号要用宿主内容字号变量')
+  // 行上的次要文字（时间、清单标题、计数）字号要跟随设置里的字号偏好，别写死。
+  // —— 从前这三行盯的是覆盖确认弹窗的预览字号；那台弹窗已去掉，口径挪到仍在的那些行上。
+  assert.match(css, /\.dshsession-time \{[^}]*font-size: var\(--dsh-content-font-size-secondary/u,
+    '行动条上的时间字号要用宿主内容字号变量')
+  assert.match(css, /\.dshsession-stepper-count \{[^}]*font-size: var\(--dsh-content-font-size-secondary/u,
+    '版本切换器的计数也用宿主内容字号变量')
   // 删除确认框那两颗与那行原因：口径照宿主自己那台「删除工作目录」弹窗（描边按钮 + 主题错误色），
   // 不自配色、也不加 !important（上面那条已经管住）。
   assert.match(css, /\.dshsession-delete-action:not\(:disabled\) \{ color: var\(--dsw-alias-state-error-primary\)/u,
@@ -182,34 +187,54 @@ function refusalKeyOf(code) {
   return `editReason${tail}`
 }
 
+/** `src/edit-route.ts` 那份码表：宿主半区回给浏览器的全部可能码，顺序就是清单的顺序。 */
+const routeCodes = (() => {
+  const open = routeSource.indexOf('= [', routeSource.indexOf('export const EDIT_ROUTE_CODES'))
+  assert.ok(open > 0, '找不到 EDIT_ROUTE_CODES 那份清单')
+  const block = routeSource.slice(open, routeSource.indexOf(']', open))
+  return [...block.matchAll(/'([a-z_]+)'/gu)].map((match) => match[1] ?? '')
+})()
+
 /**
- * 命令出口与界面各存一份同样的话（宿主半区手上没有语言读数，只能并列回显；界面那份走字典按
- * 当前语言说）。两份一旦漂了字，界面就认不回那句、只能贴双语 —— 所以逐字钉在这里。
- * 码表也不手写：从 `EditRefusalCode` 的 union 里取，早先那种手写清单漏一条照样绿的坑不再踩。
+ * 编辑被拒的那几句话：**只有界面这一份**。宿主半区回的是码，句子在这里按当前界面语言取，
+ * 所以不再需要"两处逐字同步"那套中英并列的写法（退役的理由写在 src/edit-route.ts 与 src/edit.ts 尾注）。
+ * 码表不手写：从 `src/edit-route.ts` 的 `EDIT_ROUTE_CODES` 里取，那种手写清单漏一条照样绿的坑不再踩。
  */
-test('编辑被拒的十句话：宿主半区与界面字典逐字一致，并列用的分隔也一致', () => {
-  const union = editSource.slice(
-    editSource.indexOf('export type EditRefusalCode'),
-    editSource.indexOf('/** 拒绝结果。'),
-  )
-  const codes = [...union.matchAll(/^\s*\| '([a-z_]+)'$/gmu)].map((match) => match[1] ?? '')
-  assert.equal(codes.length, 10, `拒绝码清单变了：${codes.join(', ')}`)
+test('编辑被拒的每一句都在字典里两份齐着，码表与键表按位对齐', () => {
+  assert.equal(routeCodes.length, 15, `路由的码表变了：${routeCodes.join(', ')}`)
+  assert.equal(new Set(routeCodes).size, routeCodes.length, '同一个码不该出现两次')
 
-  const copies = [...editSource.matchAll(/^ {2}([a-z_]+): \{\n {4}zh: '([^']*)',\n {4}en: '([^']*)',\n {2}\},/gmu)]
-    .map((match) => ({ code: match[1] ?? '', zh: match[2] ?? '', en: match[3] ?? '' }))
-  assert.deepEqual(copies.map((copy) => copy.code), codes, 'REFUSAL_COPY 必须与 EditRefusalCode 一字不差对齐')
-
-  for (const copy of copies) {
-    const key = refusalKeyOf(copy.code)
+  for (const code of routeCodes) {
+    const key = refusalKeyOf(code)
     assert.ok(zhKeys.has(key) && enKeys.has(key), `字典缺这一条拒绝的文案：${key}`)
-    assert.deepEqual(valuesOf(key), [copy.zh, copy.en],
-      `${key}：界面字典与 src/edit.ts 的 REFUSAL_COPY 不再逐字相同（改一处要改两处）`)
-    assert.ok(!copy.zh.includes('**') && !copy.en.includes('**'), `${key}：宿主弹窗按文字渲染`)
+    assert.equal(valuesOf(key).length, 2, `${key}：中英两份都要在`)
+    const [zh, en] = valuesOf(key)
+    assert.ok(/[\u4e00-\u9fff]/u.test(zh), `${key}：第一份要是中文`)
+    assert.ok(!/[\u4e00-\u9fff]/u.test(en), `${key}：第二份不能有汉字，否则英文界面读到的是中文`)
   }
 
-  const joinOf = (text) => (text.match(/const REFUSAL_JOIN = '([^']*)'/u) ?? [])[1] ?? null
-  assert.equal(joinOf(editSource), ' / ', '命令出口并列两句用的分隔')
-  assert.equal(joinOf(source), joinOf(editSource), '界面整句反查的分隔必须与宿主半区同一个，否则认不回那句')
+  // 这一侧那份抄写必须与宿主半区一字不差、顺序一致：按下标换成键，错一位就说错话。
+  const listStart = source.indexOf('= [', source.indexOf('const EDIT_ROUTE_CODE_LIST'))
+  assert.ok(listStart > 0, '找不到 src/client.ts 里那份码的抄写')
+  const clientList = source.slice(listStart, source.indexOf(']', listStart))
+  assert.deepEqual([...clientList.matchAll(/'([a-z_]+)'/gu)].map((match) => match[1] ?? ''), routeCodes,
+    'src/client.ts 里那份码的抄写与 src/edit-route.ts 的 EDIT_ROUTE_CODES 不再一致')
+  const keysStart = source.indexOf('= [', source.indexOf('const REFUSAL_KEYS:'))
+  assert.ok(keysStart > 0, '找不到 src/client.ts 里那份键表')
+  const keyList = source.slice(keysStart, source.indexOf(']', keysStart))
+  assert.deepEqual([...keyList.matchAll(/'([A-Za-z]\w*)'/gu)].map((match) => match[1] ?? ''),
+    routeCodes.map(refusalKeyOf), '键表与码表按位对不上：某个码会说不出话')
+})
+
+test('中英并列那套退役了：宿主半区只回码，界面不再整句反查', () => {
+  // 那几个名字**允许**留在解释性的注释里（退役的来由就写在那儿），要钉的是别再有一份**声明**。
+  assert.doesNotMatch(editSource, /^export (?:const|function|interface) (?:REFUSAL_COPY|REFUSAL_JOIN|refusalText|successText|RefusalCopy)\b/gmu,
+    'src/edit.ts 还留着一份并列文案的声明：那边只该回码')
+  assert.doesNotMatch(source, /^\s*const (?:REFUSAL_KEYS_BY_TEXT|localizeRefusal|REFUSAL_JOIN)\b/gmu,
+    '界面还在按整句反查语言：那是命令通道时代的写法')
+  // 别再给这条路径攒一句现成的话：回执里多一个 text 字段，就会与字典漂字、界面上出现双语或错话。
+  assert.doesNotMatch(routeSource, /readonly text\??:/u,
+    'src/edit-route.ts 的回执里不该有 text 这一栏：回给浏览器的只有码')
 })
 
 test('invalid_keep 那句要说准：空清单合法、不写才是全部保留', () => {

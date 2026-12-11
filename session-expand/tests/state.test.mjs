@@ -349,3 +349,68 @@ test('正文与非文本块的拆分口径：编辑不会把图片弄丢', () =>
   assert.equal(nonTextBlocksOf(blocks).length, 1)
   assert.equal(nonTextBlocksOf(blocks)[0].type, 'image')
 })
+
+// —— 读数里的「最后一条真人提问」：它是 `/edit` 那条菜单行的默认目标，也是那行能否出现的判据 ——
+
+test('默认目标是最后一条真人提问，正文与时间都取它自己', () => {
+  assert.deepEqual(
+    viewOf(baseLog()).lastPrompt,
+    { seq: 5, blocks: [{ type: 'text', text: 'C' }], time: 1_005 },
+  )
+})
+
+test('编辑过之后：默认目标换成站在会话里那条替换版，正文是改后的字', () => {
+  const view = viewOf(editB(baseLog()))
+  assert.deepEqual(view.nodes, [0, 1, 2, 7], 'B 的原消息与它之后的都退出了')
+  assert.deepEqual(
+    view.lastPrompt,
+    // 号用**位置号** 3（原消息那条），正文取站在会话里的最新一版：界面上那一行的身份、
+    // 行上那颗「编辑」按钮送出的 token，用的都是这个号，两处数字才一致。
+    { seq: 3, blocks: [{ type: "text", text: "B'" }], time: 1_007 },
+    "替换版的正文既不在 human 表里、也不在 statuses 的键下（那张表的键是被顶掉的原消息）",
+  )
+})
+
+test('同一条连改两次：默认目标是最新那一版，不是最初那条也不是上一版', () => {
+  let state = editB(baseLog())
+  state = foldEvent(state, assistant(8, 'model B first try'))
+  state = editB(state, 'B second', 7, 8, 9)
+  const view = viewOf(state)
+  assert.deepEqual(view.nodes, [0, 1, 2, 9])
+  assert.deepEqual(
+    view.lastPrompt,
+    // 连改两次：号仍是这条提问的位置号（3），正文是第二次改完那一版
+    { seq: 3, blocks: [{ type: 'text', text: 'B second' }], time: 1_009 },
+  )
+})
+
+test('压缩把末尾提问折掉之后：默认目标退回还活着的那条提问', () => {
+  const state = foldEvent(baseLog(), {
+    type: 'user/message',
+    seq: 7,
+    time: 1_007,
+    data: {
+      id: 'checkpoint',
+      role: 'user',
+      source: { kind: 'compact-checkpoint', compactionId: 'c1' },
+      content: [{ type: 'text', text: 'summary' }],
+    },
+    surfaceOp: { op: 'replace', startSeq: 3, endSeq: 6 },
+    sourceEventSeqs: [3, 4, 5, 6],
+  })
+  assert.deepEqual(
+    viewOf(state).lastPrompt,
+    { seq: 1, blocks: [{ type: 'text', text: 'A' }], time: 1_001 },
+    '压缩摘要是一条用户轮消息但不算真人提问，不能被当默认目标',
+  )
+})
+
+test('没有真人提问时可编辑目标是 null：菜单里那一行就不该出现', () => {
+  assert.equal(viewOf(EMPTY_STATE).lastPrompt, null)
+  assert.equal(viewOf(foldEvent(EMPTY_STATE, system(0, 'prompt'))).lastPrompt, null)
+  // 空正文的续写与注入上下文都长得像用户轮，但都不是真人提问
+  let state = foldEvent(EMPTY_STATE, system(0, 'prompt'))
+  state = foldEvent(state, user(1, { text: '', kind: 'retry', blocks: [] }))
+  state = foldEvent(state, user(2, { text: 'runtime context', kind: 'runtime-context' }))
+  assert.equal(viewOf(state).lastPrompt, null)
+})

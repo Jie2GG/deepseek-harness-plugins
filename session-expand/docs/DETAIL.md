@@ -23,9 +23,10 @@ This plugin adds one small thing to a conversation: **you can edit a message you
    simply turned 45° (a plus becomes a cross) and drawn in red, with the same spacing as everything
    else in that row. It removes this edit from the send box and puts back whatever you had typed
    there before.
-5. If the send box already held something when you pressed Edit, a confirmation dialog appears first.
-   It shows both the prompt you are about to edit and the draft that would be replaced, and offers
-   only **Replace** or **Cancel** — Cancel changes nothing at all.
+5. If the send box already held text when you pressed Edit, there is **no confirmation step**: the
+   prompt takes its place right away. What you had typed is kept as a backup first, so pressing the
+   red ✕ puts it back — attachments and your own `@` references included. Only sending the edit
+   actually replaces your text.
 
 What happens once you send it:
 
@@ -96,7 +97,8 @@ For example: given `you A → model A → you B → model B → you C → model 
 - Images and files you **add** in the send box still become attachments of the edited message
   (DSH stores them), counted separately from that list.
 - If you toggle nothing, the attachments the original message had are **all kept** (by durable
-  reference, never re-uploaded) — and calling `/edit-message` without a keep list works the same way.
+  reference, never re-uploaded) — and typing `/edit {…}` by hand (the older `/edit-message {…}` spelling
+  still works too) without a keep list works the same way.
 - Dropping an attachment only stops **this new record** from referencing it: the earlier version in the
   log still shows the image, and the replacement record does not grow a second copy of it. DSH does not
   reclaim unreferenced objects today, but a future retention policy could clean them up, so do not count
@@ -218,6 +220,55 @@ Changing a filter or the search clears the selection, so you never delete someth
 With nothing ticked, “Delete selected” is disabled, so you cannot start an empty run; this page only
 manages sessions themselves — it never rewrites the content of a session.
 
+## Manual compaction survives closing the browser
+
+`/compact` turns older conversation history into one summary. **With this plugin installed you can close
+the browser right after pressing it**: the command waits **at most half a second** and then settles — for
+a run that needs the model that line reads **「正在压缩上下文」** (compacting context) — the **one and only**
+sentence the plugin writes itself. Without it the card would fall back to DSH's own “Completed”, which
+talks about the command settling, not about the history being compacted. When the server finishes the run
+the card switches by itself to DSH's own localized
+“Compacted N history items (~M tokens)”. Closing the tab, reloading the page, or opening this session from
+another device will not interrupt it. Answers DSH already settles within that half second are handed back
+in DSH's own words (for example `No compactable history yet.` when there is nothing worth compacting),
+so you are never left with only a status line.
+
+Why it used to need care: this DSH binds the command to **the browser request that started it** and does
+not answer until the whole compaction (including one model call that writes the summary) is done. So
+closing the page cancelled the run: no history was compacted, the tokens spent on that summary call were
+wasted, and the conversation kept a record that said it failed. Sending a message never behaved like that
+(a prompt is only *admitted*, so generation is immune to disconnects) — manual compaction was the one
+thing left hanging on the connection.
+
+- **For a run that takes the model, how much it saved is still DSH’s own story**: the compaction and its
+  result live in the session log,
+  and the compaction card in the conversation shows them the way DSH itself draws it. The plugin neither
+  invents another card nor reimplements compaction — which history is replaced, how the summary is
+  written and stored is all still the host’s own code.
+- **To stop this run**: press stop (DSH cancels the background task) or leave the session. What changes is
+  that **closing the browser is no longer a way to cancel it** — that is exactly the behaviour this fixes.
+- **Pressing it again while a run is going** is refused on the spot with DSH’s own busy sentence copied
+  character for character (`Compaction is unavailable because this process has an active compaction, or
+  the agent is not idle.`). DSH already merges “a compaction is already running” and “this turn is still
+  open” into that one sentence, so the plugin uses exactly that one and puts which guard fired into the
+  DSH log. You never queue two runs, and a turn that is generating is never compacted mid-flight.
+- **The three refusals are DSH’s own words; the plugin writes exactly one status line**: a bad argument →
+  DSH’s `Usage: /compact (no arguments)`; a compaction that cannot start right now → DSH’s busy sentence;
+  a host handler that throws → the thrown reason, verbatim. When DSH settles inside that half second its
+  `CommandResult` is handed over untouched (including the summary event it points the card at). The only
+  sentence the plugin authors is 「正在压缩上下文」, used at the moment the run goes to the background and
+  the command settles — without it that line would show DSH’s fallback word “Completed”, which reads as if
+  the history were already compacted. Why not write more? DSH has no server-side notion of the interface
+  language, a command hands back one plain string that goes into the session log, and the interface never
+  translates that stored text — every extra sentence means picking a language for it, so the plugin writes
+  the single necessary one. The command’s catalogue description, the localized entry (label, icon) in the
+  completion menu and
+  the Chinese alias `/压缩` stay exactly as they were without the plugin — that entry is drawn in your
+  interface language by DSH itself, keyed by the host’s own command identity, which this layer copies.
+- This is **a patch for the current DSH release**: without this plugin a disconnect still kills the run.
+  Once DSH offers “keep running when the client leaves”, the plugin drops this layer and `/compact`
+  goes back to the host’s own implementation.
+
 ## What you will see
 
 - An edited message grows a **version stepper** to the left of its timestamp: `< 2/2 >`
@@ -232,11 +283,16 @@ manages sessions themselves — it never rewrites the content of a session.
   first**, because an edit always replaces the newest one.
 - Looking back is only looking: it changes neither the conversation nor what the model sees, which
   always uses the newest version.
-- After an edit the conversation holds no extra housekeeping rows. DSH writes two records that every
-  edit needs (the command trace and the follow-up record that wakes the model); this plugin hides
-  **its own** two rows from the view, so you never see `edit-message …` or
-  “Requested continuation”. The records stay in the session journal, and if you disable or uninstall
-  this plugin those two rows show up again.
+  - Typing `/` in the send box (or pressing the `+` beside it) shows one row named 编辑 / Edit with an
+    official edit glyph on its left and “Edit the last message you sent in this session” on its right.
+    Accepting it starts editing the **last** message you sent — exactly what that message's own Edit
+    button does. While the session holds no prompt of yours, the row is not offered at all.
+- After an edit the conversation holds no extra housekeeping rows. Editing no longer registers as a DSH
+  command, so the log gains **no command trace row** at all; only the follow-up record that wakes the
+  model brings a “Requested continuation” row, which this plugin hides from the view. Sessions edited
+  **before** this change still had the old `edit-message …` row, and it stays hidden there too.
+  The records themselves stay in the session journal, and if you disable or uninstall this plugin
+  those rows show up again.
 - Hiding only ever touches this plugin's own two rows: the row you get from pressing DSH's own
   Continue button, and command records such as `/goal` or `/compact`, still show normally.
   When an edit **fails**, its command row stays as feedback, and the send box shows the reason —
@@ -276,11 +332,11 @@ carries one bilingual sentence. Two situations then differ, on purpose:
 
 - Editing from the interface (press Edit, then send): the plugin recognises that sentence and repeats
   it in your interface language only, never both languages.
-- Typing `/edit-message …` into the send box by hand: no plugin interface is involved on that path, so
-  the conversation keeps the bilingual sentence, readable to both languages.
-  One caveat, stated up front: that row renders in DSH's own command-row style and gets ellipsized when
-  it is too wide (the screenshot from this round shows exactly that), so both languages are not always
-  visible at a glance — the whole sentence stays in the session journal and is never dropped.
+- Typing `/edit {…}` — or the older `/edit-message {…}` — into the send box by hand: the plugin claims
+  both spellings itself and submits through the same route, so a refusal is still spoken in **your
+  interface language**, and the conversation gains no command-trace row. On the previous path that line
+  was DSH's own command row carrying one bilingual sentence (ellipsized when too wide); that row is
+  simply gone now — a failure is stated once, above the send box, and nothing is written to the journal.
 
 ## How counts work
 

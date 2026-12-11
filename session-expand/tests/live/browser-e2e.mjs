@@ -7,7 +7,8 @@
  * 上一版这一步是在气泡里长插件自己的编辑框；这一版交给宿主发送框，所以浏览器层要证明的是：
  * 1. 宿主的芯片真的贴上了（发送框里有那枚命令芯片原子块，不是纯文本；中文界面写 `/编辑#序号`）；
  * 2. 取消按钮坐在**发送键左侧**、颜色用宿主主题的错误色，点它能把用户的原草稿还回去；
- * 3. 发送框里已有内容时**先弹宿主的确认框**，取消不动草稿、覆盖才动；
+ * 3. 发送框里已有正文时点「编辑」**直接换成要编辑的那条提问**（不弹确认打断），
+ *    那份正文先进备份，点红色 ✕ 退出编辑就原样还回来；
  * 4. `/`、`@` 补全在编辑态下仍归宿主管（选中的引用直接落进发送框），
  *    菜单位置也不需插件插手（旧的锚定代码已随气泡编辑器一起下线）；
  * 5. 点编辑后这条提问自带的附件要**像初次发送那样长在 DSH 发送框内部的附件栏里**：图片走宿主
@@ -409,55 +410,39 @@ try {
   check('没在编辑时：发送框上方不该有那一排（清单只在编辑这条时出现）', (await dockState()).present === false,
     JSON.stringify(await dockState()))
 
-  // ---- 发送框里已有内容：先弹宿主的确认框，不偷偷覆盖用户的草稿 ----
+  // ---- 发送框里已有正文：点「编辑」**直接换成要编辑的那条提问**，不再弹窗问一句。
+  // 那份正文不是丢了：插件先把它备份进 draftBackups，点红色 ✕ 退出编辑就原样还回来。
   await editor.click()
   await page.keyboard.type(DRAFT)
   await page.click('[data-dshsession-action="edit"]')
-  if (!await step('发送框里已有草稿：弹出覆盖确认', (t) => page.waitForSelector('[data-dshsession-preview="edit"]', { timeout: t }), 15_000)) throw new Error('no dialog')
-  const dirty = await composerChrome()
-  const dialog = await page.evaluate(() => {
-    const card = document.querySelector('[role="dialog"]') ?? document.querySelector('[aria-modal="true"]')
-    const hit = (label) => Array.from(document.querySelectorAll('button')).some((el) => (el.textContent ?? '').trim() === label)
-    return {
-      chrome: card !== null,
-      editing: document.querySelector('[data-dshsession-preview="edit"]')?.textContent ?? '',
-      draftSide: document.querySelector('[data-dshsession-preview="draft"]')?.textContent ?? '',
-      replace: hit('覆盖') || hit('Replace'),
-      keep: hit('取消') || hit('Cancel'),
-    }
-  })
-  check('确认框是宿主那个 Modal（有对话框角色与遮罩）', dialog.chrome, JSON.stringify(dialog))
-  check('确认框把两边内容都写清楚了：要编辑的提问 / 将被替换的草稿',
-    dialog.editing.includes(QUESTION.slice(0, 8)) && dialog.draftSide.includes(DRAFT),
-  `编辑：${dialog.editing.slice(0, 40)}｜草稿：${dialog.draftSide.slice(0, 40)}`)
-  check('确认框有「覆盖」和「取消」两个按钮', dialog.replace && dialog.keep, JSON.stringify(dialog))
-  check('弹窗出现时发送框一个字都没被动', dirty.draft === DRAFT && dirty.cancel === null,
-    `发送框：${JSON.stringify(dirty.draft)}`)
-  await shoot('overwrite-dialog')
-
-  await page.getByRole('button', { name: /取消|Cancel/u }).last().click()
-  if (!await step('点取消：确认框收起，草稿仍在', (t) => page.waitForSelector('[data-dshsession-preview="edit"]', { state: 'detached', timeout: t }), 10_000)) throw new Error('dialog stuck')
-  const kept = await composerChrome()
-  check('点取消后用户的草稿原样留着', kept.draft === DRAFT && kept.cancel === null, `发送框：${JSON.stringify(kept.draft)}`)
-  check('只在问要不要覆盖、还没进编辑：清单不该先长出来', (await dockState()).present === false,
-    JSON.stringify(await dockState()))
-
-  // 再来一次，这回覆盖：发送框被换成「芯片 + 这条提问」。
-  await page.click('[data-dshsession-action="edit"]')
-  await page.waitForSelector('[data-dshsession-preview="edit"]', { timeout: 15_000 })
-  await page.click('[data-dshsession-action="overwrite-replace"]')
-  if (!await step('点覆盖：编辑芯片贴进发送框', (t) => page.waitForSelector('[data-dshsession-action="cancel-edit"]', { timeout: t }), 15_000)) throw new Error('no chip')
+  if (!await step('框里已有正文时点「编辑」：直接进编辑态（红色 ✕ 上屏）', (t) => page.waitForSelector('[data-dshsession-action="cancel-edit"]', { timeout: t }), 15_000)) throw new Error('no chip')
+  const dialogsNow = await page.evaluate(() => Array.from(
+    document.querySelectorAll('[role="dialog"], [aria-modal="true"]'),
+  ).filter((el) => el.offsetParent !== null).map((el) => String(el.textContent ?? '').replace(/\s+/gu, ' ').trim().slice(0, 80)))
+  check('覆盖确认整个去掉了：点「编辑」之后界面上不弹任何对话框', dialogsNow.length === 0, JSON.stringify(dialogsNow))
   const armed = await composerChrome()
   const armedRows = await rowChrome()
+  check('框里那份正文被直接换成要编辑的提问（行首 token + 正文）',
+    armed.draft !== null && armed.draft.includes(QUESTION)
+    && TOKEN_HEAD.test(String(armed.draft ?? '').trim().split(/\s+/u)[0] ?? ''),
+  `发送框：${String(armed.draft)?.slice(0, 60)}`)
   check('覆盖后发送框里是宿主的命令芯片（原子块，不是纯文本）',
     armed.chips.some((chip) => TOKEN_HEAD.test(chip)), `芯片：${JSON.stringify(armed.chips)}`)
   check('这台实例是中文界面，那枚标记就该显示 /编辑#序号（不是英文那一串）',
     armed.chips.some((chip) => TOKEN_HEAD_ZH.test(chip)), `芯片：${JSON.stringify(armed.chips)}`)
-  check('发送框正文是「token + 这条提问」',
-    armed.draft !== null && armed.draft.includes(QUESTION)
-    && TOKEN_HEAD.test(String(armed.draft ?? '').trim().split(/\s+/u)[0] ?? ''),
-  `发送框：${String(armed.draft)?.slice(0, 60)}`)
   check('正在编辑这条的用户行把编辑按钮点亮', armedRows.lit === 1, `点亮 ${String(armedRows.lit)} 条`)
+  await shoot('overwrite-direct')
+  // 取消一下：用户原来那份正文要原样回来，这是"直接覆盖不丢东西"的凭据。
+  await page.click('[data-dshsession-action="cancel-edit"]')
+  if (!await step('点取消：还回用户原来那份正文', (t) => page.waitForFunction(
+    (want) => String(document.querySelector('[data-composer-card] [contenteditable]')?.innerText ?? '').trim() === want,
+    DRAFT, { timeout: t }), 10_000)) throw new Error('draft not restored')
+  const kept = await composerChrome()
+  check('取消编辑：还回用户编辑前那份草稿，并已退出编辑态', kept.draft === DRAFT && kept.cancel === null,
+    `发送框：${JSON.stringify(kept.draft)}`)
+  // 再点一次「编辑」回到正在编辑的状态，后面那些核对（附件搬栏、发送、版本切换）照旧。
+  await page.click('[data-dshsession-action="edit"]')
+  if (!await step('再点一次「编辑」：又直接进编辑态', (t) => page.waitForSelector('[data-dshsession-action="cancel-edit"]', { timeout: t }), 15_000)) throw new Error('re-arm failed')
 
   // 这一轮修掉的 bug 要现场证据：已经在编辑态里**再点一次「编辑」**，正文一个字都不能少。
   // 宿主的"换正文"是异步落地的，插件原先照字面 token 长度去顶行首，而那一刻行首还是上一枚
@@ -465,10 +450,6 @@ try {
   const beforeReArm = await composerChrome()
   await page.click('[data-dshsession-action="edit"]')
   await page.waitForTimeout(1_200)
-  if (await page.$('[data-dshsession-action="overwrite-replace"]') !== null) {
-    await page.click('[data-dshsession-action="overwrite-replace"]')
-    await page.waitForTimeout(1_200)
-  }
   if (!await step('重复点「编辑」之后还在编辑态（红色 ✕ 仍在）', (t) => page.waitForSelector('[data-dshsession-action="cancel-edit"]', { timeout: t }), 15_000)) throw new Error('re-arm lost the edit')
   const afterReArm = await composerChrome()
   check('重复点「编辑」不吃正文：发送框里那一行前后一模一样',
@@ -568,8 +549,11 @@ try {
   await page.click('[data-dshsession-action="edit"]')
   if (!await step('空发送框直接进编辑态', (t) => page.waitForSelector('[data-dshsession-action="cancel-edit"]', { timeout: t }), 15_000)) throw new Error('no arm')
   const ready = await composerChrome()
-  check('空框进编辑：没有再弹确认', await page.$('[data-dshsession-preview="edit"]') === null && ready.chips.length >= 1,
-    `芯片 ${JSON.stringify(ready.chips)}`)
+  const emptyArmDialogs = await page.evaluate(() => Array.from(
+    document.querySelectorAll('[role="dialog"], [aria-modal="true"]'),
+  ).filter((el) => el.offsetParent !== null).length)
+  check('空框进编辑：一路不问，芯片当场贴上', emptyArmDialogs === 0 && ready.chips.length >= 1,
+    `对话框 ${String(emptyArmDialogs)} 个｜芯片 ${JSON.stringify(ready.chips)}`)
 
   // ---- 编辑态下宿主的补全照常可用：打 `@` 选一个文件引用，直接落进发送框 ----
   try {
@@ -715,20 +699,25 @@ try {
     return { found: true, visible: rows.some((el) => window.getComputedStyle(el).display !== 'none') }
   }, flowKind)
 
-  // 用户提的两行提示：命令行「edit-message …」与「已请求继续生成」。记录仍留在日志里，界面不再显示。
+  // 从前这里要收起两行：命令留痕「edit-message …」与「已请求继续生成」的续跑回执。
+  // 编辑改走插件自己那条写路由之后，**新日志里不再有那一行命令留痕**（不登记命令，宿主就不写那对
+  // `command/run`/`command/done`）；续写那一行仍是宿主唤醒模型的必然产物，照旧按身份键点名收起。
   const commandRow = await kindVisible('command')
   const triggerRow = await kindVisible('turn-trigger')
-  check('命令行不再显示（记录还在日志里，只是界面点名收起）',
-    commandRow.found && !commandRow.visible, JSON.stringify(commandRow))
-  check('「已请求继续生成」那一行也不再显示',
+  check('编辑不再产生「edit-message」那一行命令留痕：界面上根本没有这一行',
+    !commandRow.visible, JSON.stringify(commandRow))
+  check('「已请求继续生成」那一行仍被点名收起（记录留在日志里，只是界面不显示）',
     triggerRow.found && !triggerRow.visible, JSON.stringify(triggerRow))
-  check('点名隐藏用的是宿主挂在行上的身份键，并限定在本会话', await page.evaluate(() => {
+  check('点名隐藏用的是宿主挂在行上的身份键，并且一律限定在本会话', await page.evaluate((hadCommandRow) => {
     const css = Array.from(document.querySelectorAll('style[data-dshsession-style]'))
       .map((el) => el.textContent ?? '').join('\n')
     const commandRule = /\[data-conversation-session="[^"]+"\]\s*\[data-chat-node-key="7:command[^"]*"\]/u.test(css)
     const wakeRule = /\[data-conversation-session="[^"]+"\]\s*\[data-chat-node-key="13:input-message[^"]*"\]/u.test(css)
-    return commandRule && wakeRule
-  }))
+    // 命令行那一条**可以没有**：这条会话是本轮新做的编辑，宿主根本没写那对记录。
+    // 但界面上真有那么一行（旧会话里躺着历史留痕）时，规则必须在，而且要带会话作用域限定 ——
+    // 不能把别人的 /goal、/compact 留痕一起吃掉。续写那一行每轮编辑都该有规则。
+    return wakeRule && (!hadCommandRow || commandRule)
+  }, commandRow.found))
 
   /**
    * 含某段文本的对话行是否可见：被本插件收起的行 display 为 none。
@@ -939,39 +928,171 @@ try {
     await page.keyboard.press('Delete')
   }
 
-  // 手敲命令那一条路：没有插件界面参与翻译，界面上留下的就该是命令出口那句**中英并列**，
-  // 两种语言的人都读得懂；而它不再把合法的空清单 [] 说成"非空"要求。
-  // （从界面上点「编辑」那一路的单语显示由离线渲染层钉：那里替身的 t() 会说当前语言那一句。）
-  // 两条都判那一行的**整行文本**，不判视觉宽度：宿主把这条命令行按自身宽度省略号截断
-  // （本轮截图实测只显示到中文那半句），所以"两种语言一次看全"不是这里的判据，截图只当目视材料。
+  // —— 这一轮的主角：`/` 菜单里那一行「编辑 edit」——
+  // 从前它是宿主目录里的一条命令：名字裸着、没有图标、说明是一句成品字符串，跟别的行不一样。
+  // 图标与本地化标题只有「一方命令的 definitionId」与「客户端贡献」两种来路（依据写在
+  // src/edit-route.ts 头注与 src/client.ts 的 CommandUiLike 声明里），所以这一行改由浏览器注册，
+  // 宿主目录里那条 `edit-message` 撤走：目录里只要还留一行，菜单就不可能"只有一行"。
+  /** 打开发送框的 `/` 菜单、按 `query` 筛一遍，把每一行的文字与"有没有图标"读出来。 */
+  const slashRowsFor = async (query) => {
+    const editor = await page.$('[data-composer-card] [contenteditable="true"]')
+    if (editor === null) return []
+    await page.keyboard.press('Control+A')
+    await page.keyboard.press('Delete')
+    await editor.click()
+    await page.keyboard.type(query)
+    try {
+      await page.waitForFunction((want) => Array.from(document.querySelectorAll('[role="listbox"]'))
+        .filter((el) => el.getBoundingClientRect().height > 0)
+        .some((el) => String(el.textContent ?? '').toLowerCase().includes(String(want).toLowerCase().slice(0, 3))), query, { timeout: 15_000 })
+    } catch { /* 让断言去报现场 */ }
+    const rows = await page.evaluate(() => {
+      const boxes = Array.from(document.querySelectorAll('[role="listbox"]'))
+        .filter((el) => el.getBoundingClientRect().height > 0)
+      const found = []
+      for (const box of boxes) {
+        for (const el of box.querySelectorAll('li, [role="option"], [role="menuitem"]')) {
+          if (el.offsetParent === null) continue
+          const text = String(el.textContent ?? '').replace(/\s+/gu, ' ').trim()
+          if (text === '' || text.length > 240) continue
+          found.push({ text, glyph: el.querySelector('svg') !== null })
+        }
+      }
+      return [...new Map(found.map((row) => [row.text, row])).values()]
+    })
+    return rows
+  }
+  // 基线：宿主一方那行（压缩）在同一套探针下看得见图标 —— 说明"读得出图标"这件事本身成立。
+  const menuHostRows = await slashRowsFor('/comp')
+  const menuCompactRow = menuHostRows.find((row) => /compact|压缩/iu.test(row.text)) ?? null
+  const editRows = await slashRowsFor('/ed')
+  await shoot('menu-edit-row')
+  const ourRows = editRows.filter((row) => /edit|编辑/iu.test(row.text))
+  check('菜单里编辑相关只有一行：目录里那条裸的 edit-message 不再出现',
+    ourRows.length === 1 && !editRows.some((row) => row.text.includes('edit-message')),
+    `候选 ${String(editRows.length)} 行：${JSON.stringify(editRows.map((row) => row.text))}`)
+  check('那一行带宿主官方图标，与宿主自己那行同款（基线：压缩那行也有图标）',
+    ourRows.length === 1 && ourRows[0].glyph === true
+    && menuCompactRow !== null && menuCompactRow.glyph === true,
+    `我们的行 glyph=${String(ourRows[0]?.glyph)}｜基线 glyph=${String(menuCompactRow?.glyph)}`)
+  check('那一行的标题是本地化的「编辑」，名字 edit 并排当别名，右侧是新的说明',
+    ourRows.length === 1 && ourRows[0].text.includes('编辑') && /edit/iu.test(ourRows[0].text)
+    && ourRows[0].text.includes('修改本会话中用户发送的消息'),
+    ourRows[0]?.text?.slice(0, 160) ?? '(没这一行)')
+
+  // 选中那一行 = 默认挑中**最后一条**用户发送的消息。
+  //
+  // 采纳必须用**真实点击**：宿主那一行本身就是 `<button role="option">`，而采纳挂在 **mousedown** 上
+  // （`ui-input-trigger/src/client/MenuView.tsx:170-173`，注释写明「mousedown, not click: the textarea
+  // keeps focus」）。两件事都在真机上踩过：DOM 的 `el.click()` 只派发 click，打不中挂 mousedown 的那一层
+  // （发送框干干净净，白等 10 秒）；键盘 Enter 也不行 —— 菜单刚打开时高亮还是空的（`highlight` 要等
+  // mousemove 或 ↓ 才落进行），那时回车就是"发一条消息"，于是 `/ed` 被当提问发了出去，模型开始回答，
+  // 后面那次对照点击又被"正在生成"挡掉。Playwright 的 click 按 mousedown → mouseup → click 派发，
+  // 正是用户那一握。
+  let menuDraft = ''
+  let menuPickError = ''
+  try {
+    await page.locator('[role="option"]', { hasText: '修改本会话中用户发送的消息' }).first()
+      .click({ timeout: 8_000 })
+    await page.waitForSelector('[data-dshsession-action="cancel-edit"]', { timeout: 10_000 })
+    menuDraft = String((await composerChrome()).draft ?? '').replace(/\s+/gu, ' ').trim()
+  } catch (error) {
+    menuPickError = error instanceof Error ? error.message : String(error)
+  }
+  check('选中那一行就进了编辑态：发送框上是宿主的芯片、正文是那条提问',
+    menuDraft !== '' && TOKEN_HEAD_ZH.test(menuDraft.split(' ')[0] ?? ''),
+    `发送框：${menuDraft.slice(0, 80)}${menuPickError === '' ? '' : `｜${menuPickError.slice(0, 90)}`}`)
+  // 对照：取消一次并把发送框清干净，再点界面上**最后一条**用户行的「编辑」按钮，
+  // 两份草稿应当一模一样 —— 这就是"那一行默认挑最后一条提问"的现场证据。
+  const cancelAfterMenu = await page.$('[data-dshsession-action="cancel-edit"]')
+  if (cancelAfterMenu !== null) await cancelAfterMenu.click().catch(() => undefined)
+  await page.waitForTimeout(500)
+  await page.keyboard.press('Control+A')
+  await page.keyboard.press('Delete')
+  // 万一上面那一下没采纳成、把查询词 `/ed` 当成消息发了出去，这一轮还在跑时编辑会被守卫挡掉
+  // （回 `busy`）。先等这一轮收完，再做对照 —— 报出来的才是"没进编辑态"，不是"正在生成"。
+  try {
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll(
+      '[data-chat-flow-kind="turn-process"], [data-chat-flow-kind="assistant-step"], [data-chat-flow-kind="turn-tail"]',
+    )).some((el) => /深度求索中|生成中|请求中|Thinking/iu.test(String(el.textContent ?? ''))), null, { timeout: 120_000 })
+  } catch { /* 让对照那条断言去说现场 */ }
+  // 先把对话滚到底：宿主的长列表会卸载视口外的行，不滚的话 `.last()` 捞到的是**此刻挂载着**的
+  // 某一行（实测捞到 seq 8，看着像菜单那行挑错了目标，其实是对照捞错了行）。
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await page.evaluate(() => {
+      const scroller = document.querySelector('#main-scroll')
+      if (scroller !== null) scroller.scrollTop = scroller.scrollHeight
+    })
+    await page.waitForTimeout(500)
+  }
+  // 再把每条提问都切回**最新那一版**：停在回看旧版时，屏里挂着的就是那一版的行（实测屏里只剩 seq 8，
+  // 而此刻有效会话里站着的是它的替换版 seq 20 —— 那就成了比"旧版 vs 最新版"，而不是比目标挑没挑对）。
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const clicked = await page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('[data-dshsession-action="next"]'))
+        .filter((el) => el.offsetParent !== null)
+      for (const el of buttons) el.click()
+      return buttons.length
+    })
+    if (clicked === 0) break
+    await page.waitForTimeout(400)
+  }
+  // 对照对象取**屏里挂着的提问行各自的记录序号**：宿主会卸载视口外的行，按 DOM 顺序捞"最后一条"
+  // 会捞错（实测滚到底之后屏里也只剩一条早期提问行，看着像菜单那行挑错了目标），所以本插件把
+  // 自己那一行改的是第几条写在行上（`.dshsession-row[data-dshsession-seq]`），这里按序号点名。
+  // 「复用行上那颗「编辑」按钮同一条 arm」由离线渲染层逐条钉（tests/client-render.test.mjs）。
+  const mountedPromptRows = await page.evaluate(() => Array.from(
+    document.querySelectorAll('.dshsession-row[data-dshsession-seq]'),
+  ).filter((el) => el.offsetParent !== null)
+    .map((el) => Number(el.getAttribute('data-dshsession-seq')))
+    .filter((value) => Number.isSafeInteger(value)))
+  const draftSeq = Number((menuDraft.match(/#(\d+)/u) ?? [])[1] ?? '-1')
+  const liveLastSeq = mountedPromptRows.length === 0 ? -1 : Math.max(...mountedPromptRows)
+  check('菜单那一行的默认目标就是最后一条用户消息：草稿点名的序号是屏里最大那条提问',
+    liveLastSeq >= 0 && draftSeq === liveLastSeq,
+    `草稿 seq=${String(draftSeq)}｜屏里的提问行 seq=${JSON.stringify(mountedPromptRows)}`)
+  const cancelBack = await page.$('[data-dshsession-action="cancel-edit"]')
+  if (cancelBack !== null) await cancelBack.click().catch(() => undefined)
+  await page.waitForTimeout(400)
+  await page.keyboard.press('Control+A')
+  await page.keyboard.press('Delete')
+
+  // 手敲那两种拼法现在都归我们的补全源兜（宿主目录里没这条命令了）：`/edit {json}` 与旧拼法
+  // `/edit-message {json}`。被拒时那边**只回码**，界面上说的是当前语言那一句通知条，
+  // 并且日志里不再多出一行命令留痕 —— 从前那条路是宿主把中英并列那句记进流水账的。
   const handEditor = await page.$('[data-composer-card] [contenteditable="true"]')
-  let handRow = ''
+  let handNotice = ''
+  let handRowsBefore = 0
+  let handRowsAfter = 0
   if (handEditor !== null) {
     await handEditor.click()
+    const commandRows = () => page.evaluate(() => Array.from(
+      document.querySelectorAll('[data-chat-flow-kind="command"]'),
+    ).filter((el) => el.offsetParent !== null).length)
+    handRowsBefore = await commandRows()
     await page.keyboard.type('/edit-message {"seq":8,"text":"手敲一条清单形状不对的编辑","keepAttachments":"all"}')
     const handSend = await page.$('[data-composer-card] button[class*="primary"]')
     if (handSend !== null) await handSend.click()
-    try {
-      await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-conversation-session] *'))
-        .some((el) => el.childElementCount === 0 && el.offsetParent !== null
-          && (el.textContent ?? '').includes('keepAttachments')), null, { timeout: 20_000 })
-      handRow = await page.evaluate(() => {
-        const leaves = Array.from(document.querySelectorAll('[data-conversation-session] *'))
-          .filter((el) => el.childElementCount === 0 && el.offsetParent !== null
-            && (el.textContent ?? '').includes('keepAttachments'))
-          .map((el) => String(el.textContent ?? '').replace(/\s+/gu, ' ').trim())
-        return leaves.length > 0 ? (leaves[leaves.length - 1] ?? '') : ''
-      })
-    } catch { /* 下面两条断言会报现场 */ }
+    // 通知条是宿主的 Toast，会自己收走，所以要早点问。这一份与下面删除那节用的 waitNotice 同一个写法，
+    // 那份定义在更下面（这里先用会撞 TDZ），所以就地探一次。
+    const deadline = Date.now() + 12_000
+    for (;;) {
+      const body = await page.evaluate(() => String(document.body?.innerText ?? ''))
+      const hit = body.replace(/\s+/gu, ' ').match(/要写成附件 id 的数组/u)
+      if (hit !== null && hit !== undefined) { handNotice = '要写成附件 id 的数组'; break }
+      if (Date.now() > deadline) break
+      await new Promise((resolve) => { setTimeout(resolve, 400) })
+    }
+    await page.waitForTimeout(800)
+    handRowsAfter = await commandRows()
     await shoot('hand-typed-refusal')
     await page.keyboard.press('Control+A')
     await page.keyboard.press('Delete')
   }
-  check('手敲命令被拒时界面上留的是中英并列那一句（这条路没有插件界面翻译）',
-    handRow.includes('要写成附件 id 的数组') && handRow.includes('must be an array of attachment ids'),
-  handRow === '' ? '界面上找不到那一行' : handRow.slice(0, 220))
-  check('那句拒绝不再把合法的空清单说成非法（不提"非空"）',
-    handRow !== '' && !handRow.includes('非空') && !/non-empty/iu.test(handRow), handRow.slice(0, 160))
+  check('手敲旧拼法也被认领并送出去：被拒时界面说的是当前语言那一句（按码翻出来的）',
+    handNotice !== '', handNotice === '' ? '等了一圈没见到那句说明' : handNotice)
+  check('被拒不再往日志里添一行命令留痕：宿主目录里根本没这条命令了',
+    handRowsAfter === handRowsBefore, `命令行 ${String(handRowsBefore)} → ${String(handRowsAfter)} 条`)
 
 // —— 删除会话：菜单那一行、确认框、删正看着的那条要跳走、删别家不要跳 ——
   /** 当前这条会话的 id：宿主把会话 id 标在会话区根上（本插件的样式也用它限定作用域）。 */
@@ -1258,6 +1379,9 @@ try {
       forkStillThere.has === true, JSON.stringify(forkStillThere))
     // 总数怎么算：跳过去新建的那条空白会话**也算一行**（宿主 startSession 自己的行为），
     // 所以要把它单独排除再比，否则会被看成"少删了一条没生效"。
+    // 先等被删那条真从侧栏消失再数：清单是插件调宿主 `sessions.refresh()` 之后异步刷新的，
+    // 抢在刷新之前数会把"还没刷"看成"没删掉"（实测这一条就是这么红的）。
+    await waitRowGone(currentSession, 15_000)
     const rowsAfterParentDelete = (await idsOfRows()).filter((id) => id !== jumpedTo)
     check('这一趟只少了正看着的那一条（排除跳转新建的空白会话之后）',
       rowsAfterParentDelete.length === rowsBeforeParentDelete.total - 1
@@ -1625,16 +1749,34 @@ try {
     && panel.rows.every((row) => row.name.length > 0)
     && panel.rows.some((row) => !idShape.test(row.name)),
     panel === null ? '没渲染' : panel.rows.slice(0, 3).map((row) => row.name).join(' ⏯ ').slice(0, 90))
-  const named = (panel?.rows ?? []).find((row) => row.name !== '' && !idShape.test(row.name))
-  const firstName = named?.name.slice(0, 3) ?? (panel?.rows[0]?.name ?? '')
+  // 取词不能随手切三个字符：这台测试机上前几轮验收留下的会话名字常常同头
+  // （都叫「要求回…」），那样"筛完要变少"根本不可能成立 —— 真机就红过一次。
+  // 做法：按台账现在的过滤口径（名字 includes）挑一个**恰好只剩一行**的前缀，从整名往短试；
+  // 一份都挑不出（所有行同名）时只断"筛出来的就是该匹配的那些"，不硬要求变少。
+  const namesBefore = (panel?.rows ?? []).map((row) => row.name).filter((name) => name !== '')
   const rowsBeforeSearch = panel?.rows.length ?? 0
+  const uniqueAt = (value) => namesBefore.filter((name) => name.includes(value)).length === 1
+  // 优先用真名字（不是 id 退化的那种）来验"按看得见的名字筛"这件事
+  const pool = namesBefore.filter((name) => !idShape.test(name))
+  const candidates = pool.length > 0 ? pool : namesBefore
+  let firstName = candidates[0] ?? ''
+  for (const name of candidates) {
+    for (const size of [name.length, 8, 5, 3]) {
+      const slice = name.slice(0, size)
+      if (slice !== '' && uniqueAt(slice)) { firstName = slice; break }
+    }
+    if (uniqueAt(firstName)) break
+  }
+  const wantMatches = namesBefore.filter((name) => name.includes(firstName)).length
   const typed = firstName === '' ? false : await typeSearch(firstName)
   panel = await panelRead()
   check('搜索框里打字就按那一行看得见的名字筛（不匹配 id 与目录）',
     typed && panel !== null && panel.rows.length > 0
     && panel.rows.every((row) => row.name.includes(firstName))
-    && (named === undefined || rowsBeforeSearch <= 1 || panel.rows.length < rowsBeforeSearch),
-    `填了「${firstName}」｜${String(rowsBeforeSearch)} 行 → ${String(panel?.rows.length ?? 0)} 行`)
+    && panel.rows.length === wantMatches
+    && (!uniqueAt(firstName) || wantMatches < rowsBeforeSearch || rowsBeforeSearch <= 1),
+    `填了「${firstName}」｜应留 ${String(wantMatches)} 行 → 实留 ${String(panel?.rows.length ?? 0)} 行`
+    + `（筛前共 ${String(rowsBeforeSearch)} 行）`)
   await typeSearch('不存在的会话名 zzq')
   panel = await panelRead()
   check('搜不出来时说"没有匹配的会话"，不画一张空表当结论',
@@ -1812,9 +1954,290 @@ try {
     const close = dialog?.querySelector('button')
     close?.click()
   })
+  // 面板里第一颗按钮未必是那枚关闭（宿主那一壳的按钮顺序不是我们的契约），所以再按一次 Esc，
+  // 并等这层模态真的从 DOM 里退掉 —— 遮罩还在的话，后面要点发送框的那一段会整段卡住（真机踩过）。
+  await page.keyboard.press('Escape')
+  let settingsClosed = false
+  try {
+    await page.waitForSelector('[data-shortcut-modal="settings"]', { state: 'detached', timeout: 15_000 })
+    settingsClosed = true
+  } catch { /* 下面那条如实报 */ }
   await settle(700)
+  check('关掉设置面板把这层模态真的退掉了（遮罩还压着就没法再点发送框）', settingsClosed,
+    settingsClosed ? '模态已从 DOM 里撤掉' : '等了 15 秒这层模态还在')
   check('关掉设置面板后回到原来那条会话（这一节不改视图）', (await viewedId()) === viewNow,
     `${viewNow.slice(0, 22)}… → ${(await viewedId()).slice(0, 22)}…`)
+
+
+  // —— 手动压缩：把页面关掉，这一趟还得跑完（本插件顶掉了宿主的 /compact，只换了取消信号）——
+  // 接口层钉的是"命令只等一眼、不等一整趟"，这一段钉的是"页面真死过一次之后这一趟仍在、并且压完了"。
+  // 命令**从页面里发**，不靠键盘敲：敲 '/' 会拉起宿主的补全菜单，这时候按 Enter 是"采纳菜单那一条"，
+  // 命令根本交不出去（真机连着两轮都卡在那儿，日志里连 command/run 都没有）。
+  const compactTarget = await viewedId()
+  /** 从页面里直接问宿主要这条会话的事件账（与界面上看到的是同一份）。 */
+  const compactEvents = (id) => page.evaluate(async (want) => {
+    const response = await fetch('/api/session/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: 'e2e-compact-events-' + Math.random().toString(36).slice(2, 8),
+        method: 'session/events',
+        payload: { args: { request: { address: { kind: 'session', sessionId: want }, maxMessages: 500 } } },
+      }),
+    })
+    const message = await response.json().catch(() => null)
+    const value = message?.result?.value ?? message?.value ?? null
+    const list = Array.isArray(value?.events) ? value.events : (Array.isArray(value?.records) ? value.records : [])
+    return list.map((item) => item?.event ?? item)
+      .filter((event) => event !== null && typeof event === 'object')
+      .map((event) => ({
+        type: String(event.type ?? ''),
+        seq: Number(event.seq ?? 0),
+        name: String(event.data?.name ?? ''),
+        commandId: String(event.data?.sourceCommandId ?? event.data?.commandId ?? ''),
+        kind: typeof event.data?.kind === 'string' ? event.data.kind : '',
+        text: typeof event.data?.text === 'string' ? event.data.text : '',
+        error: typeof event.data?.error === 'string' ? event.data.error : '',
+        shadowed: Array.isArray(event.data?.shadowedSeqs) ? event.data.shadowedSeqs.length : 0,
+        tokens: Number(event.data?.shadowedTokenCount ?? 0),
+      }))
+  }, id)
+  /** 界面上那张压缩卡有几张（宿主把这一条节点画成 manual-compaction）。 */
+  const compactCards = () => page.evaluate(
+    () => document.querySelectorAll('[data-chat-flow-kind="manual-compaction"]').length,
+  )
+  /** 在发送框里打字并交出去（这一版只用来垫问答，纯文字不带 '/'，不会被补全菜单吃掉）。 */
+  const sendLine = async (text) => {
+    try {
+      await page.locator('[data-composer-card] [contenteditable="true"]').first().click({ timeout: 20_000 })
+    } catch {
+      const focused = await page.evaluate(() => {
+        const editor = document.querySelector('[data-composer-card] [contenteditable="true"]')
+        if (editor === null) return false
+        editor.focus()
+        return true
+      })
+      if (!focused) return false
+    }
+    await page.keyboard.type(text)
+    await page.locator('[data-composer-card] button[class*="primary"]').first().click({ timeout: 10_000 })
+    return true
+  }
+  /**
+   * 这一轮收完了没：用宿主权威的 `session/state.running`，不按界面上的文字猜。
+   * （之前用"有没有非空的助手行 + 没有'深度求索中'"来判，会把**上一轮**的回答算成这一轮的，
+   * 于是在下一轮还没收完时就按了 /compact —— 结果被本插件的忙线守卫当场拒掉，
+   * 看着像压缩坏了，其实是判据不准。）
+   */
+  const turnIdle = async (id, ms = 180_000) => {
+    const deadline = Date.now() + ms
+    for (;;) {
+      const state = await page.evaluate(async (want) => {
+        const response = await fetch('/api/session/state', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            type: 'client-request',
+            rpcId: 'e2e-compact-state-' + Math.random().toString(36).slice(2, 8),
+            method: 'session/state',
+            payload: { args: { request: { sessionId: want } } },
+          }),
+        })
+        const message = await response.json().catch(() => null)
+        const value = message?.result?.value ?? message?.value ?? null
+        return typeof value?.running === 'boolean' ? value.running : null
+      }, id)
+      if (state === false) return true
+      if (Date.now() > deadline) return false
+      await settle(2_000)
+    }
+  }
+  // 先垫两轮问答：只发过一句言的会话可能"没东西可压"，那样这一趟压根不会开张，也就演不出关页。
+  let seeded = 0
+  for (const round of ['再问一次：只回答两个字：收到', '第三次问：只回答两个字：明白']) {
+    if (!await sendLine(round)) break
+    if (await turnIdle(compactTarget)) seeded += 1
+  }
+  check('先给这条会话垫了问答，历史够压（不然这一趟压根不会开张）', seeded > 0, `收完 ${String(seeded)} 轮`)
+  const runBefore = new Set((await compactEvents(compactTarget))
+    .filter((event) => event.type === 'command/run' && event.name === 'compact').map((event) => event.seq))
+  const cardsBefore = await compactCards()
+  // 这条 fetch 跑在页面里：下面 page.reload() 一发生，浏览器就把它的连接掐了 ——
+  // 这正是"用户在压缩进行中关掉浏览器"的形状（此刻 compaction/start 已落账、回执还没回，
+  // 因为处理器只等 1.2 秒；按宿主原来的绑法，这一刻 abort 就把整趟取消了）。
+  const fired = compactTarget === '' ? Promise.resolve({ status: 0, text: '' }) : page.evaluate(async (id) => {
+    const response = await fetch('/api/commands/execute', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: 'e2e-compact-fire-' + Math.random().toString(36).slice(2, 8),
+        method: 'commands/execute',
+        payload: { args: { agentId: id, line: '/compact', submittedAttachments: [] } },
+      }),
+    })
+    return { status: response.status, text: await response.text().catch(() => '') }
+  }, compactTarget)
+  void fired.catch(() => undefined)   // 被 reload 掐掉之后别冒成未处理的拒绝
+  let compactId = ''
+  if (compactTarget !== '') {
+    const deadline = Date.now() + 30_000
+    for (;;) {
+      const fresh = (await compactEvents(compactTarget)).find((event) => event.type === 'command/run'
+        && event.name === 'compact' && !runBefore.has(event.seq))
+      if (fresh !== undefined) { compactId = fresh.commandId; break }
+      if (Date.now() > deadline) break
+      await settle(1_500)
+    }
+  }
+  check('这次 /compact 进了 handler（日志里新写下一条 command/run）', compactId !== '', compactId)
+  // 等到这一趟真的开张（compaction/start 落账）再动手关页面：那才是"压缩进行中关浏览器"。
+  let compactStart
+  if (compactId !== '') {
+    const deadline = Date.now() + 30_000
+    for (;;) {
+      compactStart = (await compactEvents(compactTarget)).find((event) => event.type === 'compaction/start'
+        && event.commandId === compactId)
+      if (compactStart !== undefined || Date.now() > deadline) break
+      await settle(1_500)
+    }
+  }
+  if (compactStart === undefined) {
+    // 别猜原因：把这次的当场回执原话贴出来（"没得压"、忙线这些都在模型调用之前就有答案）。
+    const receipt = compactId === '' ? undefined
+      : (await compactEvents(compactTarget)).find((event) => event.type === 'command/done'
+        && event.commandId === compactId)
+    const why = compactId === ''
+      ? '命令没进 handler（上面那条已说明），演不出"压缩进行中关页面"'
+      : `进了 handler 但这一趟没开张；当场回执：kind="${receipt?.kind ?? '?'}" text="${(receipt?.text ?? '（没读到回执）').replace(/\s+/gu, ' ').slice(0, 140)}"`
+    check('这一趟进到压缩中途了（compaction/start 落账），才把页面关掉', false, why)
+    for (const name of [
+      '中文别名 /压缩 还被认成 compact 这条第一方命令（照搬身份没把别名打断）',
+      '别名那条走的是同一条规则：还在压就当场拒（那句忙线话与原版一字不差）',
+      '交给后台那一瞬那一行写的是「正在压缩上下文」，不是「已完成」也还不是结果卡',
+      '页面死过一次之后这一趟照样压完（这次的 compaction/end 出现且不带 error）',
+      '命令留痕没把这一趟说成丢了：要么当场 success，要么虽被那场赛跑写成 error、那一趟仍压完',
+      '这一趟真的让位了一段历史（不是空转）',
+      '重开界面之后这次压缩在界面上留了一张卡（结果落在日志里，不靠那条请求活着）',
+    ]) check(name, false, '上面那条已说明：这一趟没开张，当场没得核对')
+  } else {
+    // 顺带验一条「照搬 definitionId」换来的能力：宿主的中文别名 `/压缩` 还得能用。
+    // 客户端是按 definitionId 认这条第一方命令的（packages/interaction/commands/src/builtin.ts:43-48
+    // 的结果交给 packages/client/ui-commands/src/client/resolution.ts:13），遮蔽那份要是不带这个身份，
+    // `/压缩` 就不被当成命令、会当普通消息发给模型 —— 原版不会这样，那是遮蔽层自己的回归。
+    // 挑在这个时刻按：这一趟还在后台跑，别名那条会被按会话记账的忙线判据当场拒，
+    // 既省一次摘要调用，又能从新落下的一条 command/run 看出它**被解析成了 compact**。
+    const aliasBefore = new Set((await compactEvents(compactTarget))
+      .filter((event) => event.type === 'command/run' && event.name === 'compact').map((event) => event.seq))
+    await sendLine('/压缩')
+    let aliasRun
+    let aliasDeadline = Date.now() + 30_000
+    for (;;) {
+      aliasRun = (await compactEvents(compactTarget)).find((event) => event.type === 'command/run'
+        && event.name === 'compact' && !aliasBefore.has(event.seq))
+      if (aliasRun !== undefined || Date.now() > aliasDeadline) break
+      await settle(1_500)
+    }
+    check('中文别名 /压缩 还被认成 compact 这条第一方命令（照搬身份没把别名打断）',
+      aliasRun !== undefined,
+      aliasRun === undefined ? '按下去之后没多出一条 name=compact 的 command/run（多半是没被当成命令）' : `seq=${String(aliasRun.seq)}`)
+    if (aliasRun !== undefined) {
+      let aliasDone
+      aliasDeadline = Date.now() + 30_000
+      for (;;) {
+        aliasDone = (await compactEvents(compactTarget)).find((event) => event.type === 'command/done'
+          && event.commandId === aliasRun.commandId)
+        if (aliasDone !== undefined || Date.now() > aliasDeadline) break
+        await settle(1_500)
+      }
+      // 拒的那句就是宿主 :30 的原文（插件不再自写、也不再并列中文）。它同时说明这一趟没排第二回，
+      // 摘要调用一次都没多烧。
+      check('别名那条走的是同一条规则：还在压就当场拒（那句忙线话与原版一字不差）',
+        aliasDone?.kind === 'error'
+        && String(aliasDone?.text ?? '')
+          === 'Compaction is unavailable because this process has an active compaction, or the agent is not idle.',
+        `kind="${String(aliasDone?.kind ?? '?')}" text="${String(aliasDone?.text ?? '（没读到回执）').replace(/\s+/gu, ' ').slice(0, 90)}"`)
+    } else {
+      check('别名那条走的是同一条规则：还在压就当场拒（那句忙线话与原版一字不差）', false, '上面那条已说明：别名压根没进 handler')
+    }
+    // 状态话的现场证据：**这一次**那一行显的是「正在压缩上下文」——既不是宿主那个读起来像压完了的
+    // 兜底词「已完成」，也还不是结果卡「已压缩 N 条…」（那要等替换记录落地，reload 之后那条核对）。
+    // 必须按命令 id 点名那一张卡（宿主把节点身份写在 `data-chat-node-key` 上，
+    // packages/client/ui-chat/src/client/chat/ChatNodeSeat.tsx:167）：刚才按 `/压缩` 那一下也画了一张卡，
+    // 抓"最后一张"会抓到它那句忙线话 —— 真机就这么红过一次。
+    let compactRowText = ''
+    const rowDeadline = Date.now() + 20_000
+    for (;;) {
+      compactRowText = await page.evaluate((want) => {
+        const card = document.querySelector(`[data-chat-node-key*="${String(want)}"]`)
+        if (card === null) return ''
+        return String(card.textContent ?? '').replace(/\s+/gu, ' ').trim()
+      }, compactId)
+      if (compactRowText.includes('正在压缩上下文') || Date.now() > rowDeadline) break
+      await settle(1_500)
+    }
+    check('交给后台那一瞬那一行写的是「正在压缩上下文」，不是「已完成」也还不是结果卡',
+      compactRowText.includes('正在压缩上下文')
+      && !/已完成|已压缩\s*\d+\s*条/u.test(compactRowText),
+      compactRowText === '' ? `按命令 id ${String(compactId).slice(0, 24)} 没找到那张卡` : compactRowText.slice(0, 120))
+    // 命门就在这一步：把整个页面关掉重开。这条在飞的请求随之死掉 ——
+    // 按宿主原来的绑法，它就在这条连接上 abort，整趟被当场取消、写摘要那次调用的 token 白花。
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const killed = await fired.then((value) => ({ threw: false, ...value }), (error) => ({
+      threw: true, reason: error instanceof Error ? error.message : String(error),
+    }))
+    console.log(`· 页面在压缩进行中关掉：那条请求${killed.threw ? `没回来（${String(killed.reason).slice(0, 60)}）` : `HTTP ${String(killed.status)}`}`)
+    let compactReopened = false
+    try {
+      await page.waitForSelector('[data-composer-card]', { timeout: 60_000 })
+      compactReopened = true
+    } catch { /* 下面那条如实报 */ }
+    check('关掉页面之后界面还能回到这条会话', compactReopened, compactTarget.slice(0, 60))
+    if (compactReopened) {
+      if ((await viewedId()) !== compactTarget) {
+        // 宿主没把视图停在原来那条上：自己点侧栏那一行回去（用的还是宿主挂的公开钩子）。
+        await page.evaluate((want) => {
+          const row = document.querySelector(`[data-row-key="session:${String(want)}"]`)
+          if (row !== null) row.click()
+        }, compactTarget)
+        await settle(1_500)
+      }
+      let compactEnd
+      {
+        const deadline = Date.now() + 420_000
+        for (;;) {
+          compactEnd = (await compactEvents(compactTarget)).find((event) => event.type === 'compaction/end'
+            && event.commandId === compactId)
+          if (compactEnd !== undefined || Date.now() > deadline) break
+          await settle(3_000)
+        }
+      }
+      check('页面死过一次之后这一趟照样压完（这次的 compaction/end 出现且不带 error）',
+        compactEnd !== undefined && compactEnd.error === '',
+        compactEnd === undefined ? '等到 7 分钟仍未见这次的 compaction/end' : `error="${compactEnd.error}"`)
+      const afterEvents = await compactEvents(compactTarget)
+      const doneRow = afterEvents.find((event) => event.type === 'command/done' && event.commandId === compactId)
+      // 两种收口都算这一层守住了：①页面关掉之前命令就已经回了（正常情况）→ 留痕是 success；
+      // ②关掉的一刻正好落在"只等一眼"那 0.5 秒里 → 宿主那场赛跑会把留痕写成 error，
+      //   但那一趟**仍压完了**（上一条已经证了）—— 活儿没丢，只是这条留痕被掐在半路。
+      const settledOk = doneRow !== undefined && (doneRow.kind === 'success'
+        || (compactEnd !== undefined && compactEnd.error === ''))
+      check('命令留痕没把这一趟说成丢了：要么当场 success，要么虽被那场赛跑写成 error、那一趟仍压完',
+        settledOk,
+        doneRow === undefined ? '没找到这条命令的收尾'
+          : `kind="${doneRow.kind}"${doneRow.kind === 'success' ? '' : '（断连正好落在只等 0.5 秒这一眼之内，活儿仍在下一条件里证明压完了）'} text="${doneRow.text.replace(/\s+/gu, ' ').slice(0, 70)}"`)
+      const summaryRow = afterEvents.find((event) => event.type === 'compaction/summary'
+        && event.commandId === compactId)
+      check('这一趟真的让位了一段历史（不是空转）',
+        (summaryRow?.shadowed ?? 0) > 0 && (summaryRow?.tokens ?? 0) > 0,
+        `让位 ${String(summaryRow?.shadowed ?? 0)} 条、约 ${String(summaryRow?.tokens ?? 0)} tokens`)
+      const afterShot = await shoot('compact-after-reload')
+      const cardsAfter = await compactCards()
+      check('重开界面之后这次压缩在界面上留了一张卡（结果落在日志里，不靠那条请求活着）',
+        cardsAfter > cardsBefore, `之前 ${String(cardsBefore)} 张 → 现在 ${String(cardsAfter)} 张；截图 ${afterShot}`)
+    }
+  }
 
 
   const after = await shoot('after-send')

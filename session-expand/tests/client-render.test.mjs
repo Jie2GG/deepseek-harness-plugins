@@ -220,11 +220,36 @@ let archiveFails = false
 /** 宿主的 startSession 当场拒绝（没有可用工作区那一类）时用它。 */
 let startSessionFails = false
 const deleteCalls = []
+/**
+ * 宿主半区那条编辑写路由的替身。默认答"改成了"，回执只有三个序号、没有句子（那边只回码，
+ * 话在插件字典里按当前界面语言说）。每条测试自己改 `editReply`：改成 `{ok:false, code:…}`
+ * 验拒绝，改成 `failure:'transport'` 验断线，改成 `notJson` 验回来的不是 JSON（旧宿主半区
+ * 还没重启到新版本时就是这种）。`editQueue` 给连续几次不一样的答复。
+ */
+let editReply = { ok: true, seq: 9, replacedSeq: 3, rolledBack: 2 }
+const editQueue = []
+/** 每次提交真正 POST 出去的东西：`body.args` 就是当年送进命令行的那一段 JSON 文本。 */
+const editPosts = []
+/** 宿主 `/` 指令面的替身：注册了哪几行贡献，测试按名字取。 */
+const contributions = new Map()
+
 globalThis.fetch = async (input, init) => {
   const url = String(input)
   fetches.push(url)
   const parsed = new URL(url, 'http://localhost')
+  if (parsed.pathname === '/session-expand/edit') {
+    const reply = editQueue.length > 0 ? editQueue.shift() : editReply
+    editPosts.push({ url, method: String(init?.method ?? ''), body: JSON.parse(String(init?.body ?? '{}')) })
+    if (reply.failure === 'transport') throw new TypeError('failed to fetch')
+    if (reply.notJson === true) return { ok: false, status: 404, json: async () => null }
+    return {
+      ok: reply.ok === true,
+      status: reply.ok === true ? 200 : 400,
+      json: async () => reply,
+    }
+  }
   if (parsed.pathname === '/session-expand/delete') {
+
     deleteCalls.push({ url, method: String(init?.method ?? ''), body: JSON.parse(String(init?.body ?? '{}')) })
     const reply = deleteQueue.length > 0 ? deleteQueue.shift() : deleteReply
     if (reply.failure === 'transport') throw new TypeError('failed to fetch')
@@ -698,8 +723,16 @@ const ctx = {
       }
     },
   },
+  /** 宿主的 `/` 指令面：本插件注册菜单里那一行「编辑 edit」。 */
+  commandUi: {
+    register: (contribution) => {
+      contributions.set(contribution.name, contribution)
+      return () => { contributions.delete(contribution.name) }
+    },
+  },
   remote: {
     commands: {
+
       async execute(sessionId, line, attachments) {
         executed.push({ sessionId, line, attachments })
         if (commandTransportFailure !== null) return { ok: false, error: { message: commandTransportFailure } }
@@ -754,6 +787,13 @@ const ctx = {
     bind: true,
     /** 哪些 durable id 读得出字节；默认一个都不给（"取不回就不退化作图"那条路也要测）。 */
     readable: new Map(),
+    /**
+     * 每条会话的投影读数（按会话 id 存，键是读数键 `sessionEdit`）：不在 React 里的那次现取
+     * 走的就是 `session.projections.faceOf(key).getSnapshot()`（宿主写法见
+     * api/session-controller/src/client/sessions/directories.ts:39）。菜单里那行 `/edit` 靠它认
+     * 「最后一条提问是哪条」，测试改这一份就能改那一行的开合与点击结果。
+     */
+    views: new Map(),
     /** 删完成功后该被叫去重新拉一次清单（宿主公开的 `ISessions.refresh`）。这里数一下被叫了几次。 */
     refreshes: 0,
     async refresh() {
@@ -778,9 +818,11 @@ const ctx = {
         for (const listener of [...this.listeners]) listener()
       },
     },
-    binding() {
+    binding(id) {
       if (!this.bind) return undefined
       const readable = this.readable
+      const views = this.views
+      const sessionKey = String(id ?? '')
       return {
         ctx: {},
         eventSource: { getSnapshot: () => ({ entries: [] }) },
@@ -790,6 +832,9 @@ const ctx = {
             return data === undefined
               ? { ok: false, error: { code: 'session/attachment-invalid' } }
               : { ok: true, value: { attachment: ref, data } }
+          },
+          projections: {
+            faceOf: (key) => ({ getSnapshot: () => views.get(`${sessionKey}#${key}`) }),
           },
         },
       }
@@ -920,7 +965,7 @@ const plugin = captured.factory((specifier) => {
 // 会话作用域（sessions）、发送框控制面（conversation）、补全通道（inputTriggers），
 // 还有查路径在不在的 workspaceFiles 都要显式声明。
 assert.deepEqual([...plugin.inject].sort(),
-  ['contextMenus', 'conversation', 'inputTriggers', 'locale', 'remote', 'remote.commands',
+  ['commandUi', 'contextMenus', 'conversation', 'inputTriggers', 'locale', 'remote', 'remote.commands',
     'remote.workspaceFiles', 'sessions', 'slots', 'uiConversation', 'uiWorkspace'],
   '用到的宿主服务都要显式声明：少一项 cordis 会在装配期直接抛，不会静默少功能')
 
@@ -928,7 +973,6 @@ plugin.apply(ctx)
 
 const userSeat = registrations.get('conversation.chat.node#user')
 const cancelSeat = registrations.get('conversation.input.right#session-expand.cancel')
-const dialogSeat = registrations.get('conversation.input.overlay#session-expand.overwrite-dialog')
 const dockSeat = registrations.get('conversation.input.dock#session-expand.attachments')
 /** 删除那一行的图标与确认框：图标挂在宿主的 keyed 图标槽上，确认框挂在整帧浮层座位上。 */
 const deleteSeat = registrations.get('shell.overlay#session-expand.delete-dialog')
@@ -939,7 +983,6 @@ const mgmtSeat = registrations.get('settings.section#session-expand.sessions')
 const mgmtIconSeat = registrations.get('settings.section.icon#session-expand.sessions')
 assert.ok(userSeat !== undefined, `没有登记用户消息行座位，已登记：${[...registrations.keys()].join(', ')}`)
 assert.ok(cancelSeat !== undefined, `没有登记发送框里的取消按钮：${[...registrations.keys()].join(', ')}`)
-assert.ok(dialogSeat !== undefined, `没有登记覆盖确认弹窗：${[...registrations.keys()].join(', ')}`)
 assert.ok(dockSeat !== undefined, `没有登记发送框上方的附件联动清单：${[...registrations.keys()].join(', ')}`)
 assert.ok(deleteSeat !== undefined, `没有登记删除确认弹窗：${[...registrations.keys()].join(', ')}`)
 assert.ok(deleteIconSeat !== undefined, `没有把删除那行的图标挂上宿主的 keyed 图标槽：${[...registrations.keys()].join(', ')}`)
@@ -952,7 +995,7 @@ assert.equal(drawnIcon.type, PRIMITIVES.IconArchiveOutlineRegular,
 assert.equal(drawnIcon.props.size, 16, '图标尺寸听宿主那一格给的')
 assert.equal(mgmtIconSeat.Component({ size: 0, active: false }).props.size, 16,
   '宿主给了个不像的尺寸就退回 16，不把 0 画成一个点')
-assert.equal(registrations.size, 8, `座位登记应只有这八处，实为 ${String(registrations.size)} 处`)
+assert.equal(registrations.size, 7, `座位登记应只有这七处，实为 ${String(registrations.size)} 处`)
 // 这一节只走宿主公开的登记面：id 在本插件命名空间里、导航名是可重读的 thunk（换语言要跟着换字）。
 assert.equal(mgmtSeat.options.name, 'settings.section', '设置页那一节必须坐在宿主声明的 settings.section 上')
 assert.equal(mgmtSeat.options.order, 12, '导航位置排在"模型"之后、"插件"之前，不与内置条目抢位')
@@ -1031,11 +1074,9 @@ function faceProps(sessionId) {
   const face = faceOf(sessionId)
   return {
     useEditMode: boundSource(() => face.hooks.editMode.getSnapshot()),
-    usePendingOverwrite: boundSource(() => face.hooks.pendingOverwrite.getSnapshot()),
     useEditView: boundSource(() => face.hooks.editView.getSnapshot()),
     armSessionEdit: face.armSessionEdit,
     cancelSessionEdit: face.cancelSessionEdit,
-    resolveOverwrite: face.resolveOverwrite,
     showSessionVersion: face.showSessionVersion,
     toggleSessionAttachment: face.toggleSessionAttachment,
     attachmentImageUrl: face.attachmentImageUrl,
@@ -1093,11 +1134,6 @@ function dockProps(sessionId, overrides = {}) {
   return { t: rowProps().t, sessionId, ...faceProps(sessionId), ...overrides }
 }
 
-/** 覆盖确认弹窗座位的组件属性。 */
-function dialogProps(sessionId, overrides = {}) {
-  return { t: rowProps().t, sessionId, ...faceProps(sessionId), ...overrides }
-}
-
 /**
  * 宿主那个 Modal 会把 footer 渲在卡片里，替身却只能把它留在 props 上：
  * 断言按钮时要连 footer 一起摊平，别把"找不到按钮"当成插件没画。
@@ -1125,7 +1161,7 @@ function freshSession(label) {
   liveClaim = undefined
   composerCalls.length = 0
   notices.length = 0
-  executed.length = 0
+  editPosts.length = 0
   stats.length = 0
   statAnswers.clear()
   ctx.uiConversation.urls.clear()
@@ -1698,13 +1734,13 @@ test('点编辑：这条提问带着编辑芯片进了宿主的发送框', () =>
   assert.ok(begin !== undefined, '没有调用宿主的 beginCommand：那枚芯片贴不上')
   assert.deepEqual(begin.span, { start: 0, end: '/edit#8'.length, draftRev: composerState().draftRev - 1 },
     'CAS 要用宿主刚发布的那个修订号（setDraft 同步发布；贴成芯片后宿主又把 rev 推进一格）')
-  assert.equal(begin.claim.name, 'edit-message', '芯片的身份要用宿主 claim 的 name')
+  assert.equal(begin.claim.name, 'edit', '芯片的身份要用宿主 claim 的 name')
   assert.equal(begin.claim.token, '/edit#8 ', 'token 要带参数分隔空格（宿主口径）')
   assert.equal(begin.claim.attachments, true, '不声明收附件，宿主就不把框里的图片/文件交过来')
   assert.equal(begin.claim.hint, 'claimHint:{"count":2}', '提示要说清这次会退回几条')
   // 宿主认下之后发送框就该处于 claimed 相位，编辑态是跟着这个事实走的。
   assert.equal(composerState().phase, 'claimed')
-  assert.equal(composerState().claim?.name, 'edit-message')
+  assert.equal(composerState().claim?.name, 'edit')
   assert.deepEqual(face.hooks.editMode.getSnapshot(),
     { seq: 8, owned: [], items: [], unstaged: [], dropped: [] })
   assert.ok(composerCalls.some((call) => call.kind === 'focus'), '要把光标交回发送框，用户接着就能改')
@@ -1740,59 +1776,24 @@ test('正在回看旧版时点编辑：先回到最新版，送进发送框的�
     '回看关掉后要撤掉宿主那条阻挡')
 })
 
-test('发送框里已有内容：先弹确认，一个字都不动', () => {
+test('发送框里已有正文：直接换成要编辑的那条提问，不问；取消才把那份正文还回来', () => {
   const sessionId = freshSession('se-dirty')
   sessionInput.setDraft('我正要发的话')
   sessionInput.addAttachments(['att-mine'])
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 1 })
 
-  assert.equal(composerState().draft, '我正要发的话', '没问过用户之前不许动发送框')
-  assert.deepEqual(composerState().attachmentIds, ['att-mine'], '原有附件也不能被顺手清掉')
-  assert.equal(composerCalls.find((call) => call.kind === 'beginCommand'), undefined, '还没贴芯片')
-  const prompt = face.hooks.pendingOverwrite.getSnapshot()
-  assert.ok(prompt !== null, '没有挂起覆盖确认')
-  assert.deepEqual(prompt.input, { seq: 8, text: '原来的问法', rolledBack: 1 })
-  assert.equal(prompt.replaced, '我正要发的话', '弹窗要把将被替换的内容显示出来')
-
-  // 弹窗本体：用宿主 Modal，两件事都写清楚，两个按钮都能回答。
-  const shown = dialogSeat.Component(dialogProps(sessionId))
-  assert.ok(shown !== null && shown !== undefined, '该弹确认时弹窗没出来')
-  assert.equal(shown.type, PRIMITIVES.Modal, '确认框要用宿主那个 Modal：遮罩、Esc、焦点归还都归它')
-  const tree = flatDialog(shown)
-  assert.equal(tree.props.title, 'overwriteTitle')
-  assert.equal(tree.props.tone, 'warning', '覆盖别人草稿这种事要用宿主的警示语气')
-  assert.equal(tree.props.closeLabel, 'overwriteKeep')
-  assert.deepEqual(textsOf(tree).slice(0, 4), ['overwriteEditingLabel', '原来的问法', 'overwriteDraftLabel', '我正要发的话'],
-    '两段预览要写明"要编辑的提问"和"将被替换的内容"')
-  const replace = actionNamed(tree, 'overwrite-replace')[0]
-  const keep = buttonLabeled(tree, 'overwriteKeep')
-  assert.ok(replace !== undefined && keep !== undefined, '覆盖 / 取消两个按钮都要在')
-  assert.equal(replace.props['data-modal-autofocus'], true, '初始焦点要用宿主那条口径放在确认键上')
-  tree.props.onClose()
-  assert.equal(face.hooks.pendingOverwrite.getSnapshot(), null, '按 Esc 或点遮罩等于不编辑，不动用户的草稿')
-  assert.equal(cancelSeat.Component(cancelProps(sessionId)), null, '没进编辑态时取消按钮不该出现')
-
-  // 再点一次编辑：弹窗重新挂起，这回点「取消」。
-  face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 1 })
-  const again = flatDialog(dialogSeat.Component(dialogProps(sessionId)))
-  buttonLabeled(again, 'overwriteKeep').props.onClick()
-  assert.equal(face.hooks.pendingOverwrite.getSnapshot(), null, '点取消要收掉弹窗')
-  assert.equal(composerState().draft, '我正要发的话', '点取消时发送框保持原样')
-  assert.deepEqual(executed, [], '点取消不该跑编辑命令')
-})
-
-test('弹窗里点覆盖：写进发送框并贴芯片', () => {
-  const sessionId = freshSession('se-overwrite')
-  sessionInput.setDraft('我正要发的话')
-  const face = faceOf(sessionId)
-  face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 1 })
-  const tree = flatDialog(dialogSeat.Component(dialogProps(sessionId)))
-  actionNamed(tree, 'overwrite-replace')[0].props.onClick()
-
-  assert.equal(composerState().draft, '/edit#8 原来的问法')
-  assert.equal(composerState().phase, 'claimed')
-  assert.equal(face.hooks.pendingOverwrite.getSnapshot(), null, '覆盖完要收掉弹窗')
+  assert.equal(composerState().draft, '/edit#8 原来的问法', '框里那份正文被直接换成要编辑的提问')
+  assert.equal(composerState().phase, 'claimed', '覆盖完当场贴上宿主的编辑芯片')
+  assert.ok(composerCalls.some((call) => call.kind === 'beginCommand'), '芯片是走宿主的认领机制贴上去的')
+  // 用户的正文与附件都没丢：它们进了备份，退出编辑时原样还回来。
+  face.cancelSessionEdit()
+  assert.equal(composerState().draft, '我正要发的话', '取消要还回用户原来那份草稿')
+  assert.deepEqual(composerState().attachmentIds, ['att-mine'], '原来的附件也要还回来')
+  assert.equal(composerState().phase, 'plain')
+  assert.equal(composerState().claim, undefined)
+  assert.equal(face.hooks.editMode.getSnapshot(), null, '编辑态要清掉')
+  assert.deepEqual(editPosts, [], '取消不该送出任何编辑请求')
 })
 
 test('取消编辑：把被覆盖的那份草稿与附件原样还回发送框', () => {
@@ -1801,8 +1802,6 @@ test('取消编辑：把被覆盖的那份草稿与附件原样还回发送框',
   sessionInput.addAttachments(['att-mine'])
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 1 })
-  const tree = flatDialog(dialogSeat.Component(dialogProps(sessionId)))
-  actionNamed(tree, 'overwrite-replace')[0].props.onClick()
   assert.equal(composerState().draft, '/edit#8 原来的问法', '前置条件：已进编辑态')
 
   face.cancelSessionEdit()
@@ -1823,17 +1822,15 @@ test('空发送框直接进编辑；这时取消就是把发送框清空', () =>
   assert.equal(composerState().phase, 'plain')
 })
 
-test('换一条接着编辑：不再弹第二次确认，取消还的还是最初那份草稿', () => {
+test('换一条接着编辑：一路直接覆盖，取消还的还是最初那份草稿', () => {
   const sessionId = freshSession('se-retarget')
   sessionInput.setDraft('我正要发的话')
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '第一条', rolledBack: 0 })
-  actionNamed(flatDialog(dialogSeat.Component(dialogProps(sessionId))), 'overwrite-replace')[0].props.onClick()
   assert.equal(composerState().draft, '/edit#8 第一条')
 
-  // 第二次编辑另一条：此刻占着发送框的就是我们自己的芯片，不必再问用户。
+  // 第二次编辑另一条：占着发送框的是我们自己的编辑，直接覆盖过去，用户那份草稿仍在备份里。
   face.armSessionEdit({ seq: 20, text: '第二条', rolledBack: 0 })
-  assert.equal(face.hooks.pendingOverwrite.getSnapshot(), null, '自己的编辑之间不该再弹确认')
   assert.equal(composerState().draft, '/edit#20 第二条')
 
   face.cancelSessionEdit()
@@ -1899,9 +1896,17 @@ test('正在编辑那条的用户行会把编辑按钮点亮，别条不点亮',
   assert.equal(actionNamed(renderRow(8), 'edit')[0].props['data-dshsession-state'], 'active', '正在编辑那条要点亮编辑按钮')
   assert.equal(actionNamed(renderRow(20), 'edit')[0].props['data-dshsession-state'], undefined,
     '点亮只跟着那一条，别把整页都点亮')
+  // 每条提问行把自己改的是**第几条记录**标在行容器上：真浏览器层要靠它点名"最后一条用户消息"，
+  // 而宿主会卸载视口外的行 —— 按 DOM 顺序捞"最后一条"实测会捞到早期那一条。
+  assert.deepEqual(
+    find([renderRow(8), renderRow(20)], (node) => node.props?.['data-dshsession-seq'] !== undefined)
+      .map((node) => node.props['data-dshsession-seq']),
+    ['8', '20'],
+    '行上要写着自己是第几条（`.dshsession-row[data-dshsession-seq]`）',
+  )
 })
 
-test('在发送框里点发送：芯片后的正文与新加附件一起交给 /edit-message 命令', async () => {
+test('在发送框里点发送：芯片后的正文与新加附件一起 POST 给宿主半区那条编辑路由', async () => {
   const sessionId = freshSession('se-send')
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 2 })
@@ -1910,13 +1915,15 @@ test('在发送框里点发送：芯片后的正文与新加附件一起交给 /
 
   // 用户在框里改了正文、又加了一张图：宿主把参数与附件序列化成提交载荷交给我们。
   const outcome = await hostSend('改后的提问', [{ type: 'image', mediaType: 'image/png', data: 'AAA=' }])
-  assert.deepEqual(outcome, { kind: 'success' }, '命令成功时要回 success，让宿主清空发送框')
-  assert.equal(executed.length, 1, '一次发送只跑一条命令')
-  assert.equal(executed[0].sessionId, sessionId)
-  assert.equal(executed[0].line, '/edit-message {"seq":8,"text":"改后的提问"}',
+  assert.deepEqual(outcome, { kind: 'success' }, '改成时要在认领里回 success，宿主才会清空发送框')
+  assert.equal(editPosts.length, 1, '一次发送只发一条请求')
+  assert.equal(editPosts[0]?.url, 'session-expand/edit', '文档相对写法：不自己拼前导斜杠')
+  assert.equal(editPosts[0]?.method, 'POST', '这是改状态的动作，不该让 GET 也能触发')
+  assert.equal(editPosts[0]?.body.sessionId, sessionId, '哪条会话要改由请求体点名')
+  assert.equal(editPosts[0]?.body.args, '{"seq":8,"text":"改后的提问"}',
     '定位只用序号：刷新后也认得，且不带 messageId')
-  assert.deepEqual(executed[0].attachments, [{ type: 'image', mediaType: 'image/png', data: 'AAA=' }],
-    '宿主序列化好的附件要原样转给命令，让宿主落库')
+  assert.deepEqual(editPosts[0]?.body.attachments, [{ type: 'image', mediaType: 'image/png', data: 'AAA=' }],
+    '宿主序列化好的附件要原样转出去，让宿主半区落库（落成块的口径见 src/index.ts 的 admitAttachments）')
   // 成功之后宿主自己清空发送框（commit-draft），我们的编辑态跟着这个事实退掉。
   assert.equal(composerState().draft, '')
   assert.equal(composerState().phase, 'plain')
@@ -1924,75 +1931,73 @@ test('在发送框里点发送：芯片后的正文与新加附件一起交给 /
 })
 
 /**
- * 走一遍「进编辑 → 发送 → 命令侧拒绝」：`raw` 是命令出口回的那句话（宿主半区只会说中英并列那一条），
- * `serve` 是当前界面语言手里的字典，用来验插件会不会把它换成单语那一句。
+ * 走一遍「进编辑 → 发送 → 宿主半区回一个码」：那条写路由的答复里**从来没有句子**
+ * （`src/edit-route.ts` 只回码），话在插件字典里按当前界面语言说。
+ * `serve` 就是"此刻这一门语言手里的字典"：有这一键就说这一句，没有就走那句中性话。
  */
-const refusedWith = async (raw, serve, label) => {
+const refusedWith = async (code, serve, label) => {
   const sessionId = freshSession(label)
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 0 })
   ctx.locale.serve = serve
-  commandRefusal = raw
+  editQueue.push({ ok: false, code })
   const outcome = await hostSend('改后的提问')
-  commandRefusal = null
   ctx.locale.serve = {}
   return { outcome, face, sessionId }
 }
 
-test('命令被拒绝、界面字典里没这句时原样贴回命令出口那句，发送框里的内容与备份都留着', async () => {
+test('没改成时发送框里的内容与备份都留着：宿主不清草稿，取消仍还回原草稿', async () => {
   const sessionId = freshSession('se-refused')
   sessionInput.setDraft('我正要发的话')
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 0 })
-  actionNamed(flatDialog(dialogSeat.Component(dialogProps(sessionId))), 'overwrite-replace')[0].props.onClick()
-  commandRefusal = '会话正在生成回复，先停止本轮再编辑'
+  ctx.locale.serve = { editReasonBusy: '会话正在生成回复，先停止本轮再编辑' }
+  editQueue.push({ ok: false, code: 'busy' })
 
   const outcome = await hostSend('改后的提问')
   assert.equal(outcome.kind, 'error')
-  // 替身的 t 只回键名（相当于字典缺这一项）：这时宁可把命令出口那句原样贴，也不自己编一句。
-  assert.equal(outcome.text, '会话正在生成回复，先停止本轮再编辑',
-    '字典给不出这句话时原样贴，不许把键名或自造的话贴上去')
+  assert.equal(outcome.text, '会话正在生成回复，先停止本轮再编辑', '按码说这一句')
   // 失败时宿主不清草稿（commit-draft 只在 success 之后跑）：发送框里仍是用户当时写的这份。
   assert.equal(composerState().draft, '/edit#8 原来的问法', '编辑没生效时不该清发送框，用户改完可以直接再发')
-  commandRefusal = null
+  ctx.locale.serve = {}
   face.cancelSessionEdit()
   assert.equal(composerState().draft, '我正要发的话', '失败之后点取消仍要还回原草稿')
 })
 
-test('命令出口那句是英文时，界面上换成当前语言那一句', async () => {
+test('同一个码，界面里有这一句就说这一句：宿主半区不参与说哪国话', async () => {
   const { outcome } = await refusedWith(
-    'This session has no live message to replace yet.',
+    'empty_surface',
     { editReasonEmptySurface: '这个会话还没有可用于替换的有效消息' },
     'se-refused-en',
   )
   assert.equal(outcome.kind, 'error')
-  assert.equal(outcome.text, '这个会话还没有可用于替换的有效消息', '整句认回字典键，再按当前语言说')
+  assert.equal(outcome.text, '这个会话还没有可用于替换的有效消息', '按码认键，再说当前界面语言那一份')
 })
 
-test('手敲命令时宿主落的是中英并列那句；界面上只显示当前语言那一份', async () => {
-  const joined = '会话正在生成回复，先停止本轮再编辑 / The session is still generating a reply - stop this turn before editing.'
+test('英文界面就说英文那一份：同一条拒绝两种语言各一句，不并列', async () => {
   const { outcome } = await refusedWith(
-    joined,
-    { editReasonBusy: '这边正生成回复，先停本轮' },
+    'busy',
+    { editReasonBusy: 'The session is still generating a reply - stop this turn before editing.' },
     'se-refused-joined',
   )
-  assert.equal(outcome.text, '这边正生成回复，先停本轮', '并列那串要整条认回来，只留当前语言那一句')
-  assert.ok(!outcome.text.includes('The session'), '界面上不该把另一种语言一起贴出来')
+  assert.equal(outcome.text, 'The session is still generating a reply - stop this turn before editing.')
+  assert.ok(!/[\u4e00-\u9fff]/u.test(outcome.text), '界面上不该把另一种语言一起贴出来')
 })
 
-test('认不回的拒绝文案原样贴，不自己编一句（宿主自己的话、以后新加的拒绝都算）', async () => {
-  const { outcome } = await refusedWith(
-    '宿主自己那句插件没见过',
-    { editReasonBusy: '这边正生成回复，先停本轮' },
-    'se-refused-unknown',
-  )
-  assert.equal(outcome.kind, 'error')
-  assert.equal(outcome.text, '宿主自己那句插件没见过')
+test('字典里没这个码、或码本身不认识：退回那句中性话，绝不自己编一句', async () => {
+  // 断线、路由还没登记（旧宿主半区）、以后新加的码都落在这一路。
+  const unknown = await refusedWith('no_such_code', { commandUnresolved: '这次编辑没送出去。' }, 'se-refused-unknown')
+  assert.equal(unknown.outcome.kind, 'error')
+  assert.equal(unknown.outcome.text, '这次编辑没送出去。', '认不出的码说那句中性的，不硬编一句')
+  // 码在清单里、可这一句在当前语言那份字典里缺着：也说那句中性的「这次编辑没有生效」，
+  // 绝不把键名贴到界面上（真字典两份都配齐，这一路由 tests/client-copy.test.mjs 钉着）。
+  const bare = await refusedWith('busy', {}, 'se-refused-bare')
+  assert.equal(bare.outcome.text, 'editFailed', '替身的 t 会把缺的键原样回成键名，这里要的正是那句中性话')
 })
 
 test('联动清单那句拒绝在界面上不再说"非空"，也不带英文', async () => {
   const { outcome } = await refusedWith(
-    '"keepAttachments" must be an array of attachment ids: leave it out to keep every original attachment, or pass [] to keep none.',
+    'invalid_keep',
     { editReasonInvalidKeep: '"keepAttachments" 要写成附件 id 的数组：不写这个字段就原附件全部保留，写 [] 就一个都不带' },
     'se-refused-keep',
   )
@@ -2499,15 +2504,22 @@ test('批量确认框：标题点名几条、正文是那句永久与不可恢�
     '勾光了就没按钮，也就开不出一个空的批量删除')
 })
 
-test('宿主 RPC 失败也照实报出来，不静默当成编辑成功', async () => {
+test('提交半路断了也照实报出来，不静默当成编辑成功', async () => {
   const sessionId = freshSession('se-rpc-fail')
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 0 })
-  commandTransportFailure = 'gateway-offline'
-  const outcome = await hostSend('改后的提问')
-  assert.equal(outcome.kind, 'error')
-  assert.equal(outcome.text, 'gateway-offline')
-  commandTransportFailure = null
+  ctx.locale.serve = { commandUnresolved: '这次编辑没送出去。' }
+  // 断网这一类：fetch 直接抛。界面上说的是那句中性话，不是 transport 那个英文码。
+  editQueue.push({ failure: 'transport' })
+  let outcome = await hostSend('改后的提问')
+  assert.equal(outcome.kind, 'error', '断了就说没改成，别把发送框清空当成成了')
+  assert.equal(outcome.text, '这次编辑没送出去。')
+  // 回来的不是 JSON：宿主半区还没重启到带这条路由的版本时就是这种（404 一张 HTML 页）。
+  editQueue.push({ notJson: true })
+  outcome = await hostSend('改后的提问')
+  assert.equal(outcome.kind, 'error', '回来的不是 JSON 同样算没改成')
+  assert.equal(outcome.text, '这次编辑没送出去。')
+  ctx.locale.serve = {}
   assert.equal(face.hooks.editMode.getSnapshot()?.seq, 8, '失败不算编辑完成，编辑态仍在')
 })
 
@@ -2532,8 +2544,117 @@ test('在宿主菜单里选中这一条 = 重新贴上编辑标记', () => {
   face.armSessionEdit({ seq: 8, text: '原来的问法', rolledBack: 0 })
   dropChip()
   const outcome = sources().onPick({ candidate: { name: '/edit#8' }, session: { sessionId } })
-  assert.equal(outcome?.claim?.name, 'edit-message')
+  assert.equal(outcome?.claim?.name, 'edit')
   assert.equal(outcome?.claim?.token, '/edit#8 ')
+})
+
+// ---- 菜单里那一行 `/edit`：注册形状、可用性、点一下的结果（这一轮的主角） ----
+
+/** 给某条会话塞一份读数，重点是里面那条「最后一条真人提问」。 */
+const withLastPrompt = (sessionId, seq = 20, blocks = [{ type: 'text', text: '最后这一问' }], nodes = [1, 8, 20]) => {
+  ctx.sessions.views.set(`${sessionId}#sessionEdit`, {
+    positions: {},
+    nodes,
+    effectiveTurns: 3,
+    quiet: { commandIds: [], wakeIds: [] },
+    lastPrompt: { seq, blocks, time: 1_020 },
+  })
+}
+
+test('注册进宿主 `/` 指令面的是名字 edit 的一行：带图标，标题与说明都从字典取', () => {
+  const row = contributions.get('edit')
+  assert.ok(row !== undefined, `没注册 /edit 那一行，注册的是：${[...contributions.keys()].join(', ')}`)
+  assert.equal(row.ui.kind, 'action', '选中就是进编辑态：不吃参数，也不提交任何东西')
+  assert.equal(typeof row.icon, 'function', '图标要用宿主官方那枚编辑字形 —— 第三方目录行画不出图标')
+  ctx.locale.serve = { editMenuLabel: '编辑', editMenuDescription: '修改本会话中用户发送的消息' }
+  assert.equal(row.label(), '编辑')
+  assert.equal(row.description(), '修改本会话中用户发送的消息')
+  ctx.locale.serve = { editMenuLabel: 'Edit', editMenuDescription: 'Edit the last message you sent in this session' }
+  assert.equal(row.label(), 'Edit', 'label 每次开菜单都重读，界面语言一变、下一句就对')
+  ctx.locale.serve = {}
+})
+
+test('那一行的开合跟着读数走：没有可编辑的提问就不出现在菜单里', () => {
+  const sessionId = freshSession('se-menu-none')
+  const row = contributions.get('edit')
+  assert.equal(row.available({ sessionId }), false, '一条提问都没有的会话里，那行不该占位')
+  withLastPrompt(sessionId)
+  assert.equal(row.available({ sessionId }), true)
+  // 旧版缓存里的读数没有 lastPrompt 这一项：按"没得编辑"处理，别猜一个目标
+  ctx.sessions.views.set(`${sessionId}#sessionEdit`, {
+    positions: {}, nodes: [1], effectiveTurns: 1, quiet: { commandIds: [], wakeIds: [] },
+  })
+  assert.equal(row.available({ sessionId }), false)
+})
+
+test('选中那一行 = 把最后一条提问送进发送框：芯片、正文、附件接管一起跟上', () => {
+  const sessionId = freshSession('se-menu-arm')
+  const face = faceOf(sessionId)
+  withLastPrompt(sessionId, 20, [
+    { type: 'text', text: '最后这一问' },
+    { type: 'image', attachment: { attachmentId: 'sha256:img-9', mediaType: 'image/png', bytes: 3, width: 2, height: 2 } },
+  ])
+  contributions.get('edit')?.ui.run({ sessionId })
+  const claim = activeClaim()
+  assert.ok(claim !== undefined, '选中之后发送框上要出现那枚芯片')
+  assert.equal(claim?.name, 'edit')
+  assert.equal(claim?.token, '/edit#20 ', 'token 里的序号就是那条提问的记录号')
+  assert.equal(composerState().draft, '/edit#20 最后这一问')
+  assert.equal(face.hooks.editMode.getSnapshot()?.seq, 20)
+  assert.deepEqual(face.hooks.editMode.getSnapshot()?.owned, ['sha256:img-9'],
+    '那条提问自带的附件一起接管，联动清单才筛得动')
+})
+
+test('菜单那一行用**位置号**：与行上那颗「编辑」按钮送出的 token 一致，正文取最新一版', () => {
+  const sessionId = freshSession('se-menu-anchor')
+  const face = faceOf(sessionId)
+  // 这条提问被改过两次：成员表里站着的是替换版 19，位置号还是 8。
+  // 读数给的是位置号（与这一行的身份一致），"会退回几条"却必须按站在表里那一版算。
+  ctx.sessions.views.set(`${sessionId}#sessionEdit`, {
+    positions: {
+      8: {
+        at: 8,
+        versions: [
+          { seq: 8, blocks: [{ type: 'text', text: '第一版' }], time: 1008, rowFrom: 8, rowTo: 19, turns: [1] },
+          { seq: 19, blocks: [{ type: 'text', text: '最新一版' }], time: 1019, rowFrom: 19, rowTo: Number.MAX_SAFE_INTEGER, turns: [2] },
+        ],
+      },
+    },
+    nodes: [1, 19, 21],
+    effectiveTurns: 1,
+    quiet: { commandIds: [], wakeIds: [] },
+    lastPrompt: { seq: 8, blocks: [{ type: 'text', text: '最新一版' }], time: 1019 },
+  })
+  contributions.get('edit')?.ui.run({ sessionId })
+  const claim = activeClaim()
+  assert.equal(claim?.token, '/edit#8 ', '用位置号：与这条提问行上那颗「编辑」按钮送出的 token 一字不差')
+  assert.equal(face.hooks.editMode.getSnapshot()?.seq, 8, '编辑态记的也是位置号')
+})
+
+test('没有可编辑提问时点那一行：不动草稿，只说一句为什么没反应', () => {
+  const sessionId = freshSession('se-menu-nothing')
+  faceOf(sessionId)
+  sessionInput.setDraft('用户正写的话')
+  contributions.get('edit')?.ui.run({ sessionId })
+  assert.equal(composerState().draft, '用户正写的话', '没得编辑就不该动框里的字')
+  assert.ok(notices.some((item) => String(item.text).includes('editMenuNothing')),
+    `要给一句交代，实际通知：${JSON.stringify(notices.map((item) => item.text))}`)
+})
+
+test('手敲整段 JSON 两种拼法都认：新拼法 /edit 与旧拼法 /edit-message 走同一条路', async () => {
+  const sessionId = freshSession('se-handtyped')
+  for (const spelling of ['/edit', '/edit-message']) {
+    const picked = await sources().matchEnter?.({ sessionId }, `${spelling} {"seq":8,"text":"手敲的新问法"}`)
+    assert.ok(picked?.claim !== undefined, `${spelling} 没被认下来`)
+    assert.equal(picked?.claim.token, `${spelling} `, '芯片画的就该是用户敲的那一小段拼法')
+    editPosts.length = 0
+    const outcome = await picked?.claim.submit('{"seq":8,"text":"手敲的新问法"}')
+    assert.deepEqual(outcome, { kind: 'success' })
+    assert.equal(editPosts[0]?.body.args, '{"seq":8,"text":"手敲的新问法"}',
+      '手敲那段 JSON 原样转发，不再二次包装成 payload')
+  }
+  // 裸一个 /edit 不在这里兜：那一下归菜单那一行的 action（先进编辑态才算数）
+  assert.equal(await sources().matchEnter?.({ sessionId }, '/edit'), undefined)
 })
 
 test('裁决只认我们的 token：别人的 /goal 照旧归宿主的指令目录', async () => {
@@ -2556,7 +2677,7 @@ test('刷新回来：宿主只凭 token 问我们要认领，编辑态能复原'
   // 宿主的草稿留存把芯片的 clipboard 形态带了回来：行首就是那段 token 文本。
   sessionInput.setDraft('/edit#8 改到一半')
   const claim = await sources().matchClaim?.({ sessionId }, '/edit#8')
-  assert.equal(claim?.name, 'edit-message')
+  assert.equal(claim?.name, 'edit')
   assert.equal(claim?.token, '/edit#8 ')
   assert.equal(claim?.attachments, true)
   // 宿主重建芯片时会带着当前修订号来 CAS：这时没有插件侧的 arm 记录也应该接得上。
@@ -2605,7 +2726,7 @@ test('接不上芯片也不影响语义：正文留着 token，发送时由 matc
   assert.notEqual(claimed?.claim, undefined)
   const outcome = await claimed.claim.submit('原来的问法', {}, [])
   assert.equal(outcome.kind, 'success')
-  assert.equal(executed[0].line, '/edit-message {"seq":8,"text":"原来的问法"}')
+  assert.equal(editPosts[0]?.body.args, '{"seq":8,"text":"原来的问法"}')
 })
 
 test('冷会话（拿不到发送框控制面）点编辑：不炸、不进编辑态', () => {
@@ -2771,7 +2892,6 @@ test('取消编辑：用户草稿里原有的引用芯片按原位还回去', as
 
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '要编辑的正文', rolledBack: 0 })
-  face.resolveOverwrite('replace')
   assert.equal(composerState().draft, '/edit#8 要编辑的正文', '覆盖后发送框里是这次编辑')
   assert.equal(stubChips().length, 0, '这次编辑的正文里没有引用，本来就不该有芯片')
 
@@ -2848,9 +2968,9 @@ test('两件都搬进栏就不再从记录里带；同一件不会两份', async
     { type: 'file', receiptId: 'draft-1' },
     { type: 'file', receiptId: 'draft-2' },
   ])
-  assert.equal(executed[0].line, '/edit-message {"seq":8,"text":"带图和文件的问法","keepAttachments":[]}',
+  assert.equal(editPosts[0]?.body.args, '{"seq":8,"text":"带图和文件的问法","keepAttachments":[]}',
     '已经交进宿主栏的都不再从记录里带，否则同一件会两份')
-  assert.deepEqual(executed[0].attachments, [
+  assert.deepEqual(editPosts[0]?.body.attachments, [
     { type: 'file', receiptId: 'draft-1' },
     { type: 'file', receiptId: 'draft-2' },
   ])
@@ -2875,7 +2995,7 @@ test('文件字节取不回时不做退化作图：那一排列它、仍从记�
   assert.deepEqual(dockItems(dockSeat.Component(dockProps(sessionId)))
     .map((node) => node.props['data-dshsession-state']), ['dropped'], '关掉的那件要标出来')
   await hostSend('带图和文件的问法', [{ type: 'file', receiptId: 'draft-1' }])
-  assert.equal(executed[0].line, '/edit-message {"seq":8,"text":"带图和文件的问法","keepAttachments":[]}',
+  assert.equal(editPosts[0]?.body.args, '{"seq":8,"text":"带图和文件的问法","keepAttachments":[]}',
     '图片交在栏里、文件被关掉：保留名单就是空的')
 })
 
@@ -2894,8 +3014,8 @@ test('图片取不回字节时那一排列图片：仍从记录里带上，一�
   assert.deepEqual(find(dockThumbs(tree), (node) => node.type === 'img').length, 0,
     '搬不成的图片不画插件自己的缩略图')
   await hostSend('带图和文件的问法', [{ type: 'file', receiptId: 'draft-1' }])
-  assert.equal(executed[0].line,
-    '/edit-message {"seq":8,"text":"带图和文件的问法","keepAttachments":["sha256:img-1"]}',
+  assert.equal(editPosts[0]?.body.args,
+    '{"seq":8,"text":"带图和文件的问法","keepAttachments":["sha256:img-1"]}',
     '没交进栏里的都得从记录里带上：一张都不能凭空少')
 })
 
@@ -2908,7 +3028,7 @@ test('用户在宿主栏里把这张图点掉，这次编辑就真的不带它',
   assert.equal(sessionInput.removeAttachment('draft-1'), true, '宿主栏里的删除要能用')
   assert.equal(dockSeat.Component(dockProps(sessionId)), null, '在栏里删掉不算"没搬成"，那一排不该冒出来')
   await hostSend('带图的问法')
-  assert.equal(executed[0].line, '/edit-message {"seq":8,"text":"带图的问法","keepAttachments":[]}',
+  assert.equal(editPosts[0]?.body.args, '{"seq":8,"text":"带图的问法","keepAttachments":[]}',
     '已经交进栏里的不再从记录里带：用户在栏里删掉就等于这次编辑不要它（也不会又冒出一份）')
 })
 
@@ -2938,7 +3058,6 @@ test('取消编辑：搬进宿主栏的图片与文件一起作废，草稿与�
   const face = faceOf(sessionId)
   face.armSessionEdit({ seq: 8, text: '带图和文件的问法', rolledBack: 0, attachments: TWO_ITEMS })
   await settle()
-  face.resolveOverwrite('replace')
   await settle()
   assert.deepEqual(composerState().attachmentIds, ['att-mine', 'draft-1', 'draft-2'], '编辑中：两件都在宿主栏里')
   face.cancelSessionEdit()
@@ -2955,7 +3074,7 @@ test('这条本来没带附件：不接管任何东西，那一排不出现，�
   assert.deepEqual(rails, [])
   assert.deepEqual(fetches, [], '没文件就不该去取那条路由')
   await hostSend('原来的问法')
-  assert.equal(executed[0].line, '/edit-message {"seq":8,"text":"原来的问法"}',
+  assert.equal(editPosts[0]?.body.args, '{"seq":8,"text":"原来的问法"}',
     '没接管过原附件就不送 keepAttachments：命令侧一律保留，刷新恢复与手敲命令都不会因此丢东西')
 })
 
@@ -2973,7 +3092,7 @@ test('durable 引用里没带字节数就不去取路由：按没搬成处理，
   assert.deepEqual(dockItems(dockSeat.Component(dockProps(sessionId)))
     .map((node) => node.props['data-dshsession-attachment']), ['sha256:file-1'])
   await hostSend('带文件的问法')
-  assert.equal(executed[0].line, '/edit-message {"seq":8,"text":"带文件的问法","keepAttachments":["sha256:file-1"]}')
+  assert.equal(editPosts[0]?.body.args, '{"seq":8,"text":"带文件的问法","keepAttachments":["sha256:file-1"]}')
 })
 
 test('换一条接着编辑：接管名单换成那一条的，从全部带上重新算', async () => {
@@ -2996,7 +3115,7 @@ test('换一条接着编辑：接管名单换成那一条的，从全部带上�
   assert.deepEqual(face.hooks.editMode.getSnapshot()?.dropped, [],
     '重新进编辑要从"全部带上"重新算：那一排上看得见的状态要跟实际送出去的一致')
   await hostSend('第二条', [{ type: 'file', receiptId: 'draft-2' }])
-  assert.equal(executed[0].line, '/edit-message {"seq":20,"text":"第二条","keepAttachments":[]}')
+  assert.equal(editPosts[0]?.body.args, '{"seq":20,"text":"第二条","keepAttachments":[]}')
 })
 
 
@@ -3013,14 +3132,14 @@ test('宿主换正文晚一拍落地时，重复点「编辑」不吃正文（�
   const body = '你只回答一个词：天空是什么颜色？'
   face.armSessionEdit({ seq: 8, text: body, rolledBack: 0 })
   await settle()
-  assert.equal(composerState().claim?.name, 'edit-message', '第一次进编辑：芯片要贴上')
+  assert.equal(composerState().claim?.name, 'edit', '第一次进编辑：芯片要贴上')
   // 再点一次「编辑」：这是一次新的接管，可此刻框里行首还是上一枚**活芯片**（detect 里只占一格）。
   face.armSessionEdit({ seq: 8, text: body, rolledBack: 0 })
   assert.equal(composerState().draft, `/edit#8 ${body}`,
     '再点一次「编辑」的当下就不该碰正文（早先这里当场把「你只回答一」五个字吃掉了）')
   await waitChips()
   assert.equal(composerState().draft, `/edit#8 ${body}`, '晚落地的那次写入也不许改动正文')
-  assert.equal(composerState().claim?.name, 'edit-message', '宿主的写入把芯片顶掉之后要把它贴回来')
+  assert.equal(composerState().claim?.name, 'edit', '宿主的写入把芯片顶掉之后要把它贴回来')
   assert.equal(face.hooks.editMode.getSnapshot()?.seq, 8, '编辑态也要一起回来，界面上才有红色 ✕')
 })
 
@@ -3034,7 +3153,7 @@ test('换一条接着编辑（宿主写入延后落地）：新那条正文一�
   await waitChips()
   assert.equal(composerState().draft, '/edit#20 第二条的正文',
     '换目标时正文一个字都不能少｜calls=' + JSON.stringify(composerCalls.map((call) => call.kind)))
-  assert.equal(composerState().claim?.name, 'edit-message', '新那条的芯片要贴上')
+  assert.equal(composerState().claim?.name, 'edit', '新那条的芯片要贴上')
   assert.equal(face.hooks.editMode.getSnapshot()?.seq, 20, '编辑态要跟到新那条上')
 })
 
@@ -3044,7 +3163,7 @@ test('芯片主干按界面语言显示：中文是 /编辑#8，英文仍是 /ed
   faceOf(zh).armSessionEdit({ seq: 8, text: '中文界面的问法', rolledBack: 0 })
   await settle()
   assert.equal(composerState().draft, '/编辑#8 中文界面的问法', '中文界面不该还顶着一串英文')
-  assert.equal(composerState().claim?.name, 'edit-message', '换主干不影响芯片贴得上')
+  assert.equal(composerState().claim?.name, 'edit', '换主干不影响芯片贴得上')
   assert.equal(composerState().claim?.token, '/编辑#8 ', '交给宿主的 token 是"拼法 + 一个参数分隔"')
   // 换回英文界面：中文写法仍要认得 —— 草稿可能带着它刷新回来，也可能被复制粘贴过来。
   const en = freshSession('se-token-en')
@@ -3063,7 +3182,6 @@ test('卸载收尾：还回还停在编辑态的草稿、撤掉阻挡、扫走�
   sessionInput.setDraft('用户原来写的草稿')
   const first = faceOf(keep)
   first.armSessionEdit({ seq: 8, text: '第一条编辑', rolledBack: 0 })
-  first.resolveOverwrite('replace')
   assert.equal(composerState().draft, '/edit#8 第一条编辑')
   // 用户后来把正文改成别的了：这条会话的备份这时不该再被还回去。
   sessionInput.setDraft('用户后来自己写的发言')
@@ -3081,7 +3199,6 @@ test('卸载收尾：还回还停在编辑态的草稿、撤掉阻挡、扫走�
   const restored = 'se-teardown-back'
   const second = faceOf(restored)
   second.armSessionEdit({ seq: 9, text: '要编辑的正文', rolledBack: 0 })
-  second.resolveOverwrite('replace')
   assert.equal(composerState().draft, '/edit#9 要编辑的正文')
 
   ctx.runDisposers()

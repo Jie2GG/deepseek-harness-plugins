@@ -79,6 +79,25 @@ export interface QuietRows {
 }
 
 /**
+ * 菜单里那条「编辑」要默认挑中的目标：当前有效会话里**最后一条真人提问**。
+ * 正文取界面上正在显示的那一版（编辑过的取最新替换版），所以它与用户看到的字一致。
+ * 一条可编辑的提问都没有时读数是 null，界面上那一行也就不出现。
+ */
+export interface LastPrompt {
+  /**
+   * 这条提问的**位置号**，也就是它最初那条记录的序号。被编辑过之后站在有效会话里的是它的替换版，
+   * 但界面上这一行的身份仍是位置号（`positions` 按它键、行上的 `data-dshsession-seq` 也是它，
+   * 那颗「编辑」按钮送出的 token `/编辑#8` 同样是它）——菜单那一行用同一个号，两处显示的数字才一致。
+   * 宿主半区 `planEdit` 两种号都认（沿 `latestCopy` 接到最新一版），拿位置号正好是它的主用法。
+   */
+  readonly seq: Seq
+  /** 当前那一版的正文与附件块。 */
+  readonly blocks: readonly BlockLike[]
+  /** 当前显示那一版的时间戳（正文同理取那一版，不是最初那版）。 */
+  readonly time: number
+}
+
+/**
  * 下发给界面的编辑状态。它同时是投影单元 `sessionEdit` 的 wire.view 形状：
  * 宿主算好再发，界面不再自己折叠事件（skills: dsh-doc practices.md「UI」条）。
  */
@@ -98,6 +117,11 @@ export interface SessionEditView {
   readonly rolledBackCount: number
   /** 本次会话是否发生过至少一次编辑。 */
   readonly edited: boolean
+  /**
+   * 最后一条还在有效会话里的真人提问：`/edit` 那条菜单行的默认目标与可用性判据。
+   * 会话里一条提问都没有（或被压缩折干净）时是 null。
+   */
+  readonly lastPrompt: LastPrompt | null
   /**
    * 本插件自己产生、但不该占界面位置的两行（命令留痕 + 续跑回执）的点名清单。
    * 宿主每执行一条命令都无条件写一对 `command/run`/`command/done`
@@ -223,8 +247,12 @@ export interface MessageVersions {
 export const OPEN_WINDOW = Number.MAX_SAFE_INTEGER
 
 /**
- * 本插件登记的人机命令名（不带斜杠）。宿主按这个名字写 `command/run`，
- * 折叠要靠它认出「哪条命令留痕是我们自己产生的」。
+ * **旧版**那条宿主命令的名字（不带斜杠）。编辑现在走 `POST /session-expand/edit`，
+ * 不再往宿主目录登记命令，于是这个名字只剩一件事：让折叠认出**旧会话日志里**我们自己那对
+ * `command/run`/`command/done` 留痕（见 src/state.ts 的 `command/run` 分支与 `quiet.commandIds`），
+ * 界面上把那行继续收起。新日志里不会再出现它，所以这份折叠只为兼容旧账而留。
+ * 发送框里那枚芯片的认领名已经换成菜单上那行的名字 `edit`（src/client.ts 的 `EDIT_CLAIM_NAME`），
+ * 两件事别再混用一个常量。
  */
 export const EDIT_COMMAND_NAME = 'edit-message' as const
 
@@ -234,6 +262,9 @@ export const EDIT_COMMAND_NAME = 'edit-message' as const
 
 /** packages/core/session/src/index.ts:778 起 Session 类上插件用到的成员。 */
 export interface SessionLike {
+  /** 这条会话的 id（宿主是 branded 的 `SessionId`，运行时就是 `session-<uuid>` 那串）。
+   * 写路由只能按 id 找人：`ctx.agents.list()` 里那条 Agent 就靠它对上号（core/session/src/index.ts:329）。 */
+  readonly id: string
   /** 当前有效会话视图；`nodes` 是模型这次能看到的记录序号清单。 */
   readonly surface: {
     readonly nodes: readonly Seq[]
@@ -259,15 +290,47 @@ export interface AgentLike {
     readonly nextTurn: readonly unknown[]
     readonly nextStep: readonly unknown[]
   }
+  /**
+   * 这个 Agent **自己的作用域**上下文（packages/core/agent/src/runtime-types.ts:202-203：
+   * Agent-scoped context，unwind on disposal）。分层登记就认它：从这份上下文里取服务、
+   * 登记落进的就是这个 Agent 的那一层，而合并时「最近的 scope 占住这个名字」
+   * （packages/core/scope/src/store.ts:201-217）。宿主的命令表正是这样分层的
+   * （packages/interaction/commands/src/index.ts:285-292 + :103 那句报错）。
+   */
+  readonly ctx: {
+    /**
+     * 在这个 Agent 的作用域里**再开一层注入了这些服务的子上下文**，从它身上取服务来登记。
+     *
+     * 不能直接读 `agent.ctx.commands`：真机实测那里回的是 cordis 的注入闸门报错
+     * `cannot get property "commands" without inject`（那份上下文属于这个 Agent 自己的 fiber，
+     * 它的依赖清单里没有我们想要的服务）。宿主的每-Agent 挂载走的就是这条注入
+     * （packages/subagent/subagent-dsh-sdk/tests/fixtures/loader/scoped-tool-subagent.ts:18-27
+     * 写的正是 `agent.ctx.inject(ToolSubagent.inject, (runtimeCtx) => …)`）。
+     * 子上下文是从 `agent.ctx` 派生的，作用域键**沿原型链继承**（cordis 的 extend/isolate 语义），
+     * 所以那里登记下的还是这个 Agent 那一层；子 fiber 随这个 Agent 一起收，
+     * 遮蔽的自然寿命就是这条会话活着的时间。
+     */
+    inject(
+      names: readonly ['commands'],
+      callback: (scoped: { commands: CommandsLike }) => void | (() => void),
+    ): unknown
+  }
   // 备注：宿主的 Agent 运行时面上还有 status / cancel / whenIdle / ctx 这几个成员
   // （packages/core/agent/src/runtime-types.ts:191-221 对 Agent 的模块增强）。
   // 「删除会话」本来想靠它们把一条活会话送下去，真机量过之后没用上——退场能力不在插件手里，
   // 依据写在 src/session-delete.ts 头注，所以这里不再声明用不到的成员。
+  // `ctx` 这一项是本行为「让 /compact 不怕关浏览器」加回来的：顶掉那条命令必须在
+  // Agent 自己的作用域里登记，全局那层同名会直接抛（见 src/compact.ts 头注）。
 }
 
 /** packages/core/agent/src/index.ts:311 `turnBoundaryOf`。 */
 export interface AgentsLike {
   turnBoundaryOf(session: SessionLike): { readonly openTurnStartSeq: Seq | null }
+  /**
+   * 这个进程里**当前活着**的 Agent（packages/core/agent/src/index.ts:599 `list()`）。
+   * 插件加载这一刻已经建好的会话不在 `agent/created` 上回头通知，只能这样补一次。
+   */
+  list(): readonly AgentLike[]
 }
 
 /** packages/core/session/src/index.ts `SessionStore.flush`——落盘检查点。 */
@@ -439,13 +502,31 @@ export interface FileRefLike {
 export type ParsedFileRef = { readonly ok: true; readonly ref: FileRefLike } | { readonly ok: false; readonly reason: string }
 
 /**
- * 附件存储的读取面（只用一个成员）。插件 API 目录 `attachments` 一节
+ * 附件存储里本插件用到的两面：读字节、把一批图片落库。插件 API 目录 `attachments` 一节
  * api-catalog.ts:505-509：`readFileStream(ref, signal?): AsyncIterable<Uint8Array>`，
  * 有界分块产出并在读取中校验摘要与字节数；本地实现在
  * packages/attachment/attachment-local/src/index.ts:265。
+ * `saveImages` 在同一节 api-catalog.ts:447（`inputs` 按 owning-message 顺序给，返回同序的 durable 引用）；
+ * 宿主把发送框里的图片交进命令 handler 之前走的也是这一步 —— 它那层公开入口
+ * packages/attachment/attachment/src/admission.ts:49-54 只是"base64 解码 + 调 saveImages"。
  */
 export interface AttachmentsLike {
   readFileStream(ref: FileRefLike, signal?: AbortSignal): AsyncIterable<Uint8Array>
+  saveImages(
+    inputs: readonly { data: Uint8Array; mediaType: string; name?: string }[],
+  ): Promise<readonly unknown[]>
+}
+
+/**
+ * 上传凭据的取回面（只用一个成员）。插件 API 目录 `fileUploads` 一节 api-catalog.ts:1441：
+ * `resolve(agent, receiptId): StagedAttachment | undefined` —— 未知或属于别人会话的凭据回 `undefined`。
+ * 宿主命令通道把发送框里的文件落成 durable 块之前走的正是这一步
+ * （packages/interaction/commands/src/index.ts:399 配 packages/client/file-upload/src/index.ts:71-74）。
+ * 按次 `ctx.get(...)` 取，不写进 `inject`：没装文件上传的装配里，带图片的编辑照样能成，
+ * 而带文件的编辑会如实回一个 `attachment_invalid`（可选依赖的先例见 src/index.ts:77-81）。
+ */
+export interface FileUploadsLike {
+  resolve(agent: AgentLike, receiptId: string): { readonly type?: unknown; readonly attachment?: unknown } | undefined
 }
 
 /** 附件读取路由的依赖：宿主 `ctx.attachments` 里我们真正用到的那点能力。 */
@@ -509,6 +590,11 @@ export type CommandResult =
  * （packages/interaction/commands/src/index.ts:389-421）。
  */
 export interface CommandInvocation {
+  /**
+   * 这次执行的配对 id，已经写进它的 `command/run`（packages/interaction/commands/src/index.ts:42-43）。
+   * 本插件用它当压缩事件的 `sourceCommandId`，让界面那张压缩卡认得出是哪一次。
+   */
+  readonly commandId: string
   readonly agent: AgentLike
   readonly rawInput: string
   /** 随这条命令一起提交的附件块（图片 / 文件），按提交顺序。 */
@@ -520,8 +606,14 @@ export interface CommandInvocation {
  * 命令定义。同上 `CommandDefinition`（index.ts:61-78），只用得到的字段；
  * `input` 的形状是宿主的 `CommandInputDescriptor`
  * （packages/interaction/commands/src/types.ts:20：`{ hint; attachments? }`）。
+ * `definitionId` 是宿主的**第一方身份**（同文件 index.ts:63 与 :210-224：登记时原样收下，
+ * 再放进 `list` 回给客户端的 descriptor）。客户端按它认第一方命令：补全菜单里那张本地化 face
+ * 走 packages/client/ui-commands/src/client/presentation.ts:57-64，中文别名 `/压缩` 走
+ * packages/interaction/commands/src/builtin.ts:43-48，两处都比的是 `definitionId === '@deepseek-ai/dsh-command-compact'`。
+ * 所以顶掉宿主那条时要把这个身份**一并照抄**，漏了就会莫名其妙少掉菜单 face 与别名（真机对照过）。
  */
 export interface CommandDefinition {
+  readonly definitionId?: string
   readonly name: string
   readonly description: string
   readonly input?: { readonly hint: string; readonly attachments?: boolean }
@@ -532,7 +624,28 @@ export interface CommandDefinition {
 /** packages/interaction/commands/src/index.ts `commands` 服务。 */
 export interface CommandsLike {
   register(definition: CommandDefinition): () => void
+  /**
+   * 解析这条会话**此刻生效**的那条命令：全局那份加上作用域链上的覆盖
+   * （packages/interaction/commands/src/index.ts:328-330）。两处用到它：
+   * 一是在顶掉 `/compact` **之前**抓一次宿主那份定义，把换过取消源的调用原样交回宿主的处理器去跑
+   * （依据逐条写在 src/compact.ts 头注）；二是登记之后当场自查一次 —— 回的那一份的 `handler`
+   * 是不是我们那份**函数本身**，是「这个名字到底顶没顶掉」唯一可靠的比法
+   * （这份定义连说明带 `definitionId` 都照抄了宿主原文，字面上分不出来）。
+   */
+  find(agent: AgentLike, name: string): CommandDefinition | undefined
 }
+
+/* --------------------------- 手动压缩这条路的装配事实 --------------------------- */
+
+/**
+ * 这一层**没有** `CompactionLike` 这类接缝声明，这不是漏了写：压缩引擎在 cordis 的**隔离组**里
+ * （packages/bundle/web-app/presets/standard.patch.yml:69-81 写的是 `id: compaction` 那个组
+ * `group: true` 且 `isolate: { compaction: true }`，组里才是 `compaction-basic` 与
+ * `command-compact`），隔离过的服务名在组外解析到另一个标签，本插件读不到 ——
+ * 真机实测 `ctx.get('compaction')` 回 `undefined`、`ctx.inject(['compaction'], 回调)` 的回调根本不跑。
+ * 所以这一层走的是**同一组登记进全局命令表的那条 `/compact`**（`ctx.commands` 没被隔离）：
+ * 抓住宿主那份定义、换掉取消源、交回去跑。做法与逐条依据写在 src/compact.ts 头注。
+ */
 
 /** packages/session/session-projection/src/index.ts:51 `ProjectionHandle`（用到的成员）。 */
 export interface ProjectionHandleLike<State> {
@@ -575,10 +688,46 @@ export interface PluginContext {
   /** 浏览器 HTTP 载体：只用 `register` 登记那条只读的附件读取路由。 */
   readonly webServer: WebServerLike
   /**
+   * 订阅宿主声明过的事件。**本插件只用 `agent/created` 与 `agent/disposed`**：前者要在每个 Agent
+   * 自己的作用域里登记东西，只有这一处能拿到那个 `agent.ctx`；后者用来把账清掉，同一条会话之后
+   * 再打开还能重新顶一次。补「已经活着的」那一次照宿主自己的写法
+   * （packages/subagent/subagent-dsh-sdk/tests/fixtures/loader/scoped-tool-subagent.ts:29-30）。
+   *
+   * **第三个参数写 `{ global: true }`**：这两条事件都是在 agent 自己的 carrier 上派发的
+   * （packages/core/agent/src/index.ts:575
+   * `this.ctx.serial(entry.carrier, 'agent/created', …)`），而 cordis 每次派发都要过一遍
+   * context filter（lib/types/events.d.ts:100-106 的 `global` 选项；filter 键本身在
+   * lib/types/context.d.ts:45-46），挂在插件 fiber 上的监听者不写明就可能被这道过滤挑掉。
+   * 宿主自己订阅 `agent/created` 用的就是 `{ global: true }`
+   * （packages/api/session-controller/src/state/listener.ts:46），本插件照它写并在真机验过每次都能听到；
+   * **不带的那一面没验过，所以别把它当装饰删掉**。`agent/disposed` 的载荷只有 `{ agent }`，
+   * 所以下面那份 payload 形状里 `source` 写成可选。
+   *
+   * cordis 把监听者算在**当前 fiber** 名下、fiber 卸载即摘
+   * （lib/types/events.d.ts:171-176），返回值也是 disposer。
+   */
+  on(
+    name: 'agent/created' | 'agent/disposed',
+    listener: (payload: { agent: AgentLike; source?: string }) => void | Promise<void>,
+    options?: { readonly global?: boolean },
+  ): () => void
+  /**
+   * 宿主日志：只用来把「没能顶掉 /compact」与「后台压缩没跑完」这类事说清楚 ——
+   * 这两种都不改变功能可用，所以不换成界面上的话。写法照宿主自己那处
+   * （packages/core/agent/src/index.ts:544 `this.ctx.logger.warn(...)`）。
+   */
+  readonly logger: { warn(message: string): void, info(message: string): void }
+  /**
    * 按服务键取宿主能力。**可选依赖就这么读**：`workspaceRegistry` / `sessionPersistence`
    * 不进 `inject`，否则没装这两样的装配会连编辑功能一起不激活
    * （宿主自己也这么用，packages/client/ui-workspace/src/client/index.ts:287
    * `ctx.get('productAnalytics')?.track(...)`）。
+   *
+   * **但 `compaction` 取不到，这不是时机问题**：真机实测 `ctx.get('compaction')` 无论何时都回
+   * `undefined`，连 `ctx.inject(['compaction'], 回调)` 的回调都不跑 —— 因为那个服务被
+   * `isolate: { compaction: true }` 关进了它自己的隔离组（装配写法见上面「手动压缩这条路的装配事实」
+   * 那段与 packages/bundle/web-app/presets/standard.patch.yml:69-81）。
+   * 所以这一层改走命令表：见 `CommandsLike.find`。
    */
   get(key: string): unknown
   /** 发一条声明过的并行事件（`workspace/session-stop`）。 */

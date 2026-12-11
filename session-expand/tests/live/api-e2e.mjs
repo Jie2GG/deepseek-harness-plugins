@@ -1,12 +1,15 @@
 /**
  * 真机验收脚本（需要一份正在运行的 DSH）：走宿主自己的接口跑完
- * 「发问 → 编辑（随命令带一张图片附件）→ 回退 → 重新回答 → 再追问 → 再编辑一次」，
+ * 「发问 → 编辑（随请求带一张图片附件）→ 回退 → 重新回答 → 再追问 → 再编辑一次」，
  * 并从会话事件与投影读数里逐项核对。
  *
- * 这一轮编辑改到 DSH 官方发送框里做，界面那条路走的是
- * `claim.submit → /edit-message {"seq":…,"text":…} + 附件`；
- * 本脚本用同一条接口形状（命令带 seq 定位 + `submittedAttachments`），把宿主那侧的
- * 附件落库、块序、连续编辑保留原附件这几件事钉死，界面上的芯片交给 browser-e2e.mjs。
+ * 编辑这一路的落盘通道现在是插件自己那条写路由：`claim.submit → POST /session-expand/edit
+ * {sessionId, args:"{\"seq\":…,\"text\":…}", attachments:[…]}`（从前是宿主目录里那条 `/edit-message`
+ * 命令；为什么换、换了少什么，依据全写在 src/edit-route.ts 头注）。本脚本用同一个接口形状
+ * （args 带 seq 定位 + 内联 base64 的图片），把**插件自己**把附件落成 durable 块、块序、
+ * 连续编辑保留原附件这几件事钉死，另外钉住这条路由的守门（只认 POST、要登录、拒跨源、
+ * 请求体不成形不回半句）、回执**只有码没有句子**，以及读数里那条「最后一条真人提问」
+ * ——菜单里那行 `/edit` 的默认目标。界面上的芯片与菜单那一行交给 browser-e2e.mjs。
  *
  * 用法：
  *   node tests/live/api-e2e.mjs --url "http://127.0.0.1:PORT/?token=…"
@@ -151,6 +154,37 @@ const textOfBlocks = (blocks) => (blocks ?? [])
 /** 随编辑提交的那张图片落库后的 durable id：最后一段"再编辑一次"要核对它没被丢掉。 */
 let carriedImageId = null
 
+/**
+ * 打插件自己那条写路由（`POST /session-expand/edit` 与 `POST /session-expand/delete` 同一个形状）。
+ * `cookie:false` 验没登录的连接进不来，`method` 验只认 POST，`headers` 改 Origin 验跨源，
+ * `raw` 送一个不成形的请求体；回来的不是 JSON 时 `payload` 是 null，由断言去说这件事。
+ */
+const postRoute = async (path, body, options = {}) => {
+  const headers = { 'content-type': 'application/json' }
+  if (options.cookie !== false) headers.cookie = cookie
+  for (const [name, value] of Object.entries(options.headers ?? {})) headers[name] = value
+  const method = options.method ?? 'POST'
+  // GET 这条要单独走：fetch 不允许 GET 带请求体（真宿主的守门正是在方法那一步就收手）。
+  const withBody = method !== 'GET' && method !== 'HEAD'
+  const response = await fetch(`${origin}${path}`, {
+    method,
+    headers,
+    ...(withBody ? { body: options.raw ?? JSON.stringify(body ?? {}) } : {}),
+    redirect: 'manual',
+  })
+  const text = await response.text()
+  let payload = null
+  try {
+    payload = JSON.parse(text)
+  } catch { /* 让断言去说这件事 */ }
+  return { status: response.status, allow: response.headers.get('allow') ?? '', text, payload }
+}
+
+/** 编辑那条写路由：`args` 就是当年送进命令行的那一段 JSON 文本，一字没改。 */
+const EDIT_API = '/session-expand/edit'
+const postEdit = (args, attachments = [], options = {}) =>
+  postRoute(EDIT_API, { sessionId, args, attachments }, options)
+
 const checks = []
 function check(name, ok, detail) {
   checks.push({ name, ok })
@@ -199,17 +233,39 @@ if (firstUser === undefined) {
   process.exit(1)
 }
 
-// 编辑这条提问：正文改成「蓝色」并随命令带一张图片附件，期望它之后的内容全部退出有效会话。
-const line = `/edit-message ${JSON.stringify({ seq: firstUser.seq, text: `背景：${BLUE}。只回答两个字：好的` })}`
-// 网关按查找参数收 agentId（宿主方法签名里的 agent 在 wire 上是 agentId）。
-const executed = await call('commands', 'execute', {
-  agentId: sessionId,
-  line,
-  submittedAttachments: [{ type: 'image', mediaType: 'image/png', data: TINY_PNG, name: 'e2e-edit.png' }],
-})
-const commandResult = executed?.result ?? executed
-check('/edit-message 命令（seq 定位 + 带附件）被宿主接受并报告成功', commandResult?.kind === 'success',
-  brief(commandResult?.text ?? commandResult))
+// 编辑这条提问：正文改成「蓝色」并随请求带一张图片附件，期望它之后的内容全部退出有效会话。
+const line = JSON.stringify({ seq: firstUser.seq, text: `背景：${BLUE}。只回答两个字：好的` })
+const edited = await postEdit(line, [{ type: 'image', mediaType: 'image/png', data: TINY_PNG, name: 'e2e-edit.png' }])
+check('编辑写路由（seq 定位 + 随请求带一张图片）收下并答成功',
+  edited.status === 200 && edited.payload?.ok === true, `HTTP ${String(edited.status)}：${edited.text.slice(0, 160)}`)
+check('回执只有三个序号、没有句子：宿主半区不参与说哪国话',
+  edited.payload?.ok === true && typeof edited.payload.seq === 'number'
+  && typeof edited.payload.replacedSeq === 'number' && typeof edited.payload.rolledBack === 'number'
+  && edited.payload.text === undefined, brief(edited.payload))
+
+// 菜单里那一行「编辑 edit」由浏览器注册：目录里不该再多占一行 —— 多一行就是画不出图标与本地化标题的裸行。
+const catalog = await call('commands', 'list', { agentId: sessionId })
+const catalogNames = Array.isArray(catalog?.value) ? catalog.value.map((row) => row?.name) : []
+check('宿主指令目录里没有编辑命令：edit-message 与 edit 都不在',
+  !catalogNames.includes('edit-message') && !catalogNames.includes('edit'),
+  `目录里的行：${brief(catalog?.value ?? catalog)}`)
+
+// 这条写路由的守门：方法、鉴权、来路、请求体形状，一层不通就到此为止。
+const editGet = await postEdit(line, [], { method: 'GET' })
+check('编辑只认 POST：拿 GET 去点它得吃 405，并带上 Allow',
+  editGet.status === 405 && editGet.allow.includes('POST'), `HTTP ${String(editGet.status)} allow=${editGet.allow || '(空)'}`)
+const editNoAuth = await postEdit(line, [], { cookie: false })
+check('没登录的连接进不来这条写路由',
+  editNoAuth.status === 401 || editNoAuth.status === 403 || editNoAuth.status >= 300, `HTTP ${String(editNoAuth.status)}`)
+const editCross = await postEdit(line, [], { headers: { origin: 'http://evil.example' } })
+check('别的地方的页面 POST 过来会被拒在门外（403）', editCross.status === 403,
+  `HTTP ${String(editCross.status)}：${editCross.text.slice(0, 120)}`)
+const editJunk = await postEdit(undefined, [], { raw: 'not json' })
+check('请求体不是 JSON 就 400 + body_invalid：不去猜',
+  editJunk.status === 400 && editJunk.text.includes('body_invalid'), `HTTP ${String(editJunk.status)}：${editJunk.text.slice(0, 120)}`)
+const editNoArgs = await postRoute(EDIT_API, { sessionId })
+check('少了 args 就 400：没点名改成什么都记不下去',
+  editNoArgs.status === 400 && editNoArgs.text.includes('body_invalid'), `HTTP ${String(editNoArgs.status)}：${editNoArgs.text.slice(0, 120)}`)
 
 await waitIdle(sessionId)
 const after = await readEvents(sessionId)
@@ -270,17 +326,31 @@ if (view !== undefined) {
     && turnsOf(0).every((turn) => !turnsOf(1).includes(turn)),
   `版本 ${String(versions.length)}；第 1 版轮次 ${JSON.stringify(turnsOf(0))}，第 2 版轮次 ${JSON.stringify(turnsOf(1))}`)
 
-  // 界面上不再显示那两行提示：读数要点名给出它们的行身份，且对得上日志里我们自己产生的那两条记录。
+  // 菜单那一行的默认目标：最后一条还在有效会话里的真人提问。正文取**当前显示那一版**，
+  // 号用的是这条提问的**位置号**（它最初那条记录）——与对话里那一行的身份、行上那颗「编辑」按钮
+  // 送出的 token 同一个号，用户在两处看到的数字才一致；位置号本身已经退出成员表（被替换版顶掉）。
+  const target = view.lastPrompt
+  check('读数给出「最后一条真人提问」：号是这条提问的位置号，正文是改后的那一版',
+    target !== undefined && target.seq === firstUser.seq
+    && target.seq !== replacement.seq
+    && (view.nodes ?? []).includes(target.seq) === false
+    && (view.nodes ?? []).includes(replacement.seq)
+    && textOfBlocks(target.blocks).includes('蓝色'),
+  `lastPrompt seq=${String(target?.seq)} 正文=${textOfBlocks(target?.blocks).slice(0, 40)}`)
+
+  // 点名清单：新日志里不再有我们那对命令记录（宿主没有「别记这条命令」的开关，只能不登记命令）。
   const quiet = view.quiet ?? {}
   const ourCommands = after.filter((event) => event.type === 'command/run' && event.data?.name === 'edit-message')
     .map((event) => event.data?.commandId)
   const ourWakes = after.filter((event) => event.type === 'user/message' && event.surfaceOp === 'append'
     && (event.data?.content ?? []).length === 0 && event.data?.source?.kind === 'retry')
     .map((event) => event.data?.id)
-  check('读数点名要收起这两行：命令留痕与续写回执的身份都对得上日志',
-    JSON.stringify(quiet.commandIds ?? []) === JSON.stringify(ourCommands)
-    && (quiet.wakeIds ?? []).length === 1 && ourWakes.includes((quiet.wakeIds ?? [])[0]),
-  `点名命令 ${JSON.stringify(quiet.commandIds ?? [])}（日志 ${JSON.stringify(ourCommands)}）；点名续写 ${JSON.stringify(quiet.wakeIds ?? [])}（日志同类 ${JSON.stringify(ourWakes)}）`)
+  check('编辑不再产生命令留痕：日志里没有那对记录，点名的命令清单也是空的（旧会话仍由那段折叠收起）',
+    ourCommands.length === 0 && (quiet.commandIds ?? []).length === 0,
+  `日志里那条命令的记录 ${String(ourCommands.length)} 条；点名 ${JSON.stringify(quiet.commandIds ?? [])}`)
+  check('续写那一行仍要点名收起：它是宿主唤醒模型的必然产物，身份对得上日志',
+    (quiet.wakeIds ?? []).length === 1 && ourWakes.includes((quiet.wakeIds ?? [])[0]),
+  `点名续写 ${JSON.stringify(quiet.wakeIds ?? [])}（日志同类 ${JSON.stringify(ourWakes)}）`)
 }
 
 // 行为检验：被回退的「红色」不该再影响模型，改后的「蓝色」要作数。
@@ -301,13 +371,9 @@ check('追问回答的是改后的「蓝色」，不是被回退的「红色」'
 
 // 再编辑同一条一次（这次不带附件）：核对"原附件一律保留"与连续编辑仍只占一个位置。
 const THIRD = `背景：${BLUE}。第三次问法，只回答两个字：好的`
-const againExecuted = await call('commands', 'execute', {
-  agentId: sessionId,
-  line: `/edit-message ${JSON.stringify({ seq: firstUser.seq, text: THIRD })}`,
-  submittedAttachments: [],
-})
-check('第二次编辑（不带附件）也被宿主接受', (againExecuted?.result ?? againExecuted)?.kind === 'success',
-  brief(againExecuted?.result ?? againExecuted))
+const againEdit = await postEdit(JSON.stringify({ seq: firstUser.seq, text: THIRD }))
+check('第二次编辑（不带附件）也收下', againEdit.status === 200 && againEdit.payload?.ok === true,
+  `HTTP ${String(againEdit.status)}：${againEdit.text.slice(0, 120)}`)
 await waitIdle(sessionId)
 const third = await readEvents(sessionId)
 const replacements = third.filter((event) => event.type === 'user/message'
@@ -328,25 +394,30 @@ check('版本清单多出第 3 版，且仍挂在那条提问的位置上',
   (thirdView.positions?.[String(firstUser.seq)]?.versions ?? []).length === 3
   && textOfBlocks(thirdView.positions?.[String(firstUser.seq)]?.versions?.[2]?.blocks).includes('第三次问法'),
 `版本数 ${String((thirdView.positions?.[String(firstUser.seq)]?.versions ?? []).length)}`)
-check('两次编辑的两行命令留痕都被点名收起',
-  (thirdView.quiet?.commandIds ?? []).length === 2
-  && JSON.stringify(thirdView.quiet?.commandIds) === JSON.stringify(third.filter((event) => event.type === 'command/run'
-    && event.data?.name === 'edit-message').map((event) => event.data?.commandId)),
-  `点名 ${JSON.stringify(thirdView.quiet?.commandIds ?? [])}`)
+check('两次编辑都没留下命令留痕，替换记录却有两条：语义全在替换事件里，不在命令记录里',
+  (thirdView.quiet?.commandIds ?? []).length === 0
+  && third.filter((event) => event.type === 'command/run' && event.data?.name === 'edit-message').length === 0
+  && replacements.length === 2,
+`点名 ${JSON.stringify(thirdView.quiet?.commandIds ?? [])}；替换记录 ${String(replacements.length)} 条`)
+// 连续编辑之后位置号不变（还是这一条提问），正文换成第二次改完那一版：界面上那一行也是它。
+check('连续编辑后「最后一条提问」仍是同一条提问、正文是第三次问法',
+  thirdView.lastPrompt?.seq === firstUser.seq
+  && thirdView.lastPrompt?.seq !== secondReplacement?.seq
+  && textOfBlocks(thirdView.lastPrompt?.blocks).includes('第三次问法'),
+`lastPrompt seq=${String(thirdView.lastPrompt?.seq)}｜位置号应为 ${String(firstUser.seq)}、替换版是 ${String(secondReplacement?.seq)}`)
 
 // 发送框上方那条「附件联动清单」落到命令上：keepAttachments 点名这次编辑要保留哪些原附件。
 const carriedId = typeof carriedImageId === 'string' ? carriedImageId : ''
 check('联动清单点名要用 durable id，前面那步已经拿到了', carriedId !== '', `carriedImageId=${String(carriedId)}`)
 if (carriedId !== '') {
-  const dropLine = `/edit-message ${JSON.stringify({
+  const dropArgs = JSON.stringify({
     seq: firstUser.seq,
     text: `背景：${BLUE}。这次编辑不带那张图`,
     keepAttachments: [],
-  })}`
-  const dropped = await call('commands', 'execute', { agentId: sessionId, line: dropLine, submittedAttachments: [] })
-  const dropResult = dropped?.result ?? dropped
-  check('keepAttachments 给了空清单也被宿主接受（这次就是不带原图）', dropResult?.kind === 'success',
-    brief(dropResult?.text ?? dropResult))
+  })
+  const dropped = await postEdit(dropArgs)
+  check('keepAttachments 给了空清单也照常收下（这次就是不带原图）', dropped.payload?.ok === true,
+    `HTTP ${String(dropped.status)}：${dropped.text.slice(0, 120)}`)
   await settleSoon(sessionId)
   const droppedEvents = await readEvents(sessionId)
   const droppedReplacement = droppedEvents.filter((event) => event.type === 'user/message'
@@ -362,28 +433,36 @@ if (carriedId !== '') {
   `durable id ${carriedId.slice(0, 20)}…`)
 
   // 清单形状写错必须明确拒绝：最怕的是字段名打错了却静默把附件丢了。
-  const badLine = `/edit-message ${JSON.stringify({ seq: firstUser.seq, text: '清单形状不对', keepAttachments: 'all' })}`
-  const bad = await call('commands', 'execute', { agentId: sessionId, line: badLine, submittedAttachments: [] })
-  const badResult = bad?.result ?? bad
+  const bad = await postEdit(JSON.stringify({ seq: firstUser.seq, text: '清单形状不对', keepAttachments: 'all' }))
   await settleSoon(sessionId)
   const afterBad = await readEvents(sessionId)
   const badReplacements = afterBad.filter((event) => event.type === 'user/message'
     && event.surfaceOp !== undefined && event.surfaceOp !== 'append')
-  check('keepAttachments 形状不对时命令拒绝，且一条替换记录都不落',
-    badResult?.kind === 'error' && String(badResult?.text ?? '').includes('keepAttachments')
+  check('keepAttachments 形状不对时回 invalid_keep（只有码，字段名在界面那句话里），且一条替换记录都不落',
+    bad.status === 200 && bad.payload?.ok === false && bad.payload.code === 'invalid_keep'
+    && bad.payload.text === undefined
     && badReplacements.length === 3,
-  `命令回 ${String(badResult?.kind)}：${brief(badResult?.text ?? badResult)}；替换记录 ${String(badReplacements.length)} 条`)
+  `HTTP ${String(bad.status)}：${brief(bad.payload)}；替换记录 ${String(badReplacements.length)} 条`)
+  // 点名的记录在日志里根本没有：回的必须是**数得出来的码**（这条路上 planEdit 认的是 not_editable），
+  // 而且不能静默退化成"追加一条新提问"。码要能翻成话，tests/client-copy.test.mjs 对着码表配字典。
+  const ghostSeq = await postEdit(JSON.stringify({ seq: 999_999, text: '这条不存在' }))
+  const afterGhost = await readEvents(sessionId)
+  const ghostReplacements = afterGhost.filter((event) => event.type === 'user/message'
+    && event.surfaceOp !== undefined && event.surfaceOp !== 'append')
+  check('点名一条不存在的记录：回一个码（not_editable 或 not_found），且一条替换记录都不多',
+    ghostSeq.status === 200 && ghostSeq.payload?.ok === false
+    && ['not_editable', 'not_found'].includes(ghostSeq.payload.code) && ghostSeq.payload.text === undefined
+    && ghostReplacements.length === badReplacements.length,
+  `HTTP ${String(ghostSeq.status)}：${brief(ghostSeq.payload)}；替换记录 ${String(ghostReplacements.length)} 条（前一步 ${String(badReplacements.length)} 条）`)
 
   // 不写这个字段就一律保留：已经去掉的不会自己回来，也不该被"缺省"重新塞进来。
-  const plainLine = `/edit-message ${JSON.stringify({ seq: firstUser.seq, text: `背景：${BLUE}。不带清单的第五次` })}`
-  const plain = await call('commands', 'execute', { agentId: sessionId, line: plainLine, submittedAttachments: [] })
-  const plainResult = plain?.result ?? plain
+  const plain = await postEdit(JSON.stringify({ seq: firstUser.seq, text: `背景：${BLUE}。不带清单的第五次` }))
   await settleSoon(sessionId)
   const plainEvents = await readEvents(sessionId)
   const plainReplacement = plainEvents.filter((event) => event.type === 'user/message'
     && event.surfaceOp !== undefined && event.surfaceOp !== 'append').at(-1)
-  check('不写 keepAttachments 时命令照常落账，且不会把上次去掉的图又塞回来',
-    plainResult?.kind === 'success'
+  check('不写 keepAttachments 时照常落账，且不会把上次去掉的图又塞回来',
+    plain.payload?.ok === true
     && (plainReplacement?.data?.content ?? []).every((block) => block.type === 'text')
     && textOfBlocks(plainReplacement?.data?.content).includes('第五次'),
   `块序 ${JSON.stringify((plainReplacement?.data?.content ?? []).map((block) => block.type))}`)
@@ -423,27 +502,8 @@ check('形状对但存储里没这件：答 500 说明读失败，不返回一�
 
 // ---- 删除会话那条路由：先验守门，再真删一条刚建好的会话，并到现场去核对盘上没了 ----
 const DELETE_API = '/session-expand/delete'
-/** 打一次这条路由；`cookie:false` 用来验没登录的连接进不来。 */
-const postDelete = async (body, options = {}) => {
-  const headers = { 'content-type': 'application/json' }
-  if (options.cookie !== false) headers.cookie = cookie
-  for (const [name, value] of Object.entries(options.headers ?? {})) headers[name] = value
-  const method = options.method ?? 'POST'
-  // GET 这条要单独走：fetch 不允许 GET 带请求体（真宿主的守门正是在方法那一步就收手）。
-  const withBody = method !== 'GET' && method !== 'HEAD'
-  const response = await fetch(`${origin}${DELETE_API}`, {
-    method,
-    headers,
-    ...(withBody ? { body: options.raw ?? JSON.stringify(body ?? {}) } : {}),
-    redirect: 'manual',
-  })
-  const text = await response.text()
-  let payload = null
-  try {
-    payload = JSON.parse(text)
-  } catch { /* 回来的不是 JSON 时让断言去说这件事 */ }
-  return { status: response.status, allow: response.headers.get('allow') ?? '', text, payload }
-}
+/** 打一次删除这条路由：守门与编辑那条写路由共用同一份外壳（见上面的 `postRoute`）。 */
+const postDelete = (body, options = {}) => postRoute(DELETE_API, body, options)
 
 const anonDelete = await postDelete({ sessionId: ID_GHOST }, { cookie: false })
 check('删除这条路由也要先过鉴权：没登录的连接进不来',
@@ -668,6 +728,165 @@ const mainStill = await call('session', 'list', { _request: {} })
 check('只删了那条冷会话：本次验收的主会话还在清单里',
   (mainStill?.items ?? []).some((item) => item.sessionId === sessionId), brief(sessionId))
 
+// ---- 手动压缩：证明"这条命令不再挂在浏览器连接上"（本插件在该会话的作用域里顶掉了宿主的 /compact）----
+
+/** 轮询事件流水账直到谓词命中；超时回 undefined，由调用方如实报"这一刻是什么样"。 */
+async function waitEvent(target, predicate, ms = 60_000) {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const events = await readEvents(target)
+    const hit = events.find(predicate)
+    if (hit !== undefined) return { hit, events }
+    if (Date.now() > deadline) return { hit: undefined, events }
+    await new Promise((resolve) => {
+      setTimeout(resolve, POLL_MS)
+    })
+  }
+}
+
+// 宿主那条 /compact 的原样身份与说明（packages/compaction/command-compact/src/index.ts:103-105）：
+// 本插件那份遮蔽是逐字照抄它们的，所以这里比的也是"跟原版一模一样"，不是"变成了插件的说法"。
+const HOST_COMPACT_ROW = {
+  description: 'Compact older conversation history',
+  definitionId: '@deepseek-ai/dsh-command-compact',
+}
+// 宿主那句忙线原文（packages/compaction/command-compact/src/index.ts:30）：三种"现在压不成"共用它。
+const HOST_NOT_NOW_TEXT = 'Compaction is unavailable because this process has an active compaction, or the agent is not idle.'
+
+// 1) 命令表里那条 /compact 该跟原版**一字不差**：说明与第一方身份都逐字照搬宿主那份
+//    （packages/compaction/command-compact/src/index.ts:103-105）。照抄 definitionId 是有用处的：
+//    客户端按它认第一方命令，才给得出补全菜单里那张本地化 face（标签、说明、图标）与
+//    `/压缩` 这个中文别名（packages/interaction/commands/src/builtin.ts:4-30 与 :43-48、
+//    packages/client/ui-commands/src/client/presentation.ts:57-64）。
+//    注意这一条**证明不了遮蔽在岗** —— 字面一模一样正是照搬的目的；在岗由下面第 2 与第 5 条钉。
+const listed = await call('commands', 'list', { agentId: sessionId })
+const compactRow = (Array.isArray(listed) ? listed : []).find((item) => item?.name === 'compact')
+check('命令表里那行 /compact 的说明与第一方身份都跟原版一字不差（菜单 face 与 /压缩 别名照旧）',
+  compactRow?.description === HOST_COMPACT_ROW.description
+  && compactRow?.definitionId === HOST_COMPACT_ROW.definitionId,
+  brief(compactRow ?? '命令表里没有 compact 这一行'))
+
+// 1b) **宿主自己回的那一句原样转交**：不带我们写的话，也不补中文（自写文案那套已经撤了）。
+//     用一条刚建好、还没发言的会话演最省事 —— 它压根没东西可压，宿主的
+//     "No compactable history yet."（packages/compaction/command-compact/src/index.ts:69）
+//     在模型调用**之前**就回来，一次调用都不烧，正好是"半秒内能定论"那一类。
+const echoCreated = await call('session', 'create', { request: { cwd: 'D:/dsh-test' } })
+const echoId = echoCreated?.sessionId
+const echoFired = typeof echoId !== 'string' ? undefined
+  : await call('commands', 'execute', { agentId: echoId, line: '/compact', submittedAttachments: [] })
+check('宿主在半秒内给的结论整份原样转交（就是它那一句原文，没被改写成插件的话）',
+  echoFired?.result?.kind === 'success' && echoFired?.result?.text === 'No compactable history yet.',
+  brief(echoFired?.result ?? echoFired ?? echoCreated))
+// 顺手收掉这条一次性会话；删不动就算了，别为一件无关的事让验收红。
+if (typeof echoId === 'string') await postDelete({ sessionId: echoId })
+
+// 压之前把这段历史养厚一点：上面那几次编辑都要求"只回答两个字"，有效内容缩到宿主自己都会判
+// "压了不省"（实测报 `summary is not smaller than the shadowed content (459 >= 346)`，那一趟
+// 以 error 收口、一条历史都没让位）。这两轮是**刻意的种子**：让"确实让位了一段历史"这条判据
+// 测的是我们的接管生不生效，而不是模型这次话多不多。
+for (const seed of [
+  '请详细介绍一下 TCP 三次握手与四次挥手，分点写，至少 200 字。',
+  '再详细介绍一下 HTTP/1.1 与 HTTP/2 在多路复用上的差别，分点写，至少 200 字。',
+]) {
+  await call('session', 'prompt', {
+    request: {
+      requestId: `e2e-seed-${Math.random().toString(36).slice(2, 8)}`,
+      sessionId,
+      mode: 'queue',
+      content: [{ type: 'text', text: seed }],
+    },
+  })
+  await waitIdle(sessionId)
+}
+const seededView = (await call('session', 'projections', { request: { sessionId } }))?.values?.sessionEdit ?? {}
+check('压缩前这段历史够厚：有效成员够压，"让位一段历史"才测得出接管',
+  (seededView.nodes ?? []).length >= 8, `有效成员 ${String((seededView.nodes ?? []).length)} 条`)
+
+// 2) 发起 /compact 并计时。命门就在这段时间：宿主原本要等整趟压缩（含一次摘要模型调用）才返回，
+//    所以浏览器一断就把活儿砍了（packages/interaction/commands/src/index.ts:425 那场赛跑）。
+//    顶掉之后处理器同步起步就当场结算，所以"远快于压缩本身"就是这条规则已经改了的直接证据。
+const firedAt = Date.now()
+const compacted = await call('commands', 'execute', {
+  agentId: sessionId, line: '/compact', submittedAttachments: [],
+})
+const firedMs = Date.now() - firedAt
+const compactId = compacted?.commandId
+check('/compact 当场回 success，没等整趟压缩跑完',
+  compacted?.result?.kind === 'success' && firedMs < 15_000 && compactId !== undefined,
+  `${String(firedMs)}ms 返回：${brief(compacted?.result ?? compacted)}`)
+// 要等模型的这一趟只带**一句状态话**：回执是 `success` + 「正在压缩上下文」。
+// 不带 text 的话宿主会退回兜底词「已完成」（`GenericCommandCard.tsx:18-27` 取 `t('command.done')`），
+// 读起来像已经压完了；等替换记录落地，这一行会自己换成宿主那句本地化的「已压缩 N 条…」。
+// 这也是"这条走了本插件的处理器"的行为证据：宿主自己的成功回执只会是它那两句原文之一
+// （"No compactable history yet." 或 "Compacted N history items…"），「正在压缩上下文」这句
+// 只存在于宿主的界面词条里、不会作为命令回执落进日志。
+// 这一段之前的种子轮次保证有得压，所以这里不该是宿主的原话。
+check('交给后台那一瞬回执是那句状态话「正在压缩上下文」（顶掉宿主的兜底词「已完成」）',
+  compacted?.result?.kind === 'success' && compacted?.result?.text === '正在压缩上下文',
+  brief(compacted?.result ?? compacted))
+
+// 3) 响应回来那一刻，压缩应当**还在路上**：此刻还没有这次的 compaction/end。
+//    这一条是"活儿不在那条请求手里"的直接反证 —— 原来那种绑法，这一刻它才被压完。
+const atReturn = await readEvents(sessionId)
+check('响应回来时这一趟还没压完（已经不在那条请求的控制下了）',
+  !atReturn.some((event) => event.type === 'compaction/end' && event.data?.sourceCommandId === compactId),
+  `返回那一刻事件 ${String(atReturn.length)} 条，命令 id=${String(compactId ?? '?')}`)
+
+// 4) 趁它还在跑，再发一次 /compact：应当**当场**被拒，而不是排上第二趟。
+//    这一条钉住第一次确实还在后台跑。拒的那句话照抄宿主原文（busy 那句），所以它**只能**证明
+//    "当场拒了、没排第二趟"，证明不了是谁拒的 —— 插件这边按会话记账先拦（省一次深入引擎的往返），
+//    界面文案与宿主那句一模一样，这正是"照搬原版"要的口径。
+const again = await call('commands', 'execute', {
+  agentId: sessionId, line: '/compact', submittedAttachments: [],
+})
+check('压缩还在跑时再按一次，当场如实拒（不假装又排了一趟）',
+  again?.result?.kind === 'error'
+  && again?.result?.text === HOST_NOT_NOW_TEXT,
+  brief(again?.result ?? again))
+
+// 5) 命令留痕必须是真 success：宿主只要还在等 handler，断连那一刻就会把它写成 error
+//    （packages/interaction/commands/src/index.ts:427 与 :434-443）。
+const done = (await waitEvent(sessionId, (event) => event.type === 'command/done'
+  && event.data?.commandId === compactId, 30_000)).hit
+check('这条命令的留痕收成 success，不是那场赛跑写出来的假 error',
+  done?.data?.kind === 'success', brief(done?.data ?? null))
+
+// 6) 硬证据：那次请求早就结束了，压缩仍在宿主后台跑完 —— 等一对配对的 start / end，
+//    且 end 不带 error（带 error 就是摘要或收尾砸了）。摘要要真调模型，窗口给到 7 分钟。
+const opened = (await waitEvent(sessionId, (event) => event.type === 'compaction/start'
+  && event.data?.sourceCommandId === compactId, 60_000)).hit
+check('那次请求结束之后这一趟才开张（compaction/start 带上了这次的命令 id）',
+  opened !== undefined, `sourceCommandId=${String(compactId ?? '?')}`)
+const closedPair = (await waitEvent(sessionId, (event) => event.type === 'compaction/end'
+  && event.data?.sourceCommandId === compactId, 420_000)).hit
+check('浏览器那头的连接没了也照压完（compaction/end 出现且不带 error）',
+  closedPair !== undefined && closedPair.data?.error === undefined,
+  closedPair === undefined ? '等到 7 分钟仍未见 compaction/end' : brief(closedPair.data?.error ?? 'end 不带 error'))
+
+// 7) 压完了就得真的省下一段：被让位的记录数与省下的 token 数都写在事件里。
+const summary = (await waitEvent(sessionId, (event) => event.type === 'compaction/summary'
+  && event.data?.sourceCommandId === compactId, 30_000)).hit
+const shadowed = Number(summary?.data?.shadowedSeqs?.length ?? closedPair?.data?.shadowedSeqs?.length ?? 0)
+const savedTokens = Number(summary?.data?.shadowedTokenCount ?? closedPair?.data?.shadowedTokenCount ?? 0)
+check('这一趟确实让位了一段历史（不是空转）',
+  shadowed > 0 && savedTokens > 0, `让位 ${String(shadowed)} 条记录、约 ${String(savedTokens)} tokens`)
+
+// 8) 压缩之后这条会话还得能正常接着用：下一轮照常说得上话。
+await call('session', 'prompt', {
+  request: {
+    requestId: `e2e-post-compact-${Math.random().toString(36).slice(2, 8)}`,
+    sessionId,
+    mode: 'queue',
+    content: [{ type: 'text', text: '压缩之后照旧：只回答两个字：好的' }],
+  },
+})
+await settleSoon(sessionId)
+const afterCompact = await readEvents(sessionId)
+check('压缩之后仍能接着对话（后台这一趟没把会话卡住）',
+  afterCompact.some((event) => event.type === 'assistant/message' && event.seq > Number(closedPair?.seq ?? 0)),
+  `压缩 end 在 seq=${String(closedPair?.seq ?? '?')}，事件共 ${String(afterCompact.length)} 条`)
+
+
 // 浏览器半区：宿主要把插件的 client.js 排进页面的模块表，界面才可能长出「编辑」入口。
 const page = await fetch(`${origin}/`, { headers: { cookie } })
 const html = await page.text()
@@ -747,10 +966,14 @@ if (own?.url !== undefined) {
   check('浏览器脚本按声明的说明符取宿主官方零件',
     js.includes("require('@deepseek-ai/dsh-client-ui-primitives/client')"),
   `脚本 ${String(js.length)} 字节`)
-  // 这一轮的界面依赖都挂在宿主已有的门面上：三个座位名、发送框控制面、补全源登记。
+  // 这一轮的界面依赖都挂在宿主已有的门面上：座位名、发送框控制面、补全源登记，
+  // 外加这一轮新走的两条：往宿主的 `/` 指令面注册那一行（`commandUi`）、编辑交给插件自己那条写路由。
+  // 注意 `'conversation.input.overlay'` 已经不在名单里：覆盖确认那一步去掉了，本插件不再占那一格。
   for (const hook of [
     "'conversation.input.right'",
-    "'conversation.input.overlay'",
+    "'commandUi'",
+    'session-expand/edit',
+    'IconEditOutlineRegular',
     'requestDraftInitialization',
     'beginCommand',
     // 这一轮新增的复原能力：把正文里的 @ 引用贴回宿主的引用芯片，只用宿主公开的两下动词

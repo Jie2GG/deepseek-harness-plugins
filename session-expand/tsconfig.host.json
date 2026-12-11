@@ -23,11 +23,14 @@
     "skipLibCheck": true
   },
   "include": [
-    "src/index.ts",
-    "src/state.ts",
-    "src/edit.ts",
-    "src/attachment-route.ts",
-    "src/session-delete.ts",
-    "src/types.ts"
+      "src/index.ts",
+      "src/state.ts",
+      "src/edit.ts",
+      "src/attachment-route.ts",
+      "src/route-http.ts",
+      "src/edit-route.ts",
+      "src/session-delete.ts",
+      "src/compact.ts",
+      "src/types.ts"
   ]
 }
