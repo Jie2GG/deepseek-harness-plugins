@@ -8,9 +8,12 @@
 ### Changed
 
 - 本插件上架到 npm 了（`@jie2gg/dsh-plugin-session-expand@0.0.1`）：装它不必再 clone 这个仓库，
-  `dsh plugin --profile <name> add @jie2gg/dsh-plugin-session-expand` 就行；开发时改代码仍旧走本地目录那条。
+  `dsh plugin --profile <name> add @jie2gg/dsh-plugin-session-expand` 就行，npm 那份自带构建好的 `lib/`，
+  不用先跑 `pnpm run build`（实测到：按包名装只写进 `dependencies`，不会自动进 profile 的
+  `dsh.profile.bundles`，所以还要在 DSH 插件页那一行上**启用**——按本地目录装才会顺手加进去）；
+  开发时改代码仍旧走本地目录那条。
   顺带把发布要过的两道关写进 README（账号开 2FA 时只有 Automation 或勾了"绕过 2FA"的 token 发得动；
-  scoped 包的那个 scope 必须先在 npm 上存在）。
+  scoped 包的那个 scope 必须先在 npm 上存在，`@jie2gg` 是先在网页上建好的免费 org）。
 
 ## 0.0.1 - 2026-12-11
 

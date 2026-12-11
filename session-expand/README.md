@@ -288,8 +288,10 @@
 
 已经上架 npm（`@jie2gg/dsh-plugin-session-expand`，当前 `0.0.1`），两条路都行：
 
-- **从 npm 装**：`dsh plugin --profile <name> add @jie2gg/dsh-plugin-session-expand`
-  （那条 CLI 就是把参数原样转给 pnpm，所以包名直接有效）。
+- **从 npm 装**：`dsh plugin --profile <name> add @jie2gg/dsh-plugin-session-expand`，然后到 DSH 的
+  **插件**页在本插件那一行上**启用**、刷新页面即生效（那条 CLI 就是把参数原样转给 pnpm，所以包名直接
+  有效；实测按包名装只会进 `dependencies`，不会自动写进 profile 的 `dsh.profile.bundles`——按本地目录
+  装才会顺手加进去，所以这一步得点一下）。npm 那份产物自带构建好的 `lib/`，不用先 `pnpm run build`。
 - **从本地目录装**（开发时改代码要的是这条）：见仓库根 [README.md](../README.md) 的「Quick Start」——
   本目录 `pnpm install && pnpm run build`，然后在 DSH 插件页「添加插件」填本目录绝对路径
   （或 `dsh plugin --profile <name> add ./session-expand`）。装完在对应行上启用，刷新页面即生效。
