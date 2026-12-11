@@ -15,7 +15,7 @@
 | 插件 | 主要功能 | 状态 | 版本 | DSH 兼容范围 | 详细文档 |
 | --- | --- | --- | --- | --- | --- |
 | [ssh](ssh/) | 管理具名 SSH 目标与凭据，让会话经 `ssh_client` 远程执行命令、读写与搬运文件 | `experimental` | `0.1.0` | `>=0.2.2-rc.1 <0.3.0` | [使用说明](ssh/docs/DETAIL.zh.md) · [开发文档](ssh/README.md) · [CHANGELOG](ssh/CHANGELOG.md) |
-| [auth](auth/) | 给 Web 面板加登录门：用户管理与 TOTP / 通行密钥，按登录用户隔离会话、工作区与模型 API Key（中文名「认证」，曾用名 webauth） | `experimental` | `0.1.0` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](auth/docs/DETAIL.zh.md) · [安全说明](auth/docs/SECURITY.md) · [开发文档](auth/README.md) · [CHANGELOG](auth/CHANGELOG.md) |
+| [auth](auth/) | 给 Web 面板加登录门：用户管理与 TOTP / 通行密钥，按登录用户隔离会话、工作区与模型 API Key（中文名「认证」，曾用名 webauth） | `stable` | `0.1.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](auth/docs/DETAIL.zh.md) · [安全说明](auth/docs/SECURITY.md) · [开发文档](auth/README.md) · [CHANGELOG](auth/CHANGELOG.md) |
 | [session-expand](session-expand/) | 编辑已经发出去的用户消息：改后的内容顶替原消息的位置，它之后的内容退出当前有效会话，模型从新内容重新回答；会话「…」菜单里还能删掉不要的会话（宿主没有删除会话的动词，插件按宿主给的线索自己删盘；连这个窗口正开着的会话也能一键删——退场那一步是用户授权只借一处的宿主内部能力，送不走才整单拒并说明原因；连带删走的只有它自己派出去的子智能体会话，从它分叉出去的会话不受影响）；设置页里另有一节「会话管理」，做成一张会话台账：搜索框加两颗下拉（工作区 / 会话状态）、四列表格（表头全选、每行两行文字「名字 + 工作区名 · 日期」、状态一格三档上色、归档与删除两枚文字按钮），勾几条就逐条串行删几条（删除用的还是同一套实现，不新造批处理动词）；`/compact` 也不再怕关浏览器——命令当场收口，这一趟留在 DSH 手里跑完（顶掉宿主那条命令但一行都不重写它的实现，只换掉递给它的取消信号）（中文名「会话增强」，英文名 Session Expand；短名不取 `session` 是因为宿主基础包已有同名插件行，即会话存储本体） | `stable` | `0.0.1` | `>=0.2.3-alpha.3 <0.3.0` | [使用说明](session-expand/docs/DETAIL.zh.md) · [开发文档](session-expand/README.md) · [CHANGELOG](session-expand/CHANGELOG.md) |
 
 - 版本与兼容范围逐行取自各目录的 `package.json`，各插件独立计数。
@@ -24,8 +24,9 @@
   `ssh` 未声明，跟随所安装的 DSH 运行时。
 - `session-expand` **已上架 npm**（`@jie2gg/dsh-plugin-session-expand@0.0.1`，2026-12-11；registry 上的
   `dist.shasum` 与本地 `npm pack` 逐字节一致），按「已上架并正常维护才算 `stable`」这条门槛，索引里
-  它的状态改记 `stable`。`ssh` 与 `auth` 在 npm 注册表里还查不到，状态保持 `experimental`，
-  要装就走下面的本地目录方式。
+  它的状态改记 `stable`。`auth` 同样**已上架 npm**（`@jie2gg/dsh-plugin-auth@0.1.1`，2026-12-11，本地 tgz
+  的 sha1 与 registry 的 `dist.shasum` 逐字一致），状态一并改记 `stable`。只剩 `ssh` 在 npm 注册表里还查不到，
+  状态保持 `experimental`，要装就走下面的本地目录方式。
 
 ## Quick Start
 
@@ -43,8 +44,9 @@ pnpm run build
 [打包与安装插件](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.zh.md)。
 
 两条限制：**按 git 地址安装**只会拉到源码，而本仓库的插件只声明了 `prepack`、没有 pnpm 在 git 安装后运行的
-`prepare`，到手缺 `lib/` 会加载失败——请先自己构建；**按 npm 包名安装**只有已经上架的那一个可用：
-`@jie2gg/dsh-plugin-session-expand`（`0.0.1`），ssh 与 auth 还没发布，仍旧只能按上面的本地目录方式装。
+`prepare`，到手缺 `lib/` 会加载失败——请先自己构建；**按 npm 包名安装**只有已经上架的两个可用：
+`@jie2gg/dsh-plugin-session-expand`（`0.0.1`）与 `@jie2gg/dsh-plugin-auth`（`0.1.1`），ssh 还没发布，
+仍旧只能按上面的本地目录方式装。
 
 ## 阅读入口
 

@@ -142,10 +142,12 @@ Wiping it is a manual job — item by item in [OPERATIONS.md](OPERATIONS.md) §3
 
 ## Install and remove
 
-1. Build: `pnpm install && pnpm run build` inside the plugin directory (`lib/` is not committed).
-2. Install: on the DSH **plugins** page press **Add plugin** and give the absolute path of that directory,
-   then enable the row; or run `dsh plugin --profile <name> add .` there. **The package is not on npm yet**,
-   so installing by package name will not work.
+1. From npm (what a released build is for): `dsh plugin --profile <name> add @jie2gg/dsh-plugin-auth`. The
+   published copy ships a built `lib/`, so no build step. Measured on 0.1.1: that command also writes the
+   package into the profile's `bundles`, so there is no extra row to enable.
+2. From the local directory (what you want while hacking): first `pnpm install && pnpm run build` there
+   (`lib/` is not committed), then on the DSH **plugins** page press **Add plugin** with the absolute path of
+   that directory and enable the row, or run `dsh plugin --profile <name> add .` there.
 3. **Restart the panel once**: bundle layers apply at startup, so nothing looks different until you do.
 4. Remove: delete it on the plugins page (or `dsh plugin --profile <name> remove @jie2gg/dsh-plugin-auth`),
    then restart again. The gate, settings pages and client module disappear; account data is kept.

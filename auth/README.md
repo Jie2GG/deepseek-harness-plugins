@@ -57,15 +57,20 @@
 
 ## 安装
 
-先构建再安装——`lib/` 由仓库根的 `.gitignore` 忽略，不入库：
+两条路都行：
 
-```sh
-pnpm install
-npm run build          # 或 pnpm run build
-```
+- **从 npm 装**（要的就是发布出去的产物）：`dsh plugin --profile <name> add @jie2gg/dsh-plugin-auth`。
+  npm 那份自带构建好的 `lib/`，不用先跑 `pnpm run build`。0.1.1 这次实测：这一条会把包名同时写进 profile 的
+  `dependencies` 与 `dsh.profile.bundles`，**不用再去插件页点启用**；装完仍旧要重启一次面板。
+- **从本地目录装**（开发时改代码要的是这条）：先构建——`lib/` 由仓库根的 `.gitignore` 忽略，不入库：
 
-然后在运行中的 Harness 里任选一条：在插件页**添加插件**填本目录的绝对路径；在本目录执行
-`dsh plugin --profile <name> add .`；或由 agent 走 `plugin_manager` → `install_bundle`（`target` 填本目录）。
+  ```sh
+  pnpm install
+  npm run build          # 或 pnpm run build
+  ```
+
+  然后在运行中的 Harness 里任选一条：在插件页**添加插件**填本目录的绝对路径；在本目录执行
+  `dsh plugin --profile <name> add .`；或由 agent 走 `plugin_manager` → `install_bundle`（`target` 填本目录）。
 验收口径按[仓库规范](../CONTRIBUTING.md#版本与安装验证)：无 manifest 诊断，标题、描述、图标与详情文档在
 中英文下都正常渲染。
 
@@ -79,8 +84,14 @@ npm run build          # 或 pnpm run build
 `auth/*` 与 `auth-*`，账号、TOTP、通行密钥与私有模型 Key 全部照用（密文不重算），只有浏览器要重新登录
 一次——会话 Cookie 名也跟着改名。迁移语义与「不静默覆盖」的边界见 [docs/OPERATIONS.md](docs/OPERATIONS.md) §5。
 
-发布状态：`publishConfig.access: "public"` 已就位，但包尚未发布到 npm，所以根 README 的索引状态仍是
-`experimental`。[docs/PUBLISHING.md](docs/PUBLISHING.md) 描述的是**上游仓库**的 GitHub Actions 发布流程
+发布状态：**已上架 npm**——`@jie2gg/dsh-plugin-auth@0.1.1`（2026-12-11，Git tag `auth@0.1.1`），
+根 README 的索引状态按「已上架并正常维护才算 `stable`」这条门槛改记 `stable`。发布这件事有两道关（本轮实测）：
+账号开了 2FA 时网页登录换来的那种 token 直接发会撞 403「需要二次验证，或带 bypass 2FA 的 granular token」，
+带 token 重试会被接成 **staged publish**——registry 上先落一个 `0.0.0-stage` 占位版本，等 proof-of-presence
+补齐才把正式版本落地、把 `latest` 指过去；要一发到位得用 **Automation** 类型或勾了
+**Bypass two-factor authentication** 的 granular token。另一道关是 scoped 包的那个 scope 必须**先在 npm 上存在**，
+`@jie2gg` 是先在 npmjs.com 建好的免费 org（只能在网页上建，token 打建 org 的 REST 入口一律回 404）。
+[docs/PUBLISHING.md](docs/PUBLISHING.md) 描述的是**上游仓库**的 GitHub Actions 发布流程
 （workflow、脚本名与 scope 都指向上游），本仓库目前没有 `.github/`，读它时按历史文档对待。
 
 ## 使用

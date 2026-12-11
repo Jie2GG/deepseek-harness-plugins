@@ -7,13 +7,37 @@
 
 ## Unreleased
 
+- **Changed**：本插件上架到 npm 了——`@jie2gg/dsh-plugin-auth@0.1.1`（2026-12-11，Git tag `auth@0.1.1`，
+  registry 的 `latest` 已指过来）。装它不必再 clone 这个仓库：`dsh plugin --profile <name> add
+  @jie2gg/dsh-plugin-auth`，npm 那份自带构建好的 `lib/`；本轮实测这条会把包同时写进 profile 的
+  `dependencies` 与 `dsh.profile.bundles`，不用再去插件页点启用（`session-expand` 发布那轮记的是相反结论，
+  下次发布各自复核）。根 README 的索引状态按门槛改记 `stable`。
+  发布两道关写进 [README.md](README.md) 与 [docs/PUBLISHING.md](docs/PUBLISHING.md)：账号开 2FA 时网页登录
+  那种 token 直接发撞 403，重试走成 **staged publish**（包名下先落 `0.0.0-stage` 占位，约两分钟后
+  `0.1.1` 才落地、`latest` 才指过去，`npm stage list` 随后清空），要一发到位得用 Automation 或勾了
+  bypass 2FA 的 granular token；`@jie2gg` 这个 scope 必须先在 npm 上存在（免费 org，只能在网页上建）。
+  定版前把八步门禁走完：`npm run check` 两套 tsconfig 零错误、`npm test` **25/25**（含安全套件分类矩阵与
+  那条钉住会话 TTL 的检查）、`node scripts/check-manifest.mjs` **78 条**、`npm pack --dry-run` 与 `npm pack`
+  均为 **38 文件**、`package size 798.8 kB`，本地 tgz 的 sha1
+  `6cdcc4894f325f8c5991029ed700561360eec0b7` 与 registry 上 `0.1.1` 的 `dist.shasum` **逐字一致**。
+  独立 profile 那一步用的是**一次性 home**（临时目录当 `DSH_HOME`，另设 `DSH_AUTH_DATA_DIR` 隔离状态文件，
+  不碰正在跑的那个面板）：按包名装 npm 那份后在 3099 起一个实例——启动日志无 manifest 诊断；
+  `GET /` 回 **302 → /auth/login**；`GET /auth/login` **200** 且含口令表单；未登录 `POST /api` **401**；
+  登录成功回 `Set-Cookie: auth_<实例哈希>=…; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`，
+  也就是**本轮把会话延长到 30 天的改动确实在这份发布产物里生效**；带 cookie 再 `GET /` **200** 拿到面板 HTML，
+  `/auth/me` 认到 `root` / `admin`。同一个 profile `remove` 之后 `dependencies` 与 `dsh.profile.bundles`
+  里那行都撤走、`node_modules` 副本清空，账号数据按既有行为留着（本次连临时 home 一起删）。
+  **没跑的**：设置页在真实浏览器里的渲染（离线 `client bundle smoke` 已过，`tests/live/ui-cdp-check.mjs`
+  本轮未跑）；一次性实例的 `auth-bootstrap.txt` 因进程继承了这个会话的沙箱而写不进去（日志里报了那一句，
+  账号本体照建），属环境限制不是产物缺陷。
+
 ## 0.1.1 — 2026-12-11：定版并首次发布到 npm（`@jie2gg/dsh-plugin-auth@0.1.1`）
 
 **为什么是 0.1.1**：用户拍板把 0.1.0 之后累计的工作定为一次正式交付、发布到 npm（原话：「发布 auth 插件到
 npm」，版本号定为 0.1.1）。本节收录这一段的全部改动，按每轮原样保留：`webauth → auth` 更名与一次性迁移、
 按登录用户分区的私有模型配置（KDF → KEK → DEK 信封）与每用户 provider 路由、提问 / 审批应答的 Peer 归属
 修复、会话有效期从 12 小时延长到 30 天，以及 `docs/` 全套文档补齐。条目里写的「本轮验证」是各轮当时实测的
-结果，本节的发布门禁结论见下面 `Unreleased` 里的上架记录。
+结果；发布发生在折叠之后，所以八步门禁的实测结论与上架过程记在顶部 `Unreleased` 那节的上架记录里。
 
 - **Changed**：会话有效期从 12 小时延长到 **30 天**（`src/index.ts` `SESSION_TTL_MS`）。浏览器 Cookie 的
   `Max-Age` 由同一常量推导，于是从 43200 秒变成 2592000 秒；`SESSION_SWEEP_MS`（5 分钟清扫）与重启恢复时

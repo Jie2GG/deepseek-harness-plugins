@@ -118,9 +118,11 @@
 
 ## 安装与卸载
 
-1. 构建：在插件目录里 `pnpm install && pnpm run build`（`lib/` 不入库）。
-2. 安装：在 DSH 的**插件**页点**添加插件**，填这个目录的绝对路径，然后在对应行启用；
-   或在本目录执行 `dsh plugin --profile <name> add .`。**这个包还没发布到 npm**，别按包名装。
+1. 从 npm 装（要的就是发布出去的产物）：`dsh plugin --profile <name> add @jie2gg/dsh-plugin-auth`，
+   npm 那份自带构建好的 `lib/`，不用先构建。0.1.1 实测这条会顺手把包写进 profile 的 `bundles`，不用再启用。
+2. 从本地目录装（改代码要的是这条）：先在插件目录里 `pnpm install && pnpm run build`（`lib/` 不入库），
+   再在 DSH 的**插件**页点**添加插件**填这个目录的绝对路径、在对应行启用，或在本目录执行
+   `dsh plugin --profile <name> add .`。
 3. **重启一次面板**才生效：bundle 层在启动时应用，不重启你看不到变化。
 4. 卸载：在插件页移除（或 `dsh plugin --profile <name> remove @jie2gg/dsh-plugin-auth`），再重启一次面板；
    闸门、设置页与客户端模块全部消失，账号数据不会被删除。
