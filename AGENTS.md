@@ -18,6 +18,8 @@ Jie2GG 的 DeepSeek Harness（DSH）插件集合仓库：**一个顶层目录 = 
   登记目录真实存在、相对链接与锚点有效、`CLAUDE.md` 仍是符号链接。根 `.editorconfig` 定行尾与缩进
   （LF / 2 空格，另为 `.md`、`.patch` 与二进制素材开了例外，按它自身注释执行），Markdown 格式检查
   跑 `npx markdownlint-cli2`（配置 `.markdownlint-cli2.jsonc`）。
+- `scripts/dsh-test-env.mjs`——测试环境的生命周期（起停与装拆），边界与判据见
+  [CONTRIBUTING.md](CONTRIBUTING.md#测试环境)。
 
 ## 常设规则
 
@@ -33,6 +35,10 @@ Jie2GG 的 DeepSeek Harness（DSH）插件集合仓库：**一个顶层目录 = 
   `install_bundle`（target 传同一路径）；**CLI**——仓库根 `dsh plugin --profile <name> add ./<短名>`。
   卸载对应 `plugin_manager` → `remove_bundle` 或 `dsh plugin --profile <name> remove <包名>`。
   无 manifest 诊断、中英文文案均正常才算可用。
+- 真机验收只用用户指定的测试环境：本体 `D:\dsh-test\deepseek-harness`、home
+  `D:\dsh-test\deepseek-harness-home`，**不得越界**碰开发者自己的 `D:\deepseek-harness*`
+  （本机用户级 `DSH_HOME` 正指向它）；起停与装拆走根 `scripts/dsh-test-env.mjs`，
+  细则见 [CONTRIBUTING.md](CONTRIBUTING.md#测试环境)。
 - 改完代码顺手核对本次变更是否波及 README.md、CONTRIBUTING.md、该插件 README 与 `docs/`、`CODEMAP.md`、
   CHANGELOG、`locale/*.json`：**只更新实际受影响的那几份**，不为形式完整改无关文件（时机与口径见
   CONTRIBUTING.md「代码地图」「AI 代码编写规则」「版本管理」）。

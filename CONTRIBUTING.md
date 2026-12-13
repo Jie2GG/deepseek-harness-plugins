@@ -23,6 +23,7 @@
 - [插件状态取值](#插件状态取值)
 - [版本管理](#版本管理)
 - [版本与安装验证](#版本与安装验证)
+- [测试环境](#测试环境)
 - [代码地图](#代码地图)
   - [分层结构](#分层结构)
   - [写法：密度优先](#写法密度优先)
@@ -259,6 +260,7 @@
 
 以下是验收门禁。日常提交至少跑与被改插件相关的静态检查与测试；**定版或交付前必须走完八步**。
 命令一律以各插件 `package.json` 的 `scripts` 为准，先在插件目录里 `pnpm install`（各目录独立安装）。
+第 5–7 步（安装、加载、卸载）只在下一节**测试环境**里指定的那套环境做，不在开发者自己的 DSH 上跑。
 
 1. **静态检查**：`pnpm run check`（auth 会分别跑 host 与 client 两套 tsconfig）；该插件若有
    manifest 契约脚本，一并跑 `node scripts/check-manifest.mjs`。
@@ -287,6 +289,51 @@
 
 - **必须**：交付说明里逐条写实际跑了什么、结果如何；**没跑过的检查不得写成通过**，没跑的真实环境脚本
   要写明原因。
+
+## 测试环境
+
+插件的真机验收**只用这套测试环境**。两个路径由用户指定，不得越界：
+
+| 用途 | 路径 | 本轮实测（2026-12-12） |
+| --- | --- | --- |
+| 测试 DSH 本体 | `D:\dsh-test\deepseek-harness` | git `dsh-v0.2.3-alpha.3`；实装 cordis `4.2.0-alpha.2`；CLI 入口 `apps/cli/src/bin.ts`（经 tsx 启动） |
+| 测试 DSH Home | `D:\dsh-test\deepseek-harness-home` | profile：`web`（默认验收用）与 `publish-check`；会话、附件、日志、凭据都归它 |
+
+- **必须**：安装、启动、停服、卸载插件只在这套环境里做，**不得**碰开发者自己的 DSH
+  （本机是 `D:\deepseek-harness` 与 `D:\deepseek-harness-home`）。这台机器的**用户级** `DSH_HOME`
+  正指向后者，所以任何**手动**调用都要显式带上 `DSH_HOME=D:\dsh-test\deepseek-harness-home`；
+  实测不带它时，测试检出的 CLI 会去读 `D:\deepseek-harness-home\profiles\web`，那就是越界。
+- **必须**：测试自己留下的文件也只写在 `D:\dsh-test` 下面（根脚本用 `test-env.log` 与按 profile + 端口
+  分开的 `test-env.<profile>.<端口>.pid`——共用一份 PID 时，停掉对照实例会把正式实例的记录抹掉），
+  不散进仓库、不进插件目录；交付产物仍旧只放 `artifacts/<版本>/`。
+- **必须**：直接改 profile 的 `cordis.patch.yml`（而不是用界面或 `--patch` 叠层）时要**按 UTF-8 读写**。
+  这些文件里有中文注释，用 PowerShell 默认编码整读再整写，GBK 解码会把多字节字符后面的换行吞掉，
+  写回去就把 YAML 打断（实测：`YAMLParseError: Unexpected seq-item-ind`，实例直接起不来）。
+  优先用编辑工具改那几行，别整文件读进来再写出去。
+- 注意各入口的归属：`plugin_manager` → `install_bundle` 装的是**当前会话所在的 profile**
+  （本机即开发者自己的 home），那**不算**测试环境；在测试环境里验收走上面那个脚本
+  （它每次调用都显式覆盖 `DSH_HOME`），或手动带上测试 home 跑 CLI。只有用户明确说
+  「装到我这个界面里」时才用前者。
+- 入口是仓库根 [scripts/dsh-test-env.mjs](scripts/dsh-test-env.mjs)，`node scripts/dsh-test-env.mjs help`
+  列全部命令：`doctor` 核对两个路径、版本与 `DSH_HOME` 归属；`status` 看在跑没在跑与测试 profile 里
+  装着的 `@jie2gg/` bundle；`dump [片段]` 查某一插件行在不在组合里、是哪个 bundle 插的；
+  `start` / `stop` / `restart` 管实例（默认端口 3180，带 `--no-open` 不抢浏览器；`--patch <文件>`
+  可以给多次，用来临时叠一层配置覆盖——注意根命令的 `--profile` / `--patch` 必须排在 `--port`
+  这类应用选项之前，混排会被应用判成 `unknown option`；`--host <本机接口地址>` 把实例绑到网卡地址上，
+  **要从别的机器打开就必须给**（只绑回环时本机自测能通、远程连不上，容易误判成插件坏了），
+  `--trusted-host <authority>` 可重复给补 /api 的浏览器信任栅栏；宿主每次启动都发**新 token**，
+  所以 `start` / `status` 只报属于本次启动、且属于该 profile 端口的那条 URL）；
+  `install <短名>` / `remove <短名>` 装拆插件。它**不代跑插件构建**：`install` 之前先在插件目录
+  `pnpm run build`，缺 `lib/index.js` 会当场 warn（`lib/` 不入库这条限制对测试环境同样成立）。
+- **必须**：判「装上且激活」不看插件自己写的 info 日志——DSH 的启动诊断只收 warn 与 error，
+  而**没激活**的行会被逐条点名成 `dsh: warning: N entry did not activate`。要看的是三处：
+  ① `dump` 里有这个 bundle 那一层与那一行，且不带 `disabled`；② 启动名单里没有本插件；
+  ③ 插件页显示得出标题、图标与详情文档（中英文都核对，仍按上面第 6 步）。
+- 推荐顺序（对应八步里的 5→7）：`install` → `dump` → `start` → `logs` 看那份名单 →
+  有浏览器时核对界面 → `stop` → `remove` → 再 `dump` 应当 0 命中。测完把测试 profile 恢复原样，
+  别把待验插件留在里面。
+- 版本线以测试环境为准：`engines.dsh` 的下限只要高于它，插件装进来也起不来；
+  收紧或放宽兼容范围之前先跑一次 `doctor`，别照记忆改。
 
 ## 代码地图
 
@@ -466,7 +513,8 @@ AI 仍必须打开源文件核对。
    状态按「插件状态取值」的门槛判定。同步后跑 `node scripts/check-repo-docs.mjs`：它核对索引字段与
    AGENTS.md 的描述一致、登记的目录真实存在、版本与 `engines.dsh` 取自 `package.json`、相对链接与
    锚点有效、`CLAUDE.md` 仍按符号链接记录，并列出没登记的顶层目录。
-4. 跑完「版本与安装验证」的八步门禁，产物落 `artifacts/<版本>/`。
+4. 跑完「版本与安装验证」的八步门禁（第 5–7 步按「测试环境」那节，只在测试环境里跑），
+   产物落 `artifacts/<版本>/`。
 5. commit message 前缀：插件目录改动用插件短名（如 `session-peek: add rename watcher`），
    仓库级改动用 `chore:`。
 
