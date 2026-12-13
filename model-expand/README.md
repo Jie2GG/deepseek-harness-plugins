@@ -108,7 +108,13 @@
 
 ## 安装
 
-尚未上架 npm，走本地目录（细则见仓库根 [README.md](../README.md) 的「Quick Start」）：
+已上架 npm：包名 `@jie2gg/dsh-plugin-model-expand`（当前 `0.0.1`）。在 DSH 的**插件**页点
+**添加插件**、填这个包名（走 npm 拉包），装完在这一行上启用；等价的 CLI 写法是
+`dsh plugin --profile <name> add @jie2gg/dsh-plugin-model-expand`。
+**启用或停用之后要重启一次 DSH 才算数**——宿主的 `/api/reload` 会跳过需要重新组合的插件行
+（见 [CODEMAP.md](CODEMAP.md)「框架事实」第 5 条）。
+
+开发时装本地检出走另一条路：
 
 ```sh
 cd model-expand
@@ -116,10 +122,13 @@ pnpm install
 pnpm run build          # 两半区一起出：tsc(host) → tsc(client) → finalize-client
 ```
 
-然后在 DSH 的**插件**页点**添加插件**、填本目录绝对路径，装完在这一行上启用；
-等价的 CLI 写法是在仓库根 `dsh plugin --profile <name> add ./model-expand`。
+然后在插件页填本目录绝对路径，或在仓库根 `dsh plugin --profile <name> add ./model-expand`。
+`lib/` 不入库：按本地目录或 git 地址装之前**必须先构建**，否则到手缺 `lib/` 会加载失败
+（npm 包里带构建好的 `lib/`，这条路不用自己构建）。
 
-`lib/` 不入库：按本地目录或 git 地址装之前**必须先构建**，否则到手缺 `lib/` 会加载失败。
+卸载与残留：本插件不写自己的配置文件、不建存储目录、不存凭据；停用或卸载后界面那一行连同样式
+整体消失，全局 dispatcher 归还给先前那一份。两个设置项写在 profile 的 patch 层里，要连它们一起
+清掉就在界面点「恢复默认」，或删掉 patch 里 `- id: model-expand` 那一段。
 
 ## 使用
 
