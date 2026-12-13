@@ -406,7 +406,14 @@ const cmdRestart = async () => {
 
 const cmdInstall = () => {
   const arg = positional[0] ?? ''
-  if (arg.length === 0) die('install 需要一个参数：插件短名（如 model-expand）或绝对路径')
+  if (arg.length === 0) die('install 需要一个参数：插件短名（如 model-expand）、绝对路径，或已发布的完整包名（@jie2gg/…，走 npm 拉包）')
+  // 完整包名（带 scope）走 npm：这是**发布之后**才有的路，用来核对 DSH 怎么解析 npm 上的 manifest。
+  if (arg.startsWith('@')) {
+    if (!/^@[\w.-]+\/[\w.-]+(@[\w.\-+]+)?$/u.test(arg)) die(`npm 包名形状不对：${arg}（要 @scope/名字，可带 @版本）`)
+    cliForward(['plugin', '--profile', profile, 'add', arg], `install ${arg}（npm 拉包）`)
+    say(`  下一步：node scripts/dsh-test-env.mjs start --profile ${profile}，再看 logs 里有没有 manifest 诊断`)
+    return
+  }
   const target = resolve(isAbsolute(arg) ? arg : join(REPO, arg))
   if (!target.startsWith(`${REPO}${sep}`)) die(`只装本仓库里的插件目录：${target} 不在 ${REPO} 下`)
   if (!existsSync(join(target, 'package.json')) || !existsSync(join(target, 'cordis.patch.yml'))) {
@@ -492,7 +499,9 @@ const HELP = `dsh-test-env —— 只管 ${TEST_ROOT} 下面那套测试环境
   stop                              按 start 记的 PID 连子进程树一起停
   restart [同 start]                先停再起（--patch 同样有效）
   logs [-n N]                       看本脚本那份日志的尾部（默认 ${String(40)} 行）
-  install <短名|绝对路径>            把本仓库里的插件装进测试 profile（先自己 pnpm run build）
+  install <短名|绝对路径|@scope/包名>
+                                    装进测试 profile：目录形态要先自己 pnpm run build；
+                                    带 scope 的完整包名走 npm 拉包（发布后验 manifest 用）
   remove <短名|包名>                 从测试 profile 里卸掉
 
 默认端口 ${String(DEFAULT_PORT)}、默认 profile ${DEFAULT_PROFILE}。
