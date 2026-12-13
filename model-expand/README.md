@@ -24,7 +24,8 @@
 ### 宿主半区：进程级 fetch 超时
 
 - **抬高两个 HTTP 计时器**：`headersTimeoutMs`（允许多久收到响应头）与 `bodyTimeoutMs`
-  （允许响应体两个分块之间静默多久），默认各 **30 分钟**；写 `0` 就是关掉那一个。
+（允许响应体两个分块之间静默多久），默认各 **30 分钟**；填 `0` 或留空＝"没填"，
+把覆盖一起清掉、各自回默认。
   Node 内置 `fetch` 默认给这两个各兜 300 秒，DSH 的模型适配器走的就是它，所以 Ollama、LM Studio
   这类"想了五分钟还没回话"的模型会被当场断成 `UND_ERR_HEADERS_TIMEOUT` / `UND_ERR_BODY_TIMEOUT`。
 - **包一层，不顶掉宿主的路由**：DSH 0.2 在插件装载之前已经装了按 `HTTP_PROXY` / `HTTPS_PROXY` /
@@ -132,7 +133,7 @@ pnpm run build          # 两半区一起出：tsc(host) → tsc(client) → fin
 
 ```sh
 pnpm install
-pnpm run check          # 两套 tsconfig 的类型检查 + scripts/check-manifest.mjs（115 条契约断言）
+pnpm run check          # 两套 tsconfig 的类型检查 + scripts/check-manifest.mjs（116 条契约断言）
 pnpm run build          # clean → tsc(host) → tsc(client) → finalize-client（核验单文件经典脚本）
 pnpm test               # build 之后 node --test tests/*.test.mjs：35 项，全部离线
 ```

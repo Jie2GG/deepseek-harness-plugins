@@ -70,7 +70,7 @@ AI 专用代码地图；唯一读者是 agent。给人读的在 [README.md](READ
 | `src/client.ts` | `SyncOutcome` / `sync` 状态 / `syncLine` | 扇出四种结局（`none` / `set` / `cleared` / `failed`）换成界面上那句 `role="status"` 的结果话 |
 | `src/client.ts` | `onSave` | **两笔写**：先交上游 `save()` 写自己那两行，紧接着 `writeProviders(draft, willOverride)` 另发一次写提供商 |
 | `src/client.ts` | `apply(ctx)` | 文案注册 → 表单面 → 暂存模型 → `whileServed` 门后登记座位 |
-| `scripts/check-manifest.mjs` | — | 115 条字段契约断言：必需字段、双半区（`./client` 导出 + `dsh.client` 三项 + inject 行必须在 peer 里）、依赖分工、运行期 import 白名单、产物 require 白名单、patch 三行、图标、双语 meta 与详情文档（按批计数，不随文案改词漂） |
+| `scripts/check-manifest.mjs` | — | 116 条字段契约断言：必需字段（含 `packageManager` 的 pnpm 实测版本格式）、双半区（`./client` 导出 + `dsh.client` 三项 + inject 行必须在 peer 里）、依赖分工、运行期 import 白名单、产物 require 白名单、patch 三行、图标、双语 meta 与详情文档（按批计数，不随文案改词漂） |
 | `scripts/finalize-client.mjs` | — | 浏览器半区产物核验：单文件经典脚本、id 等于包名、外部 require 只那两份 |
 | `scripts/clean-lib.mjs` | — | 构建前整目录删 `lib/` |
 

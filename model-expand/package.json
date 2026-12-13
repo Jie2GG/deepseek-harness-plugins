@@ -1,10 +1,11 @@
 {
   "name": "@jie2gg/dsh-plugin-model-expand",
   "version": "0.0.1",
+  "packageManager": "pnpm@12.25.1",
   "publishConfig": {
     "access": "public"
   },
-  "description": "Model Expand: enhances the model layer of DeepSeek Harness. The first feature raises the two HTTP timers that Node's global fetch enforces process-wide, so a slow local model that stays silent is no longer cut off at five minutes; both default to 30 minutes and are edited from a row above the model list in Settings > Models, applying without a restart.",
+  "description": "Model Expand: raises the two HTTP timers Node's global fetch enforces process-wide. One field under Settings > Models sets both, plus every custom provider's timeouts, live on save.",
   "keywords": [
     "dsh",
     "dsh-bundle",

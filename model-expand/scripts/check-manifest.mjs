@@ -56,6 +56,12 @@ expect(pkg.repository?.directory === SHORT, `repository.directory 必须等于�
 expect(pkg.icon === './icon.svg', 'icon 必须是 ./icon.svg')
 expect(pkg.private !== true, '计划发布就不该留 private:true')
 expect(pkg.publishConfig?.access === 'public', 'publishConfig.access 应为 public')
+// CONTRIBUTING「清单必备字段」要求声明 packageManager（本机实测版本），格式 pnpm<major>.x.x。
+// 本仓库的存量插件都还没补这一条，所以这里只卡自己，不去动别人。
+expect(
+  /^pnpm@1?\d+\.\d+\.\d+$/u.test(String(pkg.packageManager ?? '')),
+  `packageManager 必须声明 pnpm 的实测版本（实为 ${String(pkg.packageManager)}）`,
+)
 
 const exportsMap = pkg.exports ?? {}
 const targetOf = (entry) => (typeof entry === 'string' ? entry : entry?.default)
