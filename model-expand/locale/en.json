@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Model Expand",
+    "description": "Enhances the model layer of DeepSeek Harness. The first feature raises the two HTTP timers that Node's global fetch enforces process-wide, so a model server that stays silent while it thinks is no longer cut off at five minutes. One number in a single field — in a row below the Add-provider control under Settings > Models — writes four places at once: this plugin's header and body timers plus every custom provider's timeoutMs and streamIdleTimeoutMs. A save applies without a restart; the default is 30 minutes, and empty or 0 clears all four back to their own defaults.",
+    "detail": "docs/DETAIL.md"
+  }
+}

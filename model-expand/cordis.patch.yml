@@ -1,0 +1,14 @@
+# Bundle entry: one Host plugin row. This bundle has no browser half, so `package.json`
+# declares no `dsh.client` — the row is the whole bundle.
+#
+# 两个 fetch 超时默认各 30 分钟；要在某个 profile 里改，就在该 profile 的
+# cordis.patch.yml 里加一段覆盖（`0` 表示关掉那一个计时器）：
+#
+# - id: model-expand
+#   config:
+#     headersTimeoutMs: 3600000
+#     bodyTimeoutMs: 3600000
+- insert:
+    - id: model-expand
+      name: '@jie2gg/dsh-plugin-model-expand'
+      config: {}
