@@ -35,10 +35,10 @@ Jie2GG 的 DeepSeek Harness（DSH）插件集合仓库：**一个顶层目录 = 
   `install_bundle`（target 传同一路径）；**CLI**——仓库根 `dsh plugin --profile <name> add ./<短名>`。
   卸载对应 `plugin_manager` → `remove_bundle` 或 `dsh plugin --profile <name> remove <包名>`。
   无 manifest 诊断、中英文文案均正常才算可用。
-- 真机验收只用用户指定的测试环境：本体 `D:\dsh-test\deepseek-harness`、home
-  `D:\dsh-test\deepseek-harness-home`，**不得越界**碰开发者自己的 `D:\deepseek-harness*`
-  （本机用户级 `DSH_HOME` 正指向它）；起停与装拆走根 `scripts/dsh-test-env.mjs`，
-  细则见 [CONTRIBUTING.md](CONTRIBUTING.md#测试环境)。
+- 真机验收只用测试环境（三路径由 `DSH_TEST_CHECKOUT` / `DSH_TEST_HOME` / `DSH_TEST_STATE` 指定，默认收敛到
+  本机 Linux：本体 `/data/bin/deepseek-harness`、home `/data/data/home-test`、脚本状态进仓库 `.test-env/`），
+  **不得越界**碰开发者自己的 DSH（本机是 `/data/data/home`，会话级 `DSH_HOME` 正指向它）；起停与装拆走根
+  `scripts/dsh-test-env.mjs`（跨平台：Windows `taskkill`、POSIX 打整个进程组），细则见 [CONTRIBUTING.md](CONTRIBUTING.md#测试环境)。
 - 改完代码顺手核对本次变更是否波及 README.md、CONTRIBUTING.md、该插件 README 与 `docs/`、`CODEMAP.md`、
   CHANGELOG、`locale/*.json`：**只更新实际受影响的那几份**，不为形式完整改无关文件（时机与口径见
   CONTRIBUTING.md「代码地图」「AI 代码编写规则」「版本管理」）。

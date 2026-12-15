@@ -3,16 +3,14 @@
  * 测试环境生命周期管理（仓库级工具：不是插件、不参与安装与发版）。
  *
  * 边界是用户指定的，任何命令都不许越界：
- * - 测试 DSH 本体：`D:\dsh-test\deepseek-harness`（只从这里启动进程、读版本）
- * - 测试 DSH Home：`D:\dsh-test\deepseek-harness-home`（profile、会话、凭据、日志都归它）
- * 本脚本自己的状态文件（PID 与它自己的日志）也只写在 `D:\dsh-test` 下面。
+ * - 测试 DSH 本体：默认 `/data/bin/deepseek-harness`（`DSH_TEST_CHECKOUT` 覆盖；只从这里启动进程、读版本）
+ * - 测试 DSH Home：默认 `/data/data/home-test`（`DSH_TEST_HOME` 覆盖；profile、会话、凭据、日志都归它）
+ * 本脚本自己的状态文件（PID 与它自己的日志）默认收进仓库内的 `.test-env/`（`DSH_TEST_STATE` 覆盖），不散落、不进版本库。
  *
- * 为什么非要专门守这条线：这台机器的**用户级**环境变量 `DSH_HOME` 指向开发者自己的
- * `D:\deepseek-harness-home`（实测：不带 `DSH_HOME` 跑测试检出的 `dsh web --help`，
- * 它就去 `D:\deepseek-harness-home\profiles\web` 读 profile）。少设一次，插件就装进了
- * 真实 home 的 profile、起的也是真实实例 —— 那正是被禁止的越界。所以每个子进程都显式把
- * `DSH_HOME` 覆盖成测试 home，并抹掉从当前会话继承来的 `DSH_PROFILE` / `DSH_PROFILE_DIR`；
- * `doctor` 把这几个值摊开显示，别等装错了才发现。
+ * 为什么非要专门守这条线：这台机器**会话级**的 `DSH_HOME` 往往指向开发者自己的 home（本机即
+ * `/data/data/home`）。少设一次，插件就装进了真实 home 的 profile、起的也是真实实例 —— 那正是被禁止的
+ * 越界。所以每个子进程都显式把 `DSH_HOME` 覆盖成测试 home，并抹掉从当前会话继承来的 `DSH_PROFILE` /
+ * `DSH_PROFILE_DIR`；`doctor` 把这几个值摊开显示，别等装错了才发现。
  *
  * 用法：`node scripts/dsh-test-env.mjs <命令> [参数]`（命令清单见 `help`）。
  *
@@ -23,24 +21,26 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, existsSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
-const TEST_ROOT = 'D:\\dsh-test'
-const CHECKOUT = join(TEST_ROOT, 'deepseek-harness')
-const HOME = join(TEST_ROOT, 'deepseek-harness-home')
+// 仓库根：用来定位插件目录，也是脚本状态目录的父级（状态收进仓库内的 .test-env/）。
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// 测试环境三要素从环境变量取，默认收敛到本机 Linux 测试环境（这是仓库级工具，不是插件、不参与安装发版）。
+const CHECKOUT = process.env.DSH_TEST_CHECKOUT ?? '/data/bin/deepseek-harness'
+const HOME = process.env.DSH_TEST_HOME ?? '/data/data/home-test'
+const TEST_ROOT = process.env.DSH_TEST_STATE ?? join(REPO, '.test-env')
 const CLI = join(CHECKOUT, 'apps', 'cli', 'src', 'bin.ts')
 const LOG = join(TEST_ROOT, 'test-env.log')
 const PID_FILE = join(TEST_ROOT, 'test-env.pid')
 /** 状态文件按 profile + 端口分开：同一套测试 home 可以同时跑多个 profile，共用一个 PID 文件
  * 会让 `stop` 抹掉不相干那一份的记录（实测：停掉对照实例后，正式实例就没法用 stop 停了）。 */
 const pidFile = () => join(TEST_ROOT, `test-env.${profile}.${String(port)}.pid`)
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-const DEFAULT_PORT = 3180
+const DEFAULT_PORT = 3081
 const DEFAULT_PROFILE = 'web'
 const DEFAULT_WAIT_S = 120
 
@@ -104,10 +104,11 @@ const die = (message) => {
 }
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
-/** 边界守卫：脚本自己要写的东西必须落在测试根下面。 */
+/** 边界守卫：脚本自己要写的东西必须落在测试根下面；顺手把状态目录建出来（默认仓库内的 .test-env/）。 */
 const requireInside = (target) => {
   const abs = resolve(target)
   if (abs !== TEST_ROOT && !abs.startsWith(`${TEST_ROOT}${sep}`)) die(`越界：${abs} 不在 ${TEST_ROOT} 下`)
+  mkdirSync(TEST_ROOT, { recursive: true })
   return abs
 }
 
@@ -269,7 +270,8 @@ const cmdDoctor = async () => {
     say(`  ${present ? 'OK  ' : required ? 'FAIL' : '--  '} ${label.padEnd(18)} ${path}`)
   }
   const dsh = readJson(join(CHECKOUT, 'packages', 'bundle', 'web-app', 'package.json'))?.version
-  const cordis = readJson(join(CHECKOUT, 'apps', 'web', 'node_modules', '@deepseek-ai', 'cordis', 'package.json'))?.version
+  const cordis = readJson(join(CHECKOUT, 'node_modules', '@deepseek-ai', 'cordis', 'package.json'))?.version
+    ?? readJson(join(CHECKOUT, 'apps', 'web', 'node_modules', '@deepseek-ai', 'cordis', 'package.json'))?.version
   say(`  测试检出：dsh ${String(dsh ?? '未知')}（${gitDescribe()}）/ cordis ${String(cordis ?? '未知')}`)
   say(`  运行时：  ${process.execPath}（node ${process.version}）`)
   const found = profiles()
@@ -379,16 +381,33 @@ const cmdStop = () => {
   const pid = readPid()
   if (pid === 0) {
     die(`没有 PID 文件（${pidFile()}），本脚本不知道是谁起的，就不乱杀。`
-      + ` 手动起的实例要停，先查占用者：netstat -ano | findstr :${String(port)}`)
+      + ' 手动起的实例要停，先查占用者：'
+      + `${process.platform === 'win32' ? `netstat -ano | findstr :${String(port)}` : `ss -ltnp | grep :${String(port)}`}`)
   }
   if (!alive(pid)) {
     rmSync(requireInside(pidFile()), { force: true })
     say(`PID ${String(pid)} 早就不在了，顺手清掉 PID 文件`)
     return
   }
-  const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true })
-  if (result.status !== 0) {
-    die(`taskkill 失败（退出码 ${String(result.status)}）：${(result.stderr || result.stdout || '').trim()}`)
+  if (process.platform === 'win32') {
+    const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true })
+    if (result.status !== 0) {
+      die(`taskkill 失败（退出码 ${String(result.status)}）：${(result.stderr || result.stdout || '').trim()}`)
+    }
+  } else {
+    // POSIX：`start` 用 detached 起进程，子进程自成进程组 —— 杀整个组才能把 tsx / esbuild 的子进程一起带走。
+    const signalGroup = (signal) => {
+      try {
+        process.kill(-pid, signal)
+      } catch {
+        try {
+          process.kill(pid, signal)
+        } catch { /* 已经不在了 */ }
+      }
+    }
+    signalGroup('SIGTERM')
+    for (let waited = 0; waited < 30 && alive(pid); waited += 1) spawnSync('sleep', ['0.1'])
+    if (alive(pid)) signalGroup('SIGKILL')
   }
   rmSync(requireInside(pidFile()), { force: true })
   say(`已停：PID ${String(pid)} 连同它的子进程树（端口 ${String(port)} 随之释放）`)

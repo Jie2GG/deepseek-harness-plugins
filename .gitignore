@@ -40,3 +40,6 @@ artifacts/
 
 # harness 工作树池（enter_worktree 在此分配检出；DSH 也会自建池内 .gitignore，这里是显式声明）
 .agents/worktrees/
+
+# 测试环境脚本 (scripts/dsh-test-env.mjs) 自留的状态：日志 + 按 profile/端口分开的 PID
+.test-env/
