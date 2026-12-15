@@ -27,7 +27,7 @@
 | Host · 数据 | `src/model-profiles.ts`、`src/profile-kek.ts`、`src/profile-service.ts`、`src/user-routes.ts` | 按 uid 分区的模型配置与信封（KDF→KEK→DEK）、每用户 provider 路由注册 |
 | Host · 通行密钥 | `src/webauthn.ts` | WebAuthn 注册/断言、rpId/origin 评估、因子调和 |
 | Host · 文案 | `src/i18n.ts`、`src/i18n-phrases.ts` | 中英词典与 HTML 短语替换（登录页、RPC 文案） |
-| 浏览器 | `src/client.ts` | 【用户管理】/【我的账号】/【模型】设置页、二次确认闸门 |
+| 浏览器 | `src/client.ts` | 【用户管理】/【我的账号】/【模型】设置页、二次确认闸门；改密无前置解锁门（原密码在点击「修改密码」时才校验） |
 | 登录页美术 | `src/login-whale.ts`、`src/whale-browser.ts`、`vendor/breach-atlas.webp` | 从宿主 `ui-brand-official` 抽取的 PixelWhale 快照（构建输入不打包） |
 | 匿名浏览器脚本 | `src/passkey-browser.ts`、`src/whale-browser.ts` | 经 `/auth/passkey/browser.js`、`/auth/whale.js` 匿名下发 |
 
@@ -69,6 +69,7 @@
 | --- | --- | --- |
 | 登录闸门 | waterfall → `prepare()` → `policy.request()` → 302/401/放行 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | 口令 / TOTP / 通行密钥登录 | `/auth/login` → `verifyPassword` → `totpVerifyCode` → `webauthn.finishAuthentication` → `createSession` | [docs/DETAIL.zh.md](docs/DETAIL.zh.md) |
+| 修改密码（提交时才校验原密码） | `client.changePassword`（当前/新/确认三框直接可编辑，只做非空 + 强度 + 两次一致的完整性检查）→ `POST /auth/rpc/changePassword` → `verifyPassword(me, oldPassword)` 不符 403（该分支唯一 403 来源，客户端据此标红「当前密码」那一格）→ `passwordError(newPassword)` 不符 400 → 换哈希 + 重包裹 KEK + `invalidateSessions` | [docs/RBAC-MODEL-PROFILES.md](docs/RBAC-MODEL-PROFILES.md) INV-6、`src/index.ts` 的 `changePassword` 分支 |
 | mux 逐帧隔离 | `webserver/upgrade` → 代理 → `policy.frame()`（上行订阅 / 下行裁剪，`DSH_AUTH_MUX_PROXY=0` 退避） | [docs/SECURITY.md](docs/SECURITY.md) |
 | 私有 Key 解锁与重包裹 | `profileUnlock` → `KekRegistry` → `ProfileService.changePassword` → `sealUnder/openUnder` | [docs/RBAC-MODEL-PROFILES.md](docs/RBAC-MODEL-PROFILES.md) |
 | 按用户模型路由 | `ctx.inject(['llm'])` → `user-routes.createDeepSeekRegistrar` → 每用户一条 provider 路由 | 同上 + `src/user-routes.ts` |

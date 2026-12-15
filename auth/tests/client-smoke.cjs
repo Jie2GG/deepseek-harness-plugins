@@ -134,6 +134,10 @@ check('2FA toggle is a switch (not checkbox)', /className: ['"]switch['"]/.test(
     !code.includes('邀请码管理（管理员）') && !code.includes('inviteCreate') && !code.includes('inviteList'))
   check('admin panel still creates users (唯一建号入口保留)',
     code.includes('createUser') && code.includes('创建用户'))
+  // 改密的校验点在「点击修改密码」这一步：客户端不再有「失焦先验证当前密码才解锁」的前置门，
+  // 所以产物里不该再出现 verifyPassword；原密码随 changePassword 一起提交，由服务端 403 判定。
+  check('change-password: 原密码只在提交时校验（客户端不再前置调 verifyPassword）',
+    !code.includes('verifyPassword') && code.includes('changePassword') && code.includes('oldPassword'))
 
   // ---- 通行密钥（Passkey，0.6.4）----
   check('Passkey card present (通行密钥)', code.includes('通行密钥（Passkey）') && code.includes('passkeyList') && code.includes('passkeyStepUp'))

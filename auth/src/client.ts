@@ -127,10 +127,11 @@
 			otpauth: string
 			qrDataUrl?: string | null
 		}
-		/** `rpc()` 拒绝时抛出的错误：401 时带 `code: 'session-expired'`。 */
+		/** `rpc()` 拒绝时抛出的错误：401 时带 `code: 'session-expired'`，其余带上 HTTP 状态码 `status`。 */
 		interface CodedError {
 			code?: string
 			message?: string
+			status?: number
 		}
 		/** React 受控输入的 change 事件（够用即可，避免引入 React 类型依赖）。 */
 		interface ChangeEventLike {
@@ -333,7 +334,12 @@
 					err.code = 'session-expired'
 					throw err
 				}
-				if (!r.ok || j.ok !== true) throw new Error(j.error || ('请求失败 (' + r.status + ')'))
+				if (!r.ok || j.ok !== true) {
+					// 状态码要留给调用方：改密只认「403 = 原密码不正确」，不去匹配服务端那句中文文案
+					var fail: CodedError = new Error(j.error || ('请求失败 (' + r.status + ')'))
+					fail.status = r.status
+					throw fail
+				}
 				return j
 			})
 		}
@@ -367,7 +373,8 @@
 					: '不满足要求（至少 8 位且含两类字符）'
 		}
 		var oldPwS = _s(''), oldPw = oldPwS[0], setOldPw = oldPwS[1]
-		var oldCheckS = _s('idle' as 'idle' | 'ok' | 'bad'), oldCheck = oldCheckS[0], setOldCheck = oldCheckS[1]
+		/** 原密码的标记只有两态：提交被服务端拒（403）时标红，改一个字就复位。不再有「先验证才解锁」的 `ok` 态。 */
+		var oldCheckS = _s('idle' as 'idle' | 'bad'), oldCheck = oldCheckS[0], setOldCheck = oldCheckS[1]
 			var newPwS = _s(''), newPw = newPwS[0], setNewPw = newPwS[1]
 			var newPw2S = _s(''), newPw2 = newPw2S[0], setNewPw2 = newPw2S[1]
 			var usersS = _s([]), users = usersS[0], setUsers = usersS[1]
@@ -675,20 +682,31 @@
 			run(function () { return rpc('updateProfile', { displayName: pDisplay }).then(function (j: MeResult) { setMe(j.me) }) }, '个人信息已保存')
 			}
 
-			/** 当前密码失焦校验：通过 → 绿框 + 解锁下面两个输入框；失败 → 红框 + 保持锁定。 */
-			function checkCurrentPassword() {
-				if (oldPw === '') { setOldCheck('idle'); return }
-				rpc('verifyPassword', { password: oldPw }).then(function () { setOldCheck('ok') })
-					.catch(function () { setOldCheck('bad') })
+			/** 当前密码一改字就抹掉上一次的红色标记：那一格已经重写，别让它继续指控新密码。 */
+			function editOldPw(next: string) {
+				setOldPw(next)
+				if (oldCheck !== 'idle') setOldCheck('idle')
 			}
 
+			/**
+			 * 修改密码：原密码**在点击按钮这一步**才校验，不再有「失焦先验证才解锁」的前置门。
+			 * 服务端 `changePassword` 只在原密码不符时回 403，所以按状态码把红框标在真正出错的那一格，
+			 * 不去匹配中文文案；失败不清空任何输入，改完当前密码直接重试。
+			 */
 			function changePassword() {
+				if (oldPw === '') { setErr('请输入当前密码'); return }
 				if (newPw.length < 8) { setErr('新密码至少 8 位且含两种及以上字符类型（大小写字母/数字/符号）'); return }
 				if (newPw !== newPw2) { setErr('两次输入的新密码不一致'); return }
+				setOldCheck('idle')
 				run(function () {
-					return rpc('changePassword', { oldPassword: oldPw, newPassword: newPw }).then(function () {
-						setOldPw(''); setNewPw(''); setNewPw2('')
-					})
+					return rpc('changePassword', { oldPassword: oldPw, newPassword: newPw })
+						.catch(function (e: CodedError) {
+							if (e.status === 403) setOldCheck('bad')
+							throw e
+						})
+						.then(function () {
+							setOldPw(''); setNewPw(''); setNewPw2(''); setOldCheck('idle')
+						})
 				}, '密码已修改（其他设备上的登录已失效）')
 			}
 
@@ -880,7 +898,6 @@
 			// ==================== Tab 2：我的账号 ====================
 			function accountTab(): any {
 				var newLevel = passwordLevel(newPw)
-				var unlocked = oldCheck === 'ok'
 				var hasFactor = totp.enabled || pk.list.length > 0
 				var factorText = totp.twoFactor
 					? (totp.enabled ? '已启用两步验证（登录需密码 + 动态码）' : '已启用两步验证（登录需密码 + 通行密钥）')
@@ -913,33 +930,32 @@
 					? React.createElement('div', { className: 'section-body' },
 						React.createElement('div', { className: 'grid2' },
 							pwField(React.createElement('label', null, t('password.current'), React.createElement('span', { className: 'req' }, '*')),
-								oldPw, setOldPw, {
+								oldPw, editOldPw, {
 									key: 'old', autoComplete: 'current-password',
-									className: oldCheck === 'ok' ? 'pw-ok' : oldCheck === 'bad' ? 'pw-bad' : undefined,
+									className: oldCheck === 'bad' ? 'pw-bad' : undefined,
 									hint: React.createElement('div', { className: 'pw-hint' },
-										oldCheck === 'ok' ? t('password.hintOk')
-											: oldCheck === 'bad' ? t('password.hintBad') : t('password.hintIdle')),
+										oldCheck === 'bad' ? t('password.hintBad') : t('password.hintIdle')),
 								}),
 							null),
 						React.createElement('div', { className: 'grid2' },
 							pwField(reqLabel(t('password.new')), newPw, setNewPw, {
-								key: 'next', autoComplete: 'new-password', disabled: !unlocked,
-								className: !unlocked ? 'locked' : (newPw === '' ? undefined : 'pw-' + newLevel),
-								hint: unlocked && newPw !== ''
+								key: 'next', autoComplete: 'new-password',
+								className: newPw === '' ? undefined : 'pw-' + newLevel,
+								hint: newPw !== ''
 									? React.createElement('div', { className: 'pw-hint' }, t('password.strength', { value: levelText(newLevel) }))
 									: undefined,
 							}),
 							pwField(reqLabel(t('password.confirm')), newPw2, setNewPw2, {
-								key: 'confirm', autoComplete: 'new-password', disabled: !unlocked || newLevel === 'bad',
-								className: !unlocked || newLevel === 'bad' ? 'locked' : (newPw2 === '' ? 'pw-warn' : (newPw2 === newPw ? 'pw-ok' : 'pw-bad')),
-								hint: newPw2 !== '' && unlocked && newLevel !== 'bad'
+								key: 'confirm', autoComplete: 'new-password', disabled: newLevel === 'bad',
+								className: newLevel === 'bad' ? 'locked' : (newPw2 === '' ? 'pw-warn' : (newPw2 === newPw ? 'pw-ok' : 'pw-bad')),
+								hint: newPw2 !== '' && newLevel !== 'bad'
 									? React.createElement('div', { className: 'pw-hint' }, newPw2 === newPw ? t('password.match') : t('password.mismatch'))
 									: undefined,
 							})),
 						React.createElement('div', { className: 'actions-end' },
 							React.createElement('button', {
 								type: 'button', onClick: changePassword,
-								disabled: busy || !unlocked || newLevel === 'bad' || newPw2 !== newPw,
+								disabled: busy || newLevel === 'bad' || newPw2 !== newPw,
 							}, busy ? t('common.busy') : t('password.submit'))))
 					: null
 				var securitySections: any[] = []

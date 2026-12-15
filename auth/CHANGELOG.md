@@ -7,6 +7,18 @@
 
 ## Unreleased
 
+- **Changed**（【我的账号】→「修改密码」）：原密码的校验点从「离开当前密码输入框时自动校验、通过才解锁下面两个框」
+  挪到**点击「修改密码」按钮这一步**——三个输入框直接可编辑，客户端只做「当前密码非空 + 新密码达标 + 两次一致」
+  的完整性检查，原密码随 `changePassword` 一起提交，由服务端在这一步判定（不符 → 403「原密码不正确」，分支里只有
+  这一处 403，且这条路不参与登录失败计数）。提交被拒时红框标在「当前密码」那一格（判据是 `rpc()` 新带的 HTTP
+  状态码，不去匹配服务端那句中文文案），改一个字即复位；失败不清空任何输入，成功才清空三个框、并照旧踢掉其他会话。
+  顺带修掉一处死锁：`checkCurrentPassword()` 从来没接到任何事件上（`pwField()` 只挂 `onChange`、没有 `onBlur`），
+  `oldCheck` 因此永远停在 `idle`，「新密码 / 确认新密码」永久 `disabled`、提交按钮永久禁用——也就是改不动密码。
+  `verifyPassword` 这个 RPC 对外行为不变（只回布尔、错误口令 403、绝不回传口令），只是本插件客户端不再调用它。
+  文案随改：`password.hintIdle` / `password.hintBad` 重写、`password.hintOk` 删除（不再有解锁态），
+  `src/i18n-phrases.ts` 对应三条兜底短语同步。回归锁：`tests/client-smoke.cjs` 断言产物里不再出现 `verifyPassword`；
+  `tests/live/ui-cdp-check.mjs` 断言完全不碰「当前密码」、只填两个新密码就能点亮提交按钮（live，本轮未跑真实浏览器）。
+  本轮离线验证：`npm run check` 两套 tsconfig 零错误、`npm test` **25/25**、`node scripts/check-manifest.mjs` **78 条**全过。
 - **Changed**：本插件上架到 npm 了——`@jie2gg/dsh-plugin-auth@0.1.1`（2026-12-11，Git tag `auth@0.1.1`，
   registry 的 `latest` 已指过来）。装它不必再 clone 这个仓库：`dsh plugin --profile <name> add
   @jie2gg/dsh-plugin-auth`，npm 那份自带构建好的 `lib/`；本轮实测这条会把包同时写进 profile 的

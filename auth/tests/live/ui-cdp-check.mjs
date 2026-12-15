@@ -925,6 +925,25 @@ const pwForm = await desktop.evaluate(`(() => {
   return { passwordFields: inputs.filter(i => i.autocomplete.includes('password')).length, text: root.innerText.includes('当前密码'), strength: /强度|至少 8 位/.test(root.innerText) }
 })()`)
 check('我的账号：展开后出现当前/新/确认三个口令框', (pwForm.passwordFields ?? 0) >= 3 && pwForm.text === true, JSON.stringify(pwForm))
+// 原密码不再前置解锁：完全不碰「当前密码」，只填两个新密码就该把提交按钮点亮
+// （React 受控输入要等一帧才重渲染，所以填值与读状态分两次 evaluate）
+const pwFilled = await desktop.evaluate(`(() => {
+  const root = document.querySelector('.dshua')
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+  const news = [...root.querySelectorAll('input')].filter(i => (i.autocomplete || '').includes('new-password'))
+  news.forEach(i => { setter.call(i, 'Passw0rd!abc'); i.dispatchEvent(new Event('input', { bubbles: true })) })
+  return { count: news.length, editable: news.map(i => i.disabled === false) }
+})()`)
+await sleep(300)
+const pwSubmit = await desktop.evaluate(`(() => {
+  const root = document.querySelector('.dshua')
+  const submit = [...root.querySelectorAll('button')].find(b => /修改密码|Change password/.test((b.textContent || '').trim()))
+  const old = [...root.querySelectorAll('input')].find(i => (i.autocomplete || '') === 'current-password')
+  return { disabled: submit ? submit.disabled : null, oldEmpty: old ? old.value === '' : null }
+})()`)
+check('我的账号：新密码框未被「当前密码」前置锁住，只填新密码就能点亮提交按钮',
+  pwFilled.count >= 2 && pwFilled.editable[0] === true && pwSubmit.disabled === false && pwSubmit.oldEmpty === true,
+  JSON.stringify({ pwFilled, pwSubmit }))
 check('我的账号：展开后页面仍无横向溢出', (await desktop.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')) <= 1,
   String(await desktop.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')))
 await desktop.shot('ui-desktop-password.png')

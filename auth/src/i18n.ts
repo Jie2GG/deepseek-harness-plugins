@@ -126,18 +126,17 @@ export const DICTIONARY = {
     'users.lastAdmin': { zh: '最后一个管理员：不能删除或降级', en: 'Last administrator: cannot be deleted or demoted' },
     'users.roleAdmin': { zh: '管理员', en: 'Administrator' },
     'users.roleUser': { zh: '普通用户', en: 'User' },
-    // —— 修改密码（引导式） ——
+    // —— 修改密码（原密码在点击按钮时才校验） ——
     'password.title': { zh: '修改密码', en: 'Change password' },
     'password.current': { zh: '当前密码', en: 'Current password' },
     'password.new': { zh: '新密码（至少 8 位，含两种字符类型）', en: 'New password (8+ chars, two character classes)' },
     'password.confirm': { zh: '确认新密码', en: 'Confirm new password' },
     'password.submit': { zh: '修改密码', en: 'Change password' },
     'password.hintIdle': {
-      zh: '离开此输入框时会自动校验；校验通过前下面两个输入框锁定',
-      en: 'Leaving this field verifies it; the two fields below stay locked until it passes',
+      zh: '点击「修改密码」时会一并校验当前密码',
+      en: 'The current password is verified when you press Change password',
     },
-    'password.hintOk': { zh: '当前密码正确，已解锁下面的输入框', en: 'Current password correct — the fields below are unlocked' },
-    'password.hintBad': { zh: '当前密码不正确，下面的输入框保持锁定', en: 'Current password incorrect — the fields below stay locked' },
+    'password.hintBad': { zh: '当前密码不正确，请重新输入', en: 'Current password incorrect — enter it again' },
     'password.strength': { zh: '密码强度：{value}', en: 'Password strength: {value}' },
     'password.levelOk': { zh: '很高', en: 'strong' },
     'password.levelWarn': { zh: '刚满足要求（建议再加长或混合更多字符类型）', en: 'just meets the requirement (longer or more varied is better)' },
