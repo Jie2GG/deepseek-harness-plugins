@@ -23,8 +23,8 @@
    与本文冲突时以它们为准。
 
 当前状态：**已上架 npm**。首个上架版本是 `@jie2gg/dsh-plugin-auth@0.1.1`（2026-12-11，Git tag `auth@0.1.1`），
-按门槛（已上架并正常维护才算 `stable`，见 [CONTRIBUTING.md](../../CONTRIBUTING.md#插件状态取值)）根 README
-的索引状态已改记 `stable`。
+当前发布版本 `0.1.2`（2026-12-15，Git tag `auth@0.1.2`）。按门槛（已上架并正常维护才算 `stable`，
+见 [CONTRIBUTING.md](../../CONTRIBUTING.md#插件状态取值)）根 README 的索引状态已改记 `stable`。
 
 发布这两道关是 0.1.1 这次实测换来的，写下来免得下次再撞：
 

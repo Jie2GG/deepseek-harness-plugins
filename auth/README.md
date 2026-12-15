@@ -84,7 +84,8 @@
 `auth/*` 与 `auth-*`，账号、TOTP、通行密钥与私有模型 Key 全部照用（密文不重算），只有浏览器要重新登录
 一次——会话 Cookie 名也跟着改名。迁移语义与「不静默覆盖」的边界见 [docs/OPERATIONS.md](docs/OPERATIONS.md) §5。
 
-发布状态：**已上架 npm**——`@jie2gg/dsh-plugin-auth@0.1.1`（2026-12-11，Git tag `auth@0.1.1`），
+发布状态：**已上架 npm**——当前发布版本 `@jie2gg/dsh-plugin-auth@0.1.2`（2026-12-15，Git tag `auth@0.1.2`；
+首发是 `0.1.1`，2026-12-11，Git tag `auth@0.1.1`），
 根 README 的索引状态按「已上架并正常维护才算 `stable`」这条门槛改记 `stable`。发布这件事有两道关（本轮实测）：
 账号开了 2FA 时网页登录换来的那种 token 直接发会撞 403「需要二次验证，或带 bypass 2FA 的 granular token」，
 带 token 重试会被接成 **staged publish**——registry 上先落一个 `0.0.0-stage` 占位版本，等 proof-of-presence
