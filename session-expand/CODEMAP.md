@@ -1340,3 +1340,28 @@ owner props 只给 `close` → `SessionsSection`：
   编辑模式下点宿主 `/` 菜单里的**别的**命令（那是宿主的正常行为，会顶掉编辑芯片，
   此时 ✕ 消失、草稿留着）、发送框里被我们保留的用户原有附件是否要随编辑发出去这一形态能否接受
   （宿主"换正文"不清附件，插件不越权替用户删）。
+
+## 变更记录（兼容 DSH 0.3.0-rc.2）
+
+- 本节记 0.2.3-alpha.3 → 0.3.0-rc.2 的适配；正文各处引用的 0.2.3 `file:line` 已普遍漂移，以本节结论为准。
+- 逐字段核对确认**编辑所依赖的宿主契约在 0.3.0 未变**：`SurfaceOp {op:'replace',startSeq,endSeq}` 逐字节相同；
+  `requestDraftInitialization`(`applied|preserved|blocked`)、`beginCommand`/`insertReference`/`canInsertReferences`、
+  `registerSource`/`matchEnter`/`matchClaim`/`matchSpace`、`conversation.input.right`/`.dock`/`conversation.chat.user.content`/
+  `conversation.chat.node` 座位、`chatNodeKey=${kind.length}:${kind}${id}`、`sessionProjections.register`、webServer
+  `register({kind,auth})` + `peer.principal.kind==='owner'`、`ui-primitives` 图标与 `useClipboardCopy`——都在，落盘与提交路径未改。
+- **失效真因 = 编辑入口被 CSS 藏住**：插件手绘的用户行行动条 `.dshsession-actions`（版本切换器 / 时间 / 复制 / 编辑）原本复刻
+  宿主的「后面还跟着用户消息时悬停才显形」，用 `:has(~ [data-chat-flow-kind='user'|'steering'])` 把条压成 `opacity:0`。0.3.0 把 Chat 流
+  按 group part 重排、并把用户消息行动作改挂到**新增的 `conversation.chat.user-actions`（list）座位**（`UserMessageNodeView` 新增
+  `renderSlot('conversation.chat.user-actions',{messageId})`，`ChatNodeSeat` 改发 `data-chat-group-part`/`data-chat-anchor-key`），
+  复刻选择器在新结构下失配 → 肉眼看不到「编辑」。运行时已确认插件 `conversation.chat.node`/`user` 的 `priority:-1` 条目仍 active、
+  正文仍由宿主画（气泡在），即「存在但被藏」；Playwright 对 `opacity:0` 仍判可见照点，故旧真浏览器验收没抓到这条。
+- **修复**：`src/client.ts` 去掉那条淡出复刻规则，行动条常显（见该文件内联说明）。**待办（更耐久）**：不再整条手绘行动条，把「编辑 /
+  版本切换」贡献进宿主那个 `conversation.chat.user-actions` 座位、交宿主自己的 reveal 管；正文仍接管 keyed `user` node。
+- **版本门**：`engines.dsh` 由 `>=0.2.3-alpha.3 <0.3.0` 改为 `^0.3.0-rc.2`（预发布版要落在 `0.3.0` 这一
+  tuple 上带预发布比较符才认，单把上界改 `<0.4.0`/`<0.4.0-0` 仍进不来 `0.3.0-rc.2`）；peer 同步；devDeps 与类型基准钉到 `0.3.0-rc.2`（含 cordis `4.2.0`）。
+- **离线集成测试跟着搬家**：`tests/live-session.test.mjs` 原先从 `@deepseek-ai/dsh-session` 取 `Session`、从 `@deepseek-ai/dsh-session/surface` 取
+  `foldSurface`——0.3.0 把可实例化的 `Session` 类移到 `@deepseek-ai/dsh-session-store`，`Session.create(id)` 换成
+  `Session.fromData(new ArraySessionData(checkSessionLog(...), new MemorySessionDataService(new Context())), {mode:'create'})`；`foldSurface` 不再从
+  `dsh-session` 公开、`./surface` 子路径也从导出表撤了。改为读宿主权威的 `session.surface.nodes` 直接对账。新增 test-only devDeps
+  `@deepseek-ai/dsh-session-store`、`@deepseek-ai/dsh-session-data`、`@deepseek-ai/dsh-agent-loop-testkit`（均不进 `files`/运行期，用户安装不受影响）。
+  testkit 带入 `koffi` 原生件，干净 `pnpm install` 会提示批准其构建脚本（离线门禁不依赖它）。

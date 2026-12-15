@@ -5,7 +5,28 @@
 
 ## [Unreleased]
 
+## 0.0.2 - 2026-12-16
+
+### Fixed
+
+- 在 DSH **0.3.0-rc.2** 上「用户消息行上看不到「编辑」按钮」。插件手绘的行动条（版本切换器 / 时间 / 复制 / 编辑）
+  原本复刻宿主的「后面还跟着别的用户消息时，操作条要悬停或聚焦才显形」——靠宿主 flow item 上的
+  `[data-chat-flow-kind='user'|'steering']` 兄弟结构用 `:has(~ …)` 把 `.dshsession-actions` 淡成 `opacity:0`。
+  0.3.0 把 Chat 流按 group part 重排、并把用户消息行的动作改挂到新增的 `conversation.chat.user-actions`（list）
+  座位上，这条复刻选择器在新结构下把本该显形的行也压成隐藏——于是肉眼看不到「编辑」。而 Playwright 对
+  `opacity:0` 仍判「可见」照点不误，所以旧的真浏览器验收漏掉了这一条。现去掉这条淡出、行动条常显，
+  各版本都稳定露出「编辑」。
+
 ### Changed
+
+- 兼容到 DSH **0.3.0-rc.2**：`engines.dsh` 由 `>=0.2.3-alpha.3 <0.3.0` 改为 `^0.3.0-rc.2`（即 `>=0.3.0-rc.2 <0.4.0`；预发布版要落在
+  `0.3.0` 这一 tuple 上带预发布比较符才认，单把上界改成 `<0.4.0` / `<0.4.0-0` 仍进不来 `0.3.0-rc.2`），本版起面向 0.3 线；
+  `peerDependencies` 同步；`devDependencies` 与类型检查基准钉到 `0.3.0-rc.2`。逐字段核对确认编辑所依赖的宿主契约在 0.3.0 **未变**，落盘与提交路径无需改动：
+  `SurfaceOp {op:'replace',startSeq,endSeq}`、`requestDraftInitialization`（`applied|preserved|blocked`）、
+  `beginCommand` / `insertReference` / `canInsertReferences`、`registerSource` / `matchEnter` / `matchClaim` /
+  `matchSpace`、`sessionProjections.register`、webServer `register({kind,auth})` + `peer.principal.kind==='owner'`、
+  `chatNodeKey=${kind.length}:${kind}${id}`、以及 `ui-primitives` 的 `IconEditOutlineRegular` / chevron /
+  `useClipboardCopy`——全部原样保留。
 
 - 本插件上架到 npm 了（`@jie2gg/dsh-plugin-session-expand@0.0.1`）：装它不必再 clone 这个仓库，
   `dsh plugin --profile <name> add @jie2gg/dsh-plugin-session-expand` 就行，npm 那份自带构建好的 `lib/`，

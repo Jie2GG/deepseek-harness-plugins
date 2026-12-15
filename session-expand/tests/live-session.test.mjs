@@ -2,18 +2,31 @@
  * 用宿主真实的会话对象校验落账形状：本插件写的替换记录会不会被宿主接受、
  * 模型可见历史与会话成员表是不是真的按「有效会话」走。
  *
- * 这里起的是 DeepSeek Harness 自己的 `Session` 类（不连 Web、不起模型），
+ * 这里起的是 DeepSeek Harness 自己的 `Session`（不连 Web、不起模型）——0.3.0 起该类住在
+ * `@deepseek-ai/dsh-session-store`，经 testkit 的内存 provider 用 `Session.fromData(..., { mode: 'create' })` 构造。
  * 所以它是离线证据，不等于验收第 5 步的安装后手工验证。
  * 跑法：`pnpm test`（先 build 再 node --test）。
  */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Session } from '@deepseek-ai/dsh-session'
-import { foldSurface } from '@deepseek-ai/dsh-session/surface'
+import { buildSessionHeader, checkSessionLog } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { EMPTY_STATE, foldEvent, viewOf } from '../lib/state.js'
 import { parseRequest, runEdit } from '../lib/edit.js'
+
+// DSH 0.3.0：可实例化的 `Session` 类从 @deepseek-ai/dsh-session 移到 @deepseek-ai/dsh-session-store，
+// 且 `Session.create(id)` 换成 `Session.fromData(data, { mode })`。这里用宿主 testkit 的内存 provider 造一个
+// 脱离存储、可 append 的 ephemeral Session，构造口径与 dsh-session-data 自己的测试一致。
+const ephemeralSessionData = new MemorySessionDataService(new Context())
+function newSession(id) {
+  const log = checkSessionLog(id, buildSessionHeader(id), [], undefined, 'snapshot')
+  return Session.fromData(new ArraySessionData(log, ephemeralSessionData), { mode: 'create' })
+}
 
 const IMAGE = { attachmentId: 'att-live', mediaType: 'image/png', bytes: 8, width: 4, height: 4 }
 
@@ -46,7 +59,7 @@ function systemEvent(session, text) {
 
 /** 需求里的例子：系统提示 → A → 模型 A → B（带一张图）→ 模型 B → C → 模型 C。 */
 function buildSession() {
-  const session = Session.create('session-edit-live')
+  const session = newSession('session-edit-live')
   const events = [systemEvent(session, 'prompt')]
   events.push(userEvent(session, 'A'))
   events.push(assistantEvent(session, 'model A', 1, 1))
@@ -132,7 +145,6 @@ test('插件折叠出的成员表与宿主一致，读数不会与真实上下�
   const folded = foldAll(events)
   // 折叠前先对齐：插件自己算的成员表必须与宿主的 surface 一模一样。
   assert.deepEqual(folded.nodes, [...session.surface.nodes])
-  assert.deepEqual(folded.nodes, foldSurface(session.snapshotEvents()).nodes)
 
   const agent = {
     id: session.id,
@@ -147,7 +159,6 @@ test('插件折叠出的成员表与宿主一致，读数不会与真实上下�
   const afterEvents = session.snapshotEvents()
   const afterFold = foldAll(afterEvents)
   assert.deepEqual(afterFold.nodes, [...session.surface.nodes], '编辑之后两侧仍要一模一样')
-  assert.deepEqual(afterFold.nodes, foldSurface(afterEvents).nodes)
 
   const view = viewOf(afterFold)
   assert.deepEqual(view.nodes, [...session.surface.nodes])

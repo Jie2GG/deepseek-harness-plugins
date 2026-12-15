@@ -622,10 +622,12 @@ window.__ModuleLoader__.load({
 .dshsession-attach[data-dshsession-state="dropped"] .dshsession-attach-name { text-decoration: line-through; }
 @media (hover: hover) {
   .dshsession-action:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
-  /* 官方口径：后面还跟着别的用户消息时，操作条要悬停或聚焦才显形。 */
-  :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])) .dshsession-actions { opacity: 0; transition: opacity 80ms ease; }
-  :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])):hover .dshsession-actions,
-  :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])):focus-within .dshsession-actions { opacity: 1; }
+  /* 操作条常显。原本这里复刻宿主的「后面还跟着别的用户消息时悬停才显形」，靠宿主 flow item 上的
+     [data-chat-flow-kind='user'|'steering'] 兄弟结构算淡出条件。DSH 0.3.0 把 Chat 流按 group part 重排、
+     并把用户消息行动作改挂到 conversation.chat.user-actions（list）座位上，那条 :has(~ …) 复刻选择器在新
+     结构下会把本该显形的行压成 opacity:0 —— 「编辑」入口肉眼看不见。Playwright 对 opacity:0 仍判「可见」照点
+     不误，所以旧的真浏览器验收没抓到这条。这里不再淡出，保证各版本「编辑」都稳定可见。耐久做法（见 CODEMAP 待办）：
+     把编辑/版本切换动作贡献进宿主那个 user-actions 座位、交宿主自己的 reveal 管，而不是插件自己复刻兄弟选择器。 */
 }
 /* 发送框里的取消按钮：整颗照宿主自己那颗**加号**（skeleton/InputBar.tsx:511-524 用的 .add，样式在
    skeleton/InputBar.module.css:333-356：32px 圆钮、无边框、满圆角、底色 --dsw-specific-selector、
