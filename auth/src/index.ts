@@ -1017,9 +1017,13 @@ const COOKIE_NAME = 'auth_' + (() => {
     }
 
     function invalidateSessions(username: string, exceptToken?: string): void {
+      // `state.sessions` 的键是 token 的 SHA-256（会话文件里不落明文，见 loadSessions / persistSessions），
+      // 所以要比对"保留哪一条"，必须先把传进来的原文 token 一起哈希掉。
+      // 早先这里直接拿原文与哈希键比，永远不相等 —— 结果是改密把自己这台也踢下线。
+      const keep = exceptToken === undefined || exceptToken === '' ? '' : hashToken(exceptToken)
       let changed = false
       for (const [token, s] of state.sessions) {
-        if (s.username === username && token !== exceptToken) { state.sessions.delete(token); changed = true }
+        if (s.username === username && token !== keep) { state.sessions.delete(token); changed = true }
       }
       if (changed) {
         sessionsDirty = true

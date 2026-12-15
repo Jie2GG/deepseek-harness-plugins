@@ -107,6 +107,10 @@
 - `SCOPE` 同时决定凭据键前缀与 `RESERVED_RECORDS`（`ownership` / `invites` / `retired-users` /
   `profile-*` 都是保留用户名），改键名必须同时改 `model-profiles.ts` 的两个 scope 常量与迁移测试。
 - `KekRegistry` 只属于本次挂载：跨挂载不共享，改密必须重包裹，否则该用户私有配置永久解不开。
+- **会话 Map 的键是 token 的哈希**：`state.sessions` 用 `hashToken(token)` 存（`auth-sessions.json` 里也只有
+  SHA-256），Cookie 里传的是原文。任何「保留/作废某一条会话」的比对都必须先把原文 token 过一遍 `hashToken()`，
+  否则 `token !== exceptToken` 恒成立 —— `invalidateSessions()` 就是这么把**发起改密的这台自己**也踢下线的
+  （离线用例改完密都换一条新登录，看不出；回归锁在 `tests/host-smoke.mjs` 的 boot 场景两条断言）。
 - 登录页美术由 `scripts/extract-whale.mjs` 从宿主源码生成，改 `lib/` 不如改抽取器；
   `tests/whale-artwork.test.mjs` 会先失败。
 - bundle 层改动（含行 id 更名）要**重启面板**才生效，且旧行不会自动消失。
