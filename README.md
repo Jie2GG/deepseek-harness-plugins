@@ -23,7 +23,7 @@
 - 兼容范围只用 `engines.dsh` 表达：安装与启用都按它判定，不满足就阻塞，不会静默装成半可用；
   本仓库不使用其他兼容性字段。`auth` 另外要求 Node `^22.19.0 || >=24.0.0`，
   `ssh` 未声明，跟随所安装的 DSH 运行时。
-- `session-expand` **已上架 npm**（`@jie2gg/dsh-plugin-session-expand@0.0.1`，2026-12-11；registry 上的
+- `session-expand` **已上架 npm**（`@jie2gg/dsh-plugin-session-expand` 当前 `0.0.2`，首发 `0.0.1`；`0.0.2` 是面向 DSH 0.3 的兼容修复，2026-12-16；registry 上的
   `dist.shasum` 与本地 `npm pack` 逐字节一致），按「已上架并正常维护才算 `stable`」这条门槛，索引里
   它的状态改记 `stable`。`auth` 同样**已上架 npm**（首发 `@jie2gg/dsh-plugin-auth@0.1.1`，2026-12-11，
   当时本地 tgz 的 sha1 与 registry 的 `dist.shasum` 逐字一致；当前发布版本 `0.1.2`，2026-12-15），
@@ -47,7 +47,7 @@ pnpm run build
 
 两条限制：**按 git 地址安装**只会拉到源码，而本仓库的插件只声明了 `prepack`、没有 pnpm 在 git 安装后运行的
 `prepare`，到手缺 `lib/` 会加载失败——请先自己构建；**按 npm 包名安装**只有已经上架的两个可用：
-`@jie2gg/dsh-plugin-session-expand`（`0.0.1`）与 `@jie2gg/dsh-plugin-auth`（`0.1.2`），ssh 与新登记的
+`@jie2gg/dsh-plugin-session-expand`（`0.0.2`）与 `@jie2gg/dsh-plugin-auth`（`0.1.2`），ssh 与新登记的
 model-expand 还没发布，仍旧只能按上面的本地目录方式装。
 
 ## 阅读入口

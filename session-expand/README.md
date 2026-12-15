@@ -286,7 +286,7 @@
 
 ## 安装
 
-已经上架 npm（`@jie2gg/dsh-plugin-session-expand`，当前 `0.0.1`），两条路都行：
+已经上架 npm（`@jie2gg/dsh-plugin-session-expand`，当前 `0.0.2`），两条路都行：
 
 - **从 npm 装**：`dsh plugin --profile <name> add @jie2gg/dsh-plugin-session-expand`，然后到 DSH 的
   **插件**页在本插件那一行上**启用**、刷新页面即生效（那条 CLI 就是把参数原样转给 pnpm，所以包名直接
